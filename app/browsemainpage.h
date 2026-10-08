@@ -57,7 +57,7 @@ public:
 
     void reload();
     void setWallMode(bool enabled);
-    void setWallUrls(const QList<QUrl> &urls);
+    void setWallPlaylists(const QList<QList<QUrl>> &playlists);
     void focusNameFilter();
     void setWallBrowserActions(QAction *videosOnly, QAction *find);
 

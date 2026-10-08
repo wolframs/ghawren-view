@@ -95,6 +95,12 @@ void MprisMediaPlayer2Player::setWallPlayer(QMediaPlayer *player, QAudioOutput *
     mPositionWasPlaying = player && player->playbackState() == QMediaPlayer::PlayingState;
     mPositionRate = player ? player->playbackRate() : 1;
     if (player) {
+        mWallConnections.append(connect(player, &QMediaPlayer::sourceChanged, this, [this] {
+            ++mWallTrackSerial;
+            mLastWallPosition = 0;
+            mPositionClock.restart();
+            updateWallProperties();
+        }));
         mWallConnections.append(connect(player, &QMediaPlayer::playbackStateChanged, this, [this] {
             updateWallProperties();
         }));
@@ -134,6 +140,28 @@ void MprisMediaPlayer2Player::setWallPlayer(QMediaPlayer *player, QAudioOutput *
     }
     updateWallProperties();
 }
+void MprisMediaPlayer2Player::setWallPlaylistState(bool next, bool previous, const QString &mode)
+{
+    if (mWallNext == next && mWallPrevious == previous && mWallLoopStatus == mode)
+        return;
+    mWallNext = next;
+    mWallPrevious = previous;
+    mWallLoopStatus = mode;
+    if (mWallActive) {
+        signalPropertyChange(QStringLiteral("CanGoNext"), canGoNext());
+        signalPropertyChange(QStringLiteral("CanGoPrevious"), canGoPrevious());
+        signalPropertyChange(QStringLiteral("LoopStatus"), loopStatus());
+    }
+}
+QString MprisMediaPlayer2Player::loopStatus() const
+{
+    return mWallActive ? mWallLoopStatus : QStringLiteral("None");
+}
+void MprisMediaPlayer2Player::setLoopStatus(const QString &mode)
+{
+    if (mWallActive && mWallPlayer && (mode == QStringLiteral("None") || mode == QStringLiteral("Track") || mode == QStringLiteral("Playlist")))
+        Q_EMIT loopStatusRequested(mode);
+}
 void MprisMediaPlayer2Player::setWallActive(bool active)
 {
     if (mWallActive == active)
@@ -158,6 +186,7 @@ void MprisMediaPlayer2Player::setWallActive(bool active)
     signalPropertyChange(QStringLiteral("MaximumRate"), maximumRate());
     signalPropertyChange(QStringLiteral("Volume"), volume());
     signalPropertyChange(QStringLiteral("Shuffle"), isShuffle());
+    signalPropertyChange(QStringLiteral("LoopStatus"), loopStatus());
 }
 QString MprisMediaPlayer2Player::wallTrackPath() const
 {
@@ -222,23 +251,29 @@ QString MprisMediaPlayer2Player::playbackStatus() const
 
 bool MprisMediaPlayer2Player::canGoNext() const
 {
-    return !mWallActive && mNextEnabled;
+    return mWallActive ? mWallPlayer && mWallNext : mNextEnabled;
 }
 
 void MprisMediaPlayer2Player::Next()
 {
-    if (!mWallActive)
+    if (mWallActive) {
+        if (canGoNext())
+            Q_EMIT nextRequested();
+    } else
         mNextAction->trigger();
 }
 
 bool MprisMediaPlayer2Player::canGoPrevious() const
 {
-    return !mWallActive && mPreviousEnabled;
+    return mWallActive ? mWallPlayer && mWallPrevious : mPreviousEnabled;
 }
 
 void MprisMediaPlayer2Player::Previous()
 {
-    if (!mWallActive)
+    if (mWallActive) {
+        if (canGoPrevious())
+            Q_EMIT previousRequested();
+    } else
         mPreviousAction->trigger();
 }
 
@@ -393,9 +428,11 @@ void MprisMediaPlayer2Player::Seek(qlonglong offset)
         return;
     const qint64 delta = offset / 1000;
     const qint64 current = mWallPlayer->position();
-    // MPRIS says seeks past the end act as Next; this wall has no next track.
-    if (delta > mWallPlayer->duration() - current)
+    // MPRIS defines a relative seek past the end as Next.
+    if (delta > mWallPlayer->duration() - current) {
+        Next();
         return;
+    }
     mExplicitSeek = true;
     mWallPlayer->setPosition(delta < -current ? 0 : current + delta);
     mExplicitSeek = false;

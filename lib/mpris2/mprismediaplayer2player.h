@@ -44,6 +44,7 @@ class MprisMediaPlayer2Player : public DBusAbstractAdaptor
 
     Q_PROPERTY(QString PlaybackStatus READ playbackStatus)
     Q_PROPERTY(double Rate READ rate WRITE setRate)
+    Q_PROPERTY(QString LoopStatus READ loopStatus WRITE setLoopStatus)
     Q_PROPERTY(QVariantMap Metadata READ metadata)
     Q_PROPERTY(double Volume READ volume WRITE setVolume)
     Q_PROPERTY(qlonglong Position READ position)
@@ -70,6 +71,7 @@ public:
     ~MprisMediaPlayer2Player() override;
     void setWallPlayer(QMediaPlayer *player, QAudioOutput *audio);
     void setWallActive(bool active);
+    void setWallPlaylistState(bool next, bool previous, const QString &loopStatus);
 
 public Q_SLOTS: // D-Bus API
     void Next();
@@ -87,9 +89,14 @@ Q_SIGNALS: // D-Bus API
     void playRequested();
     void pauseRequested();
     void volumeRequested(qreal linear);
+    void nextRequested();
+    void previousRequested();
+    void loopStatusRequested(const QString &mode);
 
 private:
     QString playbackStatus() const;
+    QString loopStatus() const;
+    void setLoopStatus(const QString &mode);
     double rate() const;
     QVariantMap metadata() const;
     double volume() const;
@@ -125,6 +132,8 @@ private:
 private:
     bool mExplicitSeek = false;
     bool mWallActive = false;
+    bool mWallNext = false, mWallPrevious = false;
+    QString mWallLoopStatus = QStringLiteral("None");
     QPointer<QMediaPlayer> mWallPlayer;
     QPointer<QAudioOutput> mWallAudio;
     QList<QMetaObject::Connection> mWallConnections;

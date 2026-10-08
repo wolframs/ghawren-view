@@ -391,9 +391,9 @@ void BrowseMainPage::setWallMode(bool enabled)
                                            : PreviewItemDelegate::SelectionAction | PreviewItemDelegate::FullScreenAction | PreviewItemDelegate::RotateAction);
 }
 
-void BrowseMainPage::setWallUrls(const QList<QUrl> &urls)
+void BrowseMainPage::setWallPlaylists(const QList<QList<QUrl>> &playlists)
 {
-    d->mDelegate->setWallUrls(urls);
+    d->mDelegate->setWallPlaylists(playlists);
 }
 
 void BrowseMainPage::focusNameFilter()

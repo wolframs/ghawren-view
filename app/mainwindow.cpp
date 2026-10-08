@@ -39,6 +39,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include <QUndoGroup>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <algorithm>
 
 #ifdef Q_OS_OSX
 #include <QFileOpenEvent>
@@ -508,6 +509,65 @@ struct MainWindow::Private {
                 }
             }
         });
+        auto selectedPlaylistUrls = [this] {
+            auto indexes = mContextManager->selectionModel()->selectedIndexes();
+            std::sort(indexes.begin(), indexes.end(), [](const QModelIndex &a, const QModelIndex &b) {
+                return a.row() < b.row();
+            });
+            QList<QUrl> urls;
+            for (const auto &index : indexes) {
+                const auto item = mDirModel->itemForIndex(index);
+                if (MimeTypeUtils::fileItemKind(item) == MimeTypeUtils::KIND_VIDEO)
+                    urls.append(item.url());
+            }
+            return urls;
+        };
+        auto playlistAdd = wallCommand(QStringLiteral("wall_playlist_add"),
+                                       i18n("New playlist from selected videos"),
+                                       QStringLiteral("view-media-playlist"),
+                                       QKeySequence(QStringLiteral("Ctrl+Shift+L")));
+        connect(playlistAdd, &QAction::triggered, q, [this, selectedPlaylistUrls] {
+            mVideoWallPage->addPlaylist(selectedPlaylistUrls());
+        });
+        auto playlistAppend = wallCommand(QStringLiteral("wall_playlist_append"),
+                                          i18n("Append selected videos to chosen pane"),
+                                          QStringLiteral("list-add"),
+                                          QKeySequence(QStringLiteral("Ctrl+Alt+L")));
+        connect(playlistAppend, &QAction::triggered, q, [this, selectedPlaylistUrls] {
+            mVideoWallPage->appendToPane(mVideoWallPage->audioPane(), selectedPlaylistUrls());
+        });
+        for (const auto &definition : QList<QStringList>{{QStringLiteral("wall_playlist_previous"),
+                                                          i18n("Previous track in chosen pane"),
+                                                          QStringLiteral("media-skip-backward"),
+                                                          QStringLiteral("Ctrl+Alt+Left")},
+                                                         {QStringLiteral("wall_playlist_next"),
+                                                          i18n("Next track in chosen pane"),
+                                                          QStringLiteral("media-skip-forward"),
+                                                          QStringLiteral("Ctrl+Alt+Right")},
+                                                         {QStringLiteral("wall_playlist_repeat"),
+                                                          i18n("Cycle repeat mode in chosen pane"),
+                                                          QStringLiteral("media-playlist-repeat"),
+                                                          QStringLiteral("Ctrl+Alt+R")},
+                                                         {QStringLiteral("wall_playlist_show"),
+                                                          i18n("Show chosen pane playlist"),
+                                                          QStringLiteral("view-media-playlist"),
+                                                          QStringLiteral("Ctrl+Alt+Q")}}) {
+            auto command = wallCommand(definition[0], definition[1], definition[2], QKeySequence(definition[3]));
+            command->setToolTip(i18n("Controls the chosen audio pane. Choose a pane with Alt+1 through Alt+6."));
+            connect(command, &QAction::triggered, q, [this, key = definition[0]] {
+                auto pane = mVideoWallPage->audioPane();
+                if (!pane)
+                    return;
+                if (key == QStringLiteral("wall_playlist_previous"))
+                    pane->previousTrack();
+                else if (key == QStringLiteral("wall_playlist_next"))
+                    pane->nextTrack();
+                else if (key == QStringLiteral("wall_playlist_repeat"))
+                    pane->cycleRepeatMode();
+                else
+                    pane->showPlaylist();
+            });
+        }
         for (int i = 1; i <= VideoWallPage::MaxPaneCount; ++i) {
             auto source = wallCommand(QStringLiteral("wall_source_%1").arg(i),
                                       i18n("Choose sound from pane %1", i),
@@ -588,7 +648,13 @@ struct MainWindow::Private {
                 mWallFocusAction->setChecked(false);
         });
         connect(mVideoWallPage, &VideoWallPage::paneCountChanged, q, [this]() {
-            mBrowseMainPage->setWallUrls(mVideoWallPage->urls());
+            QList<QList<QUrl>> playlists;
+            for (auto pane : mVideoWallPage->panes())
+                playlists.append(pane->playlist());
+            mBrowseMainPage->setWallPlaylists(playlists);
+            updateActions();
+        });
+        connect(mVideoWallPage, &VideoWallPage::audioSourceChanged, q, [this] {
             updateActions();
         });
         connect(mVideoWallPage, &VideoWallPage::showInBrowserRequested, q, [this](const QUrl &url) {
@@ -995,6 +1061,11 @@ struct MainWindow::Private {
             return;
         auto pane = mVideoWallPage->audioPane();
         mMpris2Service->setWallPlayer(pane ? pane->player() : nullptr, pane ? pane->audioOutput() : nullptr);
+        mMpris2Service->setWallPlaylistState(pane && pane->canGoNext(),
+                                             pane && pane->canGoPrevious(),
+                                             !pane || pane->repeatMode() == VideoPane::NoRepeat ? QStringLiteral("None")
+                                                 : pane->repeatMode() == VideoPane::RepeatOne   ? QStringLiteral("Track")
+                                                                                                : QStringLiteral("Playlist"));
         mMpris2Service->setWallActive(mCurrentMainPageId == VideoWallPageId);
 #endif
     }
@@ -1060,6 +1131,24 @@ struct MainWindow::Private {
         mWallFocusAction->setEnabled(wallMode && (mVideoWallPage->paneCount() > 0 || mWallFocusAction->isChecked()));
         if (auto enlarge = actionCollection->action(QStringLiteral("wall_enlarge")))
             enlarge->setEnabled(wallMode && mVideoWallPage->paneCount() > 0);
+        auto sourcePane = mVideoWallPage->audioPane();
+        for (const QString &key : {QStringLiteral("wall_playlist_previous"),
+                                   QStringLiteral("wall_playlist_next"),
+                                   QStringLiteral("wall_playlist_repeat"),
+                                   QStringLiteral("wall_playlist_show")}) {
+            if (auto command = actionCollection->action(key)) {
+                bool available = sourcePane != nullptr;
+                if (sourcePane && key == QStringLiteral("wall_playlist_previous"))
+                    available = sourcePane->canGoPrevious();
+                if (sourcePane && key == QStringLiteral("wall_playlist_next"))
+                    available = sourcePane->canGoNext();
+                command->setEnabled(wallMode && available);
+            }
+        }
+        if (auto command = actionCollection->action(QStringLiteral("wall_playlist_add")))
+            command->setEnabled(wallMode && selectedVideoCount > 0 && room > 0);
+        if (auto command = actionCollection->action(QStringLiteral("wall_playlist_append")))
+            command->setEnabled(wallMode && selectedVideoCount > 0 && sourcePane);
         mVideoWallPage->setActive(wallMode);
         updateWallMedia();
         mToggleOperationsSideBarAction->setVisible(!wallMode);
@@ -1359,6 +1448,20 @@ MainWindow::MainWindow()
         d->mVideoWallPage->setSourcePlayback(false);
     });
     connect(d->mMpris2Service, &Mpris2Service::volumeRequested, d->mVideoWallPage, &VideoWallPage::setVolume);
+    connect(d->mMpris2Service, &Mpris2Service::nextRequested, d->mVideoWallPage, [this] {
+        if (auto pane = d->mVideoWallPage->audioPane())
+            pane->nextTrack();
+    });
+    connect(d->mMpris2Service, &Mpris2Service::previousRequested, d->mVideoWallPage, [this] {
+        if (auto pane = d->mVideoWallPage->audioPane())
+            pane->previousTrack();
+    });
+    connect(d->mMpris2Service, &Mpris2Service::loopStatusRequested, d->mVideoWallPage, [this](const QString &mode) {
+        if (auto pane = d->mVideoWallPage->audioPane())
+            pane->setRepeatMode(mode == QStringLiteral("Track")          ? VideoPane::RepeatOne
+                                    : mode == QStringLiteral("Playlist") ? VideoPane::RepeatPlaylist
+                                                                         : VideoPane::NoRepeat);
+    });
     d->updateWallMedia();
 #endif
 

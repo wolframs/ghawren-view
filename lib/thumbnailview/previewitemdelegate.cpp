@@ -689,11 +689,16 @@ bool PreviewItemDelegate::eventFilter(QObject *object, QEvent *event)
     }
 }
 
-void PreviewItemDelegate::setWallUrls(const QList<QUrl> &urls)
+void PreviewItemDelegate::setWallPlaylists(const QList<QList<QUrl>> &playlists)
 {
     d->mWallMembership.clear();
-    for (int i = 0; i < urls.size(); ++i) {
-        d->mWallMembership[urls[i]].append(QString::number(i + 1));
+    for (int i = 0; i < playlists.size(); ++i) {
+        for (const auto &url : playlists[i]) {
+            auto &membership = d->mWallMembership[url];
+            const QString number = QString::number(i + 1);
+            if (!membership.contains(number))
+                membership.append(number);
+        }
     }
     d->mView->viewport()->update();
 }

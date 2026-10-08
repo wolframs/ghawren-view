@@ -82,6 +82,7 @@ private Q_SLOTS:
     void browseAndEmptyWallUnregister();
     void remoteVolumeUsesWallSettingsAndRespectsMute();
     void lockScreenUnregistersAndUnlockRestores();
+    void playlistTransportLoopAndTrackIdentity();
 
 private:
     QTemporaryDir mFixtures;
@@ -321,6 +322,51 @@ void WallMprisTest::lockScreenUnregistersAndUnlockRestores()
     QVERIFY(QMetaObject::invokeMethod(watcher, "isLockedChanged", Qt::DirectConnection, Q_ARG(bool, true)));
     QVERIFY(QMetaObject::invokeMethod(watcher, "isLockedChanged", Qt::DirectConnection, Q_ARG(bool, false)));
     QVERIFY(!registered());
+}
+void WallMprisTest::playlistTransportLoopAndTrackIdentity()
+{
+    auto pane = mWall->audioPane();
+    pane->pause();
+    pane->setPlaylist({mUrls[0], mUrls[1], mUrls[1]});
+    QTRY_VERIFY(pane->player()->isSeekable());
+    const auto oldTrack = remoteMetadata().value(QStringLiteral("mpris:trackid")).value<QDBusObjectPath>();
+    QVERIFY(remoteProperty(QStringLiteral("CanGoNext")).toBool());
+    QVERIFY(!remoteProperty(QStringLiteral("CanGoPrevious")).toBool());
+    QCOMPARE(remoteCall(PlayerInterface, QStringLiteral("Next")).type(), QDBusMessage::ReplyMessage);
+    QCOMPARE(pane->currentIndex(), 1);
+    QTRY_VERIFY(pane->player()->isSeekable());
+    QVERIFY(!pane->playbackIntent());
+    QCOMPARE(remoteMetadata().value(QStringLiteral("xesam:url")).toString(), mUrls[1].toString());
+    const auto secondTrack = remoteMetadata().value(QStringLiteral("mpris:trackid")).value<QDBusObjectPath>();
+    QVERIFY(secondTrack.path() != oldTrack.path());
+    QCOMPARE(remoteCall(PlayerInterface, QStringLiteral("Next")).type(), QDBusMessage::ReplyMessage);
+    QCOMPARE(pane->currentIndex(), 2);
+    QTRY_VERIFY(pane->player()->isSeekable());
+    const auto duplicateTrack = remoteMetadata().value(QStringLiteral("mpris:trackid")).value<QDBusObjectPath>();
+    QVERIFY(duplicateTrack.path() != secondTrack.path());
+    QVERIFY(!remoteProperty(QStringLiteral("CanGoNext")).toBool());
+    QCOMPARE(remoteCall(PlayerInterface, QStringLiteral("SetPosition"), {QVariant::fromValue(secondTrack), qlonglong(7000000)}).type(),
+             QDBusMessage::ReplyMessage);
+    QVERIFY(pane->player()->position() < 500);
+    for (const auto &mode : {QStringLiteral("Track"), QStringLiteral("Playlist"), QStringLiteral("None")}) {
+        QCOMPARE(
+            remoteCall(PropertiesInterface, QStringLiteral("Set"), {PlayerInterface, QStringLiteral("LoopStatus"), QVariant::fromValue(QDBusVariant(mode))})
+                .type(),
+            QDBusMessage::ReplyMessage);
+        QCOMPARE(remoteProperty(QStringLiteral("LoopStatus")).toString(), mode);
+        QCOMPARE(pane->repeatMode(),
+                 mode == QStringLiteral("Track")          ? VideoPane::RepeatOne
+                     : mode == QStringLiteral("Playlist") ? VideoPane::RepeatPlaylist
+                                                          : VideoPane::NoRepeat);
+        QCOMPARE(remoteProperty(QStringLiteral("CanGoNext")).toBool(), mode == QStringLiteral("Playlist"));
+    }
+    QCOMPARE(remoteCall(PlayerInterface, QStringLiteral("Previous")).type(), QDBusMessage::ReplyMessage);
+    QCOMPARE(pane->currentIndex(), 1);
+    QTRY_VERIFY(pane->player()->isSeekable());
+    QCOMPARE(remoteCall(PlayerInterface, QStringLiteral("Seek"), {qlonglong(99000000)}).type(), QDBusMessage::ReplyMessage);
+    QCOMPARE(pane->currentIndex(), 2);
+    QCOMPARE(mWall->panes()[1]->currentIndex(), 0);
+    QVERIFY(mWall->panes()[1]->playbackIntent());
 }
 QTEST_MAIN(WallMprisTest)
 #include "wallmpristest.moc"

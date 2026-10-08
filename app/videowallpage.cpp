@@ -8,6 +8,7 @@
 #include <KSharedConfig>
 #include <KSqueezedTextLabel>
 #include <QAction>
+#include <QActionGroup>
 #include <QApplication>
 #include <QAudio>
 #include <QAudioOutput>
@@ -144,12 +145,27 @@ VideoWallPage::VideoWallPage(QWidget *parent)
     const int savedSource = config.readEntry("SessionSource", 0);
     for (int i = 0; i < savedCount; ++i) {
         KConfigGroup entry(&config, QString::number(i));
-        const QUrl url = entry.readEntry("Url", QUrl());
-        if (url.isValid())
-            mSavedSession.append({url,
+        QList<QUrl> playlist;
+        for (const auto &value : entry.readEntry("Playlist", QStringList())) {
+            const QUrl url(value);
+            if (url.isValid() && !url.isEmpty())
+                playlist.append(url);
+        }
+        // Walls saved before playlists had one URL and QMediaPlayer loop counts.
+        if (playlist.isEmpty()) {
+            const QUrl legacyUrl = entry.readEntry("Url", QUrl());
+            if (legacyUrl.isValid() && !legacyUrl.isEmpty())
+                playlist.append(legacyUrl);
+        }
+        const int legacyRepeat =
+            entry.readEntry("Loops", int(QMediaPlayer::Infinite)) == QMediaPlayer::Infinite ? int(VideoPane::RepeatOne) : int(VideoPane::NoRepeat);
+        const int repeatMode = qBound(int(VideoPane::NoRepeat), entry.readEntry("RepeatMode", legacyRepeat), int(VideoPane::RepeatPlaylist));
+        if (!playlist.isEmpty())
+            mSavedSession.append({playlist,
+                                  qBound(0, entry.readEntry("CurrentIndex", 0), int(playlist.size()) - 1),
                                   entry.readEntry("Position", qint64(0)),
                                   false,
-                                  entry.readEntry("Loops", int(QMediaPlayer::Infinite)),
+                                  repeatMode,
                                   entry.readEntry("Rate", 1.0),
                                   i,
                                   i == savedSource,
@@ -242,7 +258,7 @@ VideoWallPage::VideoWallPage(QWidget *parent)
         mMessage->setAccessibleName(QString());
     });
     auto vacantLayout = new QVBoxLayout(mVacant);
-    auto hint = new QLabel(i18n("Drop video here\nSelect videos in the browser and Add selected."), mVacant);
+    auto hint = new QLabel(i18n("Drop videos here to create a playlist\nDrop onto a pane to append. Add selected creates separate panes."), mVacant);
     hint->setAlignment(Qt::AlignCenter);
     hint->setWordWrap(true);
     vacantLayout->addStretch();
@@ -256,7 +272,7 @@ VideoWallPage::VideoWallPage(QWidget *parent)
         return MaxPaneCount - int(mPanes.size());
     };
     dropTarget->add = [this](const QList<QUrl> &urls) {
-        addUrls(urls);
+        addPlaylist(urls);
     };
     mGrid->setSpacing(8);
     wallLayout->addLayout(mGrid, 1);
@@ -334,8 +350,8 @@ void VideoWallPage::setAddAction(QAction *action)
     const auto updateHint = [this, action] {
         if (auto hint = mVacant->findChild<QLabel *>()) {
             const QString shortcut = action->shortcut().toString(QKeySequence::NativeText);
-            hint->setText(shortcut.isEmpty() ? i18n("Drop video here\nSelect videos in the browser and choose Add selected.")
-                                             : i18n("Drop video here\nSelect videos and press %1, or choose Add selected.", shortcut));
+            hint->setText(shortcut.isEmpty() ? i18n("Drop videos here to create a playlist\nDrop onto a pane to append. Add selected creates separate panes.")
+                                             : i18n("Drop videos here to create a playlist\nDrop onto a pane to append. %1 adds separate panes.", shortcut));
         }
     };
     connect(action, &QAction::changed, this, updateHint);
@@ -409,7 +425,69 @@ VideoPane *VideoWallPage::createPane(const QUrl &url, bool playing)
     connect(pane, &VideoPane::contextMenuRequested, this, [this, pane](const QPoint &p) {
         showPaneMenu(pane, p);
     });
+    connect(pane, &VideoPane::urlsDropped, this, [this, pane](const QList<QUrl> &urls) {
+        appendToPane(pane, urls);
+    });
+    const auto playlistUpdated = [this] {
+        scheduleSessionSave();
+        updateStatus();
+        // Membership can change without adding or closing a pane.
+        Q_EMIT paneCountChanged(mPanes.size());
+    };
+    connect(pane, &VideoPane::playlistChanged, this, playlistUpdated);
+    connect(pane, &VideoPane::currentTrackChanged, this, playlistUpdated);
     return pane;
+}
+void VideoWallPage::addPlaylist(const QList<QUrl> &urls)
+{
+    QList<QUrl> valid;
+    for (const auto &url : urls)
+        if (canTryVideoUrl(url))
+            valid.append(url);
+    if (valid.isEmpty()) {
+        notice(i18n("No supported videos in this selection."));
+        return;
+    }
+    if (mPanes.size() >= MaxPaneCount) {
+        notice(i18n("The wall is full. Drop onto an existing pane to append to its playlist."));
+        return;
+    }
+    auto pane = createPane(valid.first(), false);
+    pane->setPlaylist(valid);
+    pane->setRepeatMode(VideoPane::NoRepeat);
+    pane->setPlaybackIntent(true);
+    if (!mAudioPane)
+        selectAudio(pane, false);
+    else
+        routeAudio();
+    updateLayout();
+    QString message = i18np("Created a playlist with %1 video.", "Created a playlist with %1 videos.", valid.size());
+    const int skipped = int(urls.size() - valid.size());
+    if (skipped)
+        message += QLatin1Char(' ') + i18np("Skipped %1 unsupported file.", "Skipped %1 unsupported files.", skipped);
+    notice(message);
+    scheduleSessionSave();
+    Q_EMIT paneCountChanged(mPanes.size());
+}
+void VideoWallPage::appendToPane(VideoPane *pane, const QList<QUrl> &urls)
+{
+    if (!pane || !mPanes.contains(pane))
+        return;
+    QList<QUrl> valid;
+    for (const auto &url : urls)
+        if (canTryVideoUrl(url))
+            valid.append(url);
+    if (valid.isEmpty()) {
+        notice(i18n("No supported videos in this selection."));
+        return;
+    }
+    pane->appendUrls(valid);
+    QString message = i18np("Appended %1 video to pane %2.", "Appended %1 videos to pane %2.", valid.size(), mPanes.indexOf(pane) + 1);
+    const int skipped = int(urls.size() - valid.size());
+    if (skipped)
+        message += QLatin1Char(' ') + i18np("Skipped %1 unsupported file.", "Skipped %1 unsupported files.", skipped);
+    notice(message);
+    scheduleSessionSave();
 }
 void VideoWallPage::addUrls(const QList<QUrl> &urls)
 {
@@ -527,10 +605,11 @@ void VideoWallPage::togglePauseAll()
 }
 VideoWallPage::Snapshot VideoWallPage::snapshot(VideoPane *pane) const
 {
-    return {pane->url(),
+    return {pane->playlist(),
+            pane->currentIndex(),
             pane->player()->position(),
             pane->playbackIntent(),
-            pane->player()->loops(),
+            int(pane->repeatMode()),
             pane->player()->playbackRate(),
             int(mPanes.indexOf(pane)),
             pane == mAudioPane,
@@ -606,10 +685,12 @@ void VideoWallPage::undo()
         mUndoReplacement = nullptr;
     }
     for (const auto &entry : entries) {
-        auto pane = createPane(entry.url, false);
+        auto pane = createPane(entry.playlist.at(entry.currentIndex), false);
+        pane->setPlaylist(entry.playlist, entry.currentIndex);
         mPanes.removeOne(pane);
         mPanes.insert(qBound(0, entry.slot, int(mPanes.size())), pane);
-        pane->restorePlayback(entry.position, entry.playing, entry.loops, entry.rate);
+        pane->restorePlayback(entry.position, entry.playing, entry.repeatMode == int(VideoPane::RepeatOne) ? QMediaPlayer::Infinite : 1, entry.rate);
+        pane->setRepeatMode(static_cast<VideoPane::RepeatMode>(entry.repeatMode));
         setFill(pane, entry.fill);
         if (entry.selected || replacementWasSelected)
             source = pane;
@@ -795,7 +876,7 @@ void VideoWallPage::dragEnterEvent(QDragEnterEvent *event)
     for (const auto &url : event->mimeData()->urls())
         if (canTryVideoUrl(url)) {
             event->acceptProposedAction();
-            notice(i18n("Drop to add · %1 spaces left", MaxPaneCount - mPanes.size()));
+            notice(i18n("Drop to create a playlist · %1 spaces left", MaxPaneCount - mPanes.size()));
             return;
         }
 }
@@ -808,7 +889,7 @@ void VideoWallPage::dropEvent(QDropEvent *event)
         if (canTryVideoUrl(url))
             valid.append(url);
     if (!valid.isEmpty()) {
-        addUrls(event->mimeData()->urls());
+        addPlaylist(event->mimeData()->urls());
         event->acceptProposedAction();
     }
 }
@@ -850,15 +931,38 @@ void VideoWallPage::showPaneMenu(VideoPane *pane, const QPoint &point)
             target->setPlaybackIntent(true);
         }
     });
-    auto loop = menu.addAction(i18n("Loop"));
-    loop->setCheckable(true);
-    loop->setChecked(pane->player()->loops() == QMediaPlayer::Infinite);
-    connect(loop, &QAction::toggled, this, [this, target](bool enabled) {
-        if (target) {
-            target->player()->setLoops(enabled ? QMediaPlayer::Infinite : 1);
-            scheduleSessionSave();
-        }
+    menu.addAction(i18n("Playlist…"), this, [target] {
+        if (target)
+            target->showPlaylist();
     });
+    auto previous = menu.addAction(i18n("Previous video"), this, [target] {
+        if (target)
+            target->previousTrack();
+    });
+    previous->setEnabled(pane->canGoPrevious());
+    auto next = menu.addAction(i18n("Next video"), this, [target] {
+        if (target)
+            target->nextTrack();
+    });
+    next->setEnabled(pane->canGoNext());
+    auto repeat = menu.addMenu(i18n("Repeat"));
+    auto repeatGroup = new QActionGroup(repeat);
+    repeatGroup->setExclusive(true);
+    const QList<QPair<VideoPane::RepeatMode, QString>> repeatModes = {
+        {VideoPane::NoRepeat, i18n("Don't loop")},
+        {VideoPane::RepeatOne, i18n("Loop current video")},
+        {VideoPane::RepeatPlaylist, i18n("Loop playlist")},
+    };
+    for (const auto &mode : repeatModes) {
+        auto action = repeat->addAction(mode.second);
+        action->setCheckable(true);
+        action->setChecked(pane->repeatMode() == mode.first);
+        repeatGroup->addAction(action);
+        connect(action, &QAction::triggered, this, [target, value = mode.first] {
+            if (target)
+                target->setRepeatMode(value);
+        });
+    }
     auto speed = menu.addMenu(i18n("Playback speed"));
     for (qreal rate : {0.5, 1.0, 1.5, 2.0}) {
         auto action = speed->addAction(i18n("%1×", rate));
@@ -879,6 +983,9 @@ void VideoWallPage::showPaneMenu(VideoPane *pane, const QPoint &point)
         int index = mPanes.indexOf(target);
         if (index < 0)
             return;
+        // Source-change observers can update the browser selection synchronously.
+        // Keep the user's chosen replacement stable throughout the operation.
+        const QUrl replacementUrl = mSelectedBrowserUrl;
         auto old = snapshot(target);
         mUndoReplacement = nullptr;
         mUndo = {old};
@@ -892,7 +999,7 @@ void VideoWallPage::showPaneMenu(VideoPane *pane, const QPoint &point)
         }
         target->stop();
         delete target.data();
-        auto replacement = createPane(mSelectedBrowserUrl, old.playing);
+        auto replacement = createPane(replacementUrl, old.playing);
         mPanes.removeOne(replacement);
         mPanes.insert(index, replacement);
         mUndoReplacement = replacement;
@@ -978,9 +1085,16 @@ void VideoWallPage::saveSession()
     for (int i = 0; i < mPanes.size(); ++i) {
         auto entry = snapshot(mPanes[i]);
         KConfigGroup c(&config, QString::number(i));
-        c.writeEntry("Url", entry.url);
+        QStringList playlist;
+        for (const auto &url : entry.playlist)
+            playlist.append(url.toString(QUrl::FullyEncoded));
+        c.writeEntry("Playlist", playlist);
+        c.writeEntry("CurrentIndex", entry.currentIndex);
+        c.writeEntry("RepeatMode", entry.repeatMode);
+        // Keep the current URL readable by older builds.
+        c.writeEntry("Url", entry.playlist.at(entry.currentIndex));
         c.writeEntry("Position", entry.position);
-        c.writeEntry("Loops", entry.loops);
+        c.writeEntry("Loops", entry.repeatMode == int(VideoPane::RepeatOne) ? int(QMediaPlayer::Infinite) : 1);
         c.writeEntry("Rate", entry.rate);
         c.writeEntry("Fill", entry.fill);
     }
@@ -999,10 +1113,13 @@ void VideoWallPage::restoreSession()
     mSuspended = false;
     int missing = 0;
     for (const auto &entry : mSavedSession) {
-        if (entry.url.isLocalFile() && !QFileInfo::exists(entry.url.toLocalFile()))
-            ++missing;
-        auto pane = createPane(entry.url, false);
-        pane->restorePlayback(qMax(qint64(0), entry.position), false, entry.loops, entry.rate);
+        for (const auto &url : entry.playlist)
+            if (url.isLocalFile() && !QFileInfo::exists(url.toLocalFile()))
+                ++missing;
+        auto pane = createPane(entry.playlist.at(entry.currentIndex), false);
+        pane->setPlaylist(entry.playlist, entry.currentIndex);
+        pane->restorePlayback(qMax(qint64(0), entry.position), false, entry.repeatMode == int(VideoPane::RepeatOne) ? QMediaPlayer::Infinite : 1, entry.rate);
+        pane->setRepeatMode(static_cast<VideoPane::RepeatMode>(entry.repeatMode));
         setFill(pane, entry.fill);
         if (entry.selected)
             mAudioPane = pane;

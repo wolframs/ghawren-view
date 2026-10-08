@@ -31,6 +31,8 @@ public:
     void setActive(bool active);
     void setAction(const QString &key, QAction *action);
     void addUrls(const QList<QUrl> &urls);
+    void addPlaylist(const QList<QUrl> &urls);
+    void appendToPane(VideoPane *pane, const QList<QUrl> &urls);
     int paneCount() const;
     QList<QUrl> urls() const;
     QList<VideoPane *> panes() const
@@ -86,10 +88,11 @@ protected:
 
 private:
     struct Snapshot {
-        QUrl url;
+        QList<QUrl> playlist;
+        int currentIndex;
         qint64 position;
         bool playing;
-        int loops;
+        int repeatMode;
         qreal rate;
         int slot;
         bool selected;

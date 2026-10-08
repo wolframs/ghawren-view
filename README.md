@@ -18,7 +18,10 @@ Open videos directly into the wall:
 ```
 
 - Browse folders on the left while up to six video panes play on the right.
-- Select videos and click **Add selected**, press **Ctrl+Enter**, double-click a video, or drag videos onto the wall.
+- Select videos and click **Add selected**, press **Ctrl+Enter**, or double-click a video to create separate panes.
+- Drag a selection into empty wall space to create **one playlist pane**. Drop onto an existing pane to **append** without interrupting it, even when all six panes are occupied.
+- Each pane’s **1/N playlist button** lists its tracks, previous/next, removal, and three repeat modes: **Don’t loop**, **Loop current video**, and **Loop playlist**. New playlists play through once by default. Track selection and navigation preserve paused state; a failed track stays visible for Retry or Next.
+- Playlist order, current track, repeat mode and position survive Undo and paused session recovery. Browser badges include queued videos, not just the current track.
 - Each pane has its own play/pause button and timeline. Playback, seek position, loop, speed, and Fit/Fill are per pane.
 - Click **Listen** or left-click a video's surface to choose its sound. Other panes stay muted; the wall can also be muted or have its volume changed.
 - The same file can be added more than once and played at different positions.
@@ -58,7 +61,14 @@ Configure these commands in the app’s **Settings → Configure Keyboard Shortc
 | `Ctrl+Alt+N` | Focus the next pane |
 | `Ctrl+Alt+F` | Focus the browser |
 | `Ctrl+Shift+Return` | Add selected videos and advance to the next video |
-| `Ctrl+Return` | Add selected videos |
+| `Ctrl+Return` | Add selected videos as separate panes |
+| `Ctrl+Shift+L` | Create one playlist from selected videos, in browser order |
+| `Ctrl+Alt+L` | Append selected videos to the chosen audio pane |
+| `Ctrl+Alt+Left` / `Ctrl+Alt+Right` | Previous / next track in the chosen audio pane |
+| `Ctrl+Alt+R` | Cycle Don’t loop → Loop current video → Loop playlist |
+| `Ctrl+Alt+Q` | Open the chosen audio pane’s playlist |
+
+Playlist commands target the chosen **audio source**, independent of keyboard focus. Use `Alt+1` … `Alt+6` to choose it first. Desktop media Next/Previous and repeat controls use that same pane. Queue buttons and menus act on their own pane without changing the sound source.
 
 The wall's gaps and pane borders paint with opaque theme colours, avoiding reliance on translucent parent painting around Qt's native video surfaces. The rest of the interface continues to use the desktop's widget style.
 
@@ -84,7 +94,7 @@ Run the separate MPRIS integration target when QtDBus is available:
 ./scripts/test-wall-mpris.sh
 ```
 
-The Qt integration tests generate real media with FFmpeg and check decoded frames, simultaneous independent playback, pause intent, seek input, audio routing and mute, filter/navigation behavior, retry, Undo and session recovery, and temporary layout changes. A painting regression checks opaque backgrounds and selected-pane borders using a translucent palette during playback and hover. The MPRIS suite checks remote playback, seek, metadata, volume and service lifecycle. Test audio volume is zero.
+The Qt integration tests generate real media with FFmpeg and check decoded frames, simultaneous independent playback, pause intent, seek input, audio routing and mute, filter/navigation behavior, retry, Undo and session recovery, and temporary layout changes. A painting regression checks opaque backgrounds and selected-pane borders using a translucent palette during playback and hover. Playlist checks cover real track endings in all repeat modes, duplicate entries, grouped drops and full-wall append, paused navigation, shortcuts, Undo and recovery. The MPRIS suite checks remote playback, playlist navigation/repeat, stale track IDs, seek, metadata, volume and service lifecycle. Test audio volume is zero.
 
 The video-wall script runs in an isolated Xvfb display and D-Bus session with its own settings. The rendered window screenshot is saved to `build/acceptance/video-wall.png`; logs are in `build/video-wall-tests.txt` and `build/video-wall-tests-runtime.log`.
 
@@ -94,7 +104,7 @@ Reproduce rendered UI states with synthetic media:
 ./scripts/capture-video-wall.sh
 ```
 
-The capture helper uses isolated settings and writes ten screenshots plus its validation log to `build/acceptance/ux`. `QT_STYLE_OVERRIDE` and `QT_SCALE_FACTOR` can select a style and scaling; copy any custom theme configuration into `build/capture-state/config` first. The checked-in [implementation screenshots](docs/ux-review/2026-10-08/implementation-screenshots/) use Layan/Kvantum at 125%.
+The capture helper uses isolated settings and writes thirteen screenshots plus its validation log to `build/acceptance/ux`. `QT_STYLE_OVERRIDE` and `QT_SCALE_FACTOR` can select a style and scaling; copy any custom theme configuration into `build/capture-state/config` first. The checked-in [implementation screenshots](docs/ux-review/2026-10-08/implementation-screenshots/) use Layan/Kvantum at 125%.
 
 The original Gwenview documentation and license notices are retained. This fork remains GPL-2.0-or-later.
 

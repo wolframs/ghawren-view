@@ -13,6 +13,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QMediaPlayer>
+#include <QMenu>
 #include <QPixmap>
 #include <QScreen>
 #include <QTest>
@@ -150,6 +151,27 @@ void VideoWallCapture::captureLayouts()
     wall->setMuted(true);
     wall->panes().first()->setPlaybackIntent(false);
     capture(window, wall, QStringLiteral("11-muted-paused.png"));
+
+    wall->clear();
+    wall->addPlaylist({landscape, portrait, longName});
+    wall->addPlaylist({portrait, landscape});
+    wall->panes().first()->setRepeatMode(VideoPane::RepeatPlaylist);
+    wall->panes().last()->setRepeatMode(VideoPane::RepeatOne);
+    capture(window, wall, QStringLiteral("12-playlists.png"));
+    wall->pauseAll();
+    wall->panes().first()->showPlaylist();
+    QTest::qWait(250);
+    auto popup = window.findChild<QMenu *>(QStringLiteral("panePlaylistMenu"));
+    QVERIFY(popup && popup->isVisible());
+    const QPixmap menuScreenshot = window.screen()->grabWindow(0);
+    QVERIFY(!menuScreenshot.isNull());
+    QVERIFY(menuScreenshot.save(mOutput + QStringLiteral("/13-playlist-menu.png")));
+    popup->close();
+    window.resize(1000, 700);
+    wall->addPlaylist({landscape, longName});
+    wall->addPlaylist({portrait, landscape});
+    wall->togglePauseAll();
+    capture(window, wall, QStringLiteral("14-narrow-playlists.png"));
 }
 
 int main(int argc, char **argv)

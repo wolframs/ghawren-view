@@ -83,7 +83,7 @@ public:
     Qt::TextElideMode textElideMode() const;
 
     void setTextElideMode(Qt::TextElideMode);
-    void setWallUrls(const QList<QUrl> &urls);
+    void setWallPlaylists(const QList<QList<QUrl>> &playlists);
 
     QWidget *createEditor(QWidget *parent, const QStyleOptionViewItem &option, const QModelIndex &index) const override;
     void setEditorData(QWidget *editor, const QModelIndex &index) const override;

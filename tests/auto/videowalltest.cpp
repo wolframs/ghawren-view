@@ -16,6 +16,7 @@
 #include <QAudioOutput>
 #include <QDir>
 #include <QDragEnterEvent>
+#include <QDropEvent>
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
@@ -81,6 +82,14 @@ private Q_SLOTS:
     void seekInputRequiresFocus();
     void accessibleControlsDistinguishDuplicatePanes();
     void dragFeedbackMatchesCapacityAndMediaTypes();
+    void playlistEndModes_data();
+    void playlistEndModes();
+    void playlistNavigationPreservesPausedIntent();
+    void playlistAppendPreservesCurrentPlayback();
+    void playlistDropsGroupAndAppendAtPaneLimit();
+    void playlistUndoRestoresQueueAndPosition();
+    void playlistSessionRecoveryPreservesQueuePaused();
+    void playlistShortcutsTargetChosenSource();
 
 private:
     QTemporaryDir mFixtures;
@@ -980,6 +989,234 @@ void VideoWallTest::dragFeedbackMatchesCapacityAndMediaTypes()
     mWall->addUrls({mUrls.first(), mUrls.first(), mUrls.first(), mUrls.first()});
     QCOMPARE(mWall->paneCount(), VideoWallPage::MaxPaneCount);
     QVERIFY(!accepts(mUrls.first()));
+}
+
+void VideoWallTest::playlistEndModes_data()
+{
+    QTest::addColumn<int>("mode");
+    QTest::addColumn<int>("initialIndex");
+    QTest::addColumn<int>("expectedIndex");
+    QTest::addColumn<bool>("continuesPlaying");
+    QTest::newRow("no-repeat-advances") << int(VideoPane::NoRepeat) << 0 << 1 << true;
+    QTest::newRow("no-repeat-stops-at-end") << int(VideoPane::NoRepeat) << 1 << 1 << false;
+    QTest::newRow("repeat-one-stays-on-track") << int(VideoPane::RepeatOne) << 1 << 1 << true;
+    QTest::newRow("repeat-playlist-wraps") << int(VideoPane::RepeatPlaylist) << 1 << 0 << true;
+}
+
+void VideoWallTest::playlistEndModes()
+{
+    QFETCH(int, mode);
+    QFETCH(int, initialIndex);
+    QFETCH(int, expectedIndex);
+    QFETCH(bool, continuesPlaying);
+    VideoPane *pane = mWall->panes().first();
+    pane->setPlaylist(mUrls, initialIndex);
+    pane->setRepeatMode(static_cast<VideoPane::RepeatMode>(mode));
+    QTRY_COMPARE_WITH_TIMEOUT(pane->player()->playbackState(), QMediaPlayer::PlayingState, 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(pane->player()->duration() > 10000 && pane->player()->isSeekable(), 10000);
+    // Exercise the backend's real end-of-media path, including repeat-one,
+    // rather than invoking an implementation slot or fabricating a signal.
+    pane->player()->setPosition(pane->player()->duration() - 450);
+    QTRY_VERIFY(pane->player()->position() > 10000);
+    if (continuesPlaying) {
+        QTRY_VERIFY_WITH_TIMEOUT(pane->currentIndex() == expectedIndex && pane->player()->position() < 2500
+                                     && pane->player()->playbackState() == QMediaPlayer::PlayingState,
+                                 10000);
+        QCOMPARE(pane->url(), mUrls[expectedIndex]);
+        QVERIFY(pane->playbackIntent());
+    } else {
+        QTRY_COMPARE_WITH_TIMEOUT(pane->player()->mediaStatus(), QMediaPlayer::EndOfMedia, 10000);
+        QCOMPARE(pane->currentIndex(), expectedIndex);
+        QCOMPARE(pane->player()->playbackState(), QMediaPlayer::StoppedState);
+    }
+    QCOMPARE(pane->playlist(), mUrls);
+}
+
+void VideoWallTest::playlistNavigationPreservesPausedIntent()
+{
+    VideoPane *pane = mWall->panes().first();
+    pane->setPlaybackIntent(false);
+    pane->setPlaylist(mUrls);
+    QTRY_COMPARE(pane->player()->playbackState(), QMediaPlayer::PausedState);
+    pane->nextTrack();
+    QCOMPARE(pane->currentIndex(), 1);
+    QCOMPARE(pane->url(), mUrls[1]);
+    QTRY_COMPARE(pane->player()->playbackState(), QMediaPlayer::PausedState);
+    QVERIFY(!pane->playbackIntent());
+    pane->previousTrack();
+    QCOMPARE(pane->currentIndex(), 0);
+    QTRY_COMPARE(pane->player()->playbackState(), QMediaPlayer::PausedState);
+    QVERIFY(!pane->playbackIntent());
+    pane->selectTrack(1);
+    QCOMPARE(pane->currentIndex(), 1);
+    QTRY_COMPARE(pane->player()->playbackState(), QMediaPlayer::PausedState);
+    QVERIFY(!pane->playbackIntent());
+    pane->setPlaybackIntent(true);
+    QTRY_VERIFY(pane->player()->position() > 150);
+}
+
+void VideoWallTest::playlistAppendPreservesCurrentPlayback()
+{
+    VideoPane *pane = mWall->panes().first();
+    pane->setPlaybackIntent(false);
+    QTRY_COMPARE(pane->player()->playbackState(), QMediaPlayer::PausedState);
+    pane->player()->setPosition(3500);
+    QTRY_VERIFY(qAbs(pane->player()->position() - 3500) < 200);
+    const qint64 before = pane->player()->position();
+    QMediaPlayer *player = pane->player();
+    QSignalSpy sources(player, &QMediaPlayer::sourceChanged);
+    QSignalSpy positions(player, &QMediaPlayer::positionChanged);
+    pane->appendUrls({mUrls[1], mUrls[0]});
+    QCOMPARE(pane->playlist(), (QList<QUrl>{mUrls[0], mUrls[1], mUrls[0]}));
+    QCOMPARE(pane->currentIndex(), 0);
+    QCOMPARE(pane->player(), player);
+    QCOMPARE(player->source(), mUrls[0]);
+    QCOMPARE(player->position(), before);
+    QCOMPARE(sources.count(), 0);
+    QCOMPARE(positions.count(), 0);
+    QCOMPARE(player->playbackState(), QMediaPlayer::PausedState);
+    QVERIFY(!pane->playbackIntent());
+}
+
+void VideoWallTest::playlistDropsGroupAndAppendAtPaneLimit()
+{
+    const auto drop = [](QWidget *target, const QList<QUrl> &urls) {
+        QMimeData data;
+        data.setUrls(urls);
+        QDragEnterEvent enter(target->rect().center(), Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(target, &enter);
+        if (!enter.isAccepted())
+            return false;
+        QDropEvent event(QPointF(target->rect().center()), Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(target, &event);
+        return event.isAccepted();
+    };
+    // Empty wall accepts the complete selection as one queue, retaining order
+    // and duplicates while excluding files known not to be videos.
+    mWall->clear();
+    const QUrl image = QUrl::fromLocalFile(mFixtures.path() + QStringLiteral("/image.png"));
+    QVERIFY(drop(mWall, {mUrls[1], image, mUrls[0], mUrls[1]}));
+    QCOMPARE(mWall->paneCount(), 1);
+    VideoPane *first = mWall->panes().first();
+    QCOMPARE(first->playlist(), (QList<QUrl>{mUrls[1], mUrls[0], mUrls[1]}));
+    first->setPlaybackIntent(false);
+    QTRY_COMPARE(first->player()->playbackState(), QMediaPlayer::PausedState);
+    mWall->addUrls({mUrls[0], mUrls[0], mUrls[0], mUrls[0], mUrls[0]});
+    QCOMPARE(mWall->paneCount(), VideoWallPage::MaxPaneCount);
+    QVERIFY(!drop(mWall, mUrls));
+    const qint64 position = first->player()->position();
+    const QUrl current = first->url();
+    auto surface = first->findChild<QVideoWidget *>();
+    QVERIFY(surface);
+    QVERIFY(drop(surface, mUrls));
+    QCOMPARE(mWall->paneCount(), VideoWallPage::MaxPaneCount);
+    QCOMPARE(first->playlist(), (QList<QUrl>{mUrls[1], mUrls[0], mUrls[1], mUrls[0], mUrls[1]}));
+    QCOMPARE(first->url(), current);
+    QCOMPARE(first->player()->position(), position);
+    QVERIFY(!first->playbackIntent());
+}
+
+void VideoWallTest::playlistUndoRestoresQueueAndPosition()
+{
+    VideoPane *pane = mWall->panes().first();
+    const QList<QUrl> queue{mUrls[0], mUrls[1], mUrls[0]};
+    pane->setPlaybackIntent(false);
+    pane->setPlaylist(queue, 1);
+    pane->setRepeatMode(VideoPane::RepeatPlaylist);
+    QTRY_COMPARE(pane->player()->playbackState(), QMediaPlayer::PausedState);
+    QTRY_VERIFY(pane->player()->isSeekable());
+    pane->player()->setPosition(4300);
+    QTRY_VERIFY(qAbs(pane->player()->position() - 4300) < 200);
+    QTest::mouseClick(pane->findChild<QToolButton *>(QStringLiteral("closePaneButton")), Qt::LeftButton);
+    QCOMPARE(mWall->paneCount(), 1);
+    mWall->undo();
+    QCOMPARE(mWall->paneCount(), 2);
+    VideoPane *restored = mWall->panes().first();
+    QCOMPARE(restored->playlist(), queue);
+    QCOMPARE(restored->currentIndex(), 1);
+    QCOMPARE(restored->repeatMode(), VideoPane::RepeatPlaylist);
+    QCOMPARE(restored->url(), mUrls[1]);
+    QVERIFY(!restored->playbackIntent());
+    QTRY_COMPARE(restored->player()->playbackState(), QMediaPlayer::PausedState);
+    QTRY_VERIFY(qAbs(restored->player()->position() - 4300) < 500);
+    QCOMPARE(mWall->findChildren<QMediaPlayer *>().count(), 2);
+}
+
+void VideoWallTest::playlistSessionRecoveryPreservesQueuePaused()
+{
+    VideoPane *pane = mWall->panes().first();
+    const QList<QUrl> queue{mUrls[0], mUrls[1], mUrls[0]};
+    pane->setPlaybackIntent(false);
+    pane->setPlaylist(queue, 2);
+    pane->setRepeatMode(VideoPane::RepeatOne);
+    QTRY_COMPARE(pane->player()->playbackState(), QMediaPlayer::PausedState);
+    QTRY_VERIFY(pane->player()->isSeekable());
+    pane->player()->setPosition(2800);
+    QTRY_VERIFY(qAbs(pane->player()->position() - 2800) < 200);
+
+    delete mWindow;
+    mWindow = nullptr;
+    mWall = nullptr;
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    mWindow = new MainWindow;
+    mWindow->resize(1500, 900);
+    mWindow->setInitialUrl(QUrl::fromLocalFile(mFixtures.path()));
+    mWall = mWindow->findChild<VideoWallPage *>();
+    QVERIFY(mWall);
+    mWindow->showVideoWall({});
+    mWindow->show();
+    QVERIFY(QTest::qWaitForWindowExposed(mWindow));
+    QAction *restore = mWindow->actionCollection()->action(QStringLiteral("wall_restore_session"));
+    QVERIFY(restore && restore->isEnabled());
+    restore->trigger();
+    QCOMPARE(mWall->paneCount(), 2);
+    VideoPane *recovered = mWall->panes().first();
+    QCOMPARE(recovered->playlist(), queue);
+    QCOMPARE(recovered->currentIndex(), 2);
+    QCOMPARE(recovered->repeatMode(), VideoPane::RepeatOne);
+    QTRY_COMPARE(recovered->player()->playbackState(), QMediaPlayer::PausedState);
+    QTRY_VERIFY(qAbs(recovered->player()->position() - 2800) < 500);
+    QVERIFY(!recovered->playbackIntent());
+    QTRY_COMPARE(mWall->panes()[1]->player()->playbackState(), QMediaPlayer::PausedState);
+}
+
+void VideoWallTest::playlistShortcutsTargetChosenSource()
+{
+    const auto players = mWall->panes();
+    for (auto pane : players) {
+        pane->setPlaybackIntent(false);
+        pane->setPlaylist(mUrls);
+        QTRY_COMPARE(pane->player()->playbackState(), QMediaPlayer::PausedState);
+    }
+    mWall->selectAudioNumber(2);
+    auto firstSeek = players[0]->findChild<QSlider *>(QStringLiteral("seekSlider"));
+    QVERIFY(firstSeek);
+    firstSeek->setFocus();
+    QTRY_VERIFY(firstSeek->hasFocus());
+    const qint64 unselectedPosition = players[0]->player()->position();
+    // Focus is deliberately in a different pane: global playlist shortcuts
+    // act on the chosen sound source, without leaking into seek navigation.
+    QTest::keyClick(firstSeek, Qt::Key_Right, Qt::ControlModifier | Qt::AltModifier);
+    QTRY_COMPARE(players[1]->currentIndex(), 1);
+    QCOMPARE(players[0]->currentIndex(), 0);
+    QCOMPARE(players[0]->player()->position(), unselectedPosition);
+    QTRY_COMPARE(players[1]->player()->playbackState(), QMediaPlayer::PausedState);
+    // A disabled Next at the queue boundary must not seek the focused pane.
+    QTest::keyClick(firstSeek, Qt::Key_Right, Qt::ControlModifier | Qt::AltModifier);
+    QTest::qWait(150);
+    QCOMPARE(players[1]->currentIndex(), 1);
+    QCOMPARE(players[0]->player()->position(), unselectedPosition);
+    QTest::keyClick(firstSeek, Qt::Key_Left, Qt::ControlModifier | Qt::AltModifier);
+    QTRY_COMPARE(players[1]->currentIndex(), 0);
+    QCOMPARE(players[0]->currentIndex(), 0);
+    QTest::keyClick(firstSeek, Qt::Key_R, Qt::ControlModifier | Qt::AltModifier);
+    QCOMPARE(players[1]->repeatMode(), VideoPane::RepeatOne);
+    QCOMPARE(players[0]->repeatMode(), VideoPane::NoRepeat);
+    QTest::keyClick(firstSeek, Qt::Key_R, Qt::ControlModifier | Qt::AltModifier);
+    QCOMPARE(players[1]->repeatMode(), VideoPane::RepeatPlaylist);
+    QTest::keyClick(firstSeek, Qt::Key_R, Qt::ControlModifier | Qt::AltModifier);
+    QCOMPARE(players[1]->repeatMode(), VideoPane::NoRepeat);
+    QCOMPARE(mWall->audioPane(), players[1]);
 }
 
 QTEST_MAIN(VideoWallTest)

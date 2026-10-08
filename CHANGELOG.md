@@ -1,5 +1,13 @@
 # Ghawren View changelog
 
+## 2026-10-08 — a playlist in every pane
+
+- Multi-video drops into wall space create one ordered playlist; drops onto a pane append without restarting it. Explicit Add selected still creates separate panes.
+- Added per-pane queue counters, track selection/removal, previous/next, and Don't loop / Loop current video / Loop playlist. Navigation preserves pause intent and audio routing.
+- Added configurable chosen-pane playlist shortcuts, desktop media Next/Previous and repeat control, including distinct track IDs for duplicate queue entries.
+- Extended Undo and paused session recovery to retain complete playlists, current index and repeat mode. Existing one-video sessions migrate.
+- Browser badges now include every queued video. Playlist actions update immediately when the chosen source or track changes.
+
 ## 2026-10-08 — everyday-use improvements
 
 - Added a KDE launcher installer that follows the current checkout's latest build.

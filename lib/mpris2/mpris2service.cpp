@@ -63,6 +63,10 @@ Mpris2Service::Mpris2Service(SlideShow *slideShow,
     connect(mPlayerAdaptor, &MprisMediaPlayer2Player::pauseRequested, this, &Mpris2Service::pauseRequested);
     connect(mPlayerAdaptor, &MprisMediaPlayer2Player::volumeRequested, this, &Mpris2Service::volumeRequested);
 
+    connect(mPlayerAdaptor, &MprisMediaPlayer2Player::nextRequested, this, &Mpris2Service::nextRequested);
+    connect(mPlayerAdaptor, &MprisMediaPlayer2Player::previousRequested, this, &Mpris2Service::previousRequested);
+    connect(mPlayerAdaptor, &MprisMediaPlayer2Player::loopStatusRequested, this, &Mpris2Service::loopStatusRequested);
+
     // To avoid appearing in the media controller on the lock screen,
     // which might be not expected or wanted for Gwenview,
     // the MPRIS service is unregistered while the lockscreen is active.
@@ -137,6 +141,10 @@ void Mpris2Service::setWallPlayer(QMediaPlayer *player, QAudioOutput *audio)
             updateRegistration();
         });
     updateRegistration();
+}
+void Mpris2Service::setWallPlaylistState(bool next, bool previous, const QString &loopStatus)
+{
+    mPlayerAdaptor->setWallPlaylistState(next, previous, loopStatus);
 }
 void Mpris2Service::setWallActive(bool active)
 {

@@ -24,6 +24,14 @@
         <Menu name="wall_controls"><text>Video Wall Controls</text>
             <Action name="wall_add_selected" />
             <Action name="wall_add_advance" />
+            <Action name="wall_playlist_add" />
+            <Action name="wall_playlist_append" />
+            <Separator/>
+            <Action name="wall_playlist_previous" />
+            <Action name="wall_playlist_next" />
+            <Action name="wall_playlist_repeat" />
+            <Action name="wall_playlist_show" />
+            <Separator/>
             <Action name="wall_pause_all" />
             <Action name="wall_mute" />
             <Action name="wall_hide_browser" />
