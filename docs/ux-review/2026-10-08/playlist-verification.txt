@@ -1,0 +1,79 @@
+Playlist verification — 2026-10-08
+Qt totals include setup and cleanup. Native input is Qt-delivered on Wayland.
+
+Full wall suite
+Source: build/video-wall-tests.txt
+PASS   : VideoWallTest::initTestCase()
+PASS   : VideoWallTest::independentPlaybackAndAudio()
+PASS   : VideoWallTest::opaqueWallPaintingDuringPlayback()
+PASS   : VideoWallTest::browserNavigationKeepsPanes()
+PASS   : VideoWallTest::browserSelectionAddsAnIndependentPane()
+PASS   : VideoWallTest::closingAudiblePaneTransfersAudio()
+PASS   : VideoWallTest::seekingOnlyChangesOnePane()
+PASS   : VideoWallTest::paneLimitAndClear()
+PASS   : VideoWallTest::leavingWallPausesPlayersAndPreservesPanes()
+PASS   : VideoWallTest::videoSurfaceOnlySelectsAudioOnLeftClick()
+PASS   : VideoWallTest::mutePersistsAcrossNumberedSourceSelection()
+PASS   : VideoWallTest::bulkPauseResumePreservesIndividualPauseIntent()
+PASS   : VideoWallTest::hiddenModeRequiresExplicitResume()
+PASS   : VideoWallTest::undoCloseAndClearReleasesAndRestoresPlayers()
+PASS   : VideoWallTest::initialControlsSilentMediaAndRetry()
+PASS   : VideoWallTest::splitterWidthSurvivesWallRoundTrip()
+PASS   : VideoWallTest::videosOnlyAndQuickFindKeepFoldersAndPlayback()
+PASS   : VideoWallTest::pausedSessionRecoveryRestoresEntries()
+PASS   : VideoWallTest::undoReplacementPreservesNewSourceAndMute()
+PASS   : VideoWallTest::enlargingKeepsHiddenPanePlaying()
+PASS   : VideoWallTest::focusViewRestoresPriorWallAndWindowState()
+PASS   : VideoWallTest::wallCommandsAreDisabledInBrowseMode()
+PASS   : VideoWallTest::seekInputRequiresFocus()
+PASS   : VideoWallTest::accessibleControlsDistinguishDuplicatePanes()
+PASS   : VideoWallTest::dragFeedbackMatchesCapacityAndMediaTypes()
+PASS   : VideoWallTest::playlistEndModes(no-repeat-advances)
+PASS   : VideoWallTest::playlistEndModes(no-repeat-stops-at-end)
+PASS   : VideoWallTest::playlistEndModes(repeat-one-stays-on-track)
+PASS   : VideoWallTest::playlistEndModes(repeat-playlist-wraps)
+PASS   : VideoWallTest::playlistNavigationPreservesPausedIntent()
+PASS   : VideoWallTest::playlistAppendPreservesCurrentPlayback()
+PASS   : VideoWallTest::playlistDropsGroupAndAppendAtPaneLimit()
+PASS   : VideoWallTest::playlistUndoRestoresQueueAndPosition()
+PASS   : VideoWallTest::playlistSessionRecoveryPreservesQueuePaused()
+PASS   : VideoWallTest::playlistShortcutsTargetChosenSource()
+PASS   : VideoWallTest::playlistMenuEditsPreservePausedIntentAndCloseUndo()
+PASS   : VideoWallTest::cleanupTestCase()
+Totals: 37 passed, 0 failed, 0 skipped, 0 blacklisted, 25052ms
+
+Full MPRIS suite
+Source: build/wall-mpris-tests.txt
+PASS   : WallMprisTest::initTestCase()
+PASS   : WallMprisTest::registersOutsideFullscreenAndControlsChosenPane()
+PASS   : WallMprisTest::sourceSwitchAndRemovalRouteSafely()
+PASS   : WallMprisTest::browseAndEmptyWallUnregister()
+PASS   : WallMprisTest::remoteVolumeUsesWallSettingsAndRespectsMute()
+PASS   : WallMprisTest::lockScreenUnregistersAndUnlockRestores()
+PASS   : WallMprisTest::playlistTransportLoopAndTrackIdentity()
+PASS   : WallMprisTest::cleanupTestCase()
+Totals: 8 passed, 0 failed, 0 skipped, 0 blacklisted, 4846ms
+
+Native Wayland playlist subset
+Source: build/playlist-native-tests.txt
+PASS   : VideoWallTest::initTestCase()
+PASS   : VideoWallTest::playlistEndModes(no-repeat-advances)
+PASS   : VideoWallTest::playlistEndModes(no-repeat-stops-at-end)
+PASS   : VideoWallTest::playlistEndModes(repeat-one-stays-on-track)
+PASS   : VideoWallTest::playlistEndModes(repeat-playlist-wraps)
+PASS   : VideoWallTest::playlistNavigationPreservesPausedIntent()
+PASS   : VideoWallTest::playlistAppendPreservesCurrentPlayback()
+PASS   : VideoWallTest::playlistDropsGroupAndAppendAtPaneLimit()
+PASS   : VideoWallTest::playlistUndoRestoresQueueAndPosition()
+PASS   : VideoWallTest::playlistSessionRecoveryPreservesQueuePaused()
+PASS   : VideoWallTest::playlistShortcutsTargetChosenSource()
+PASS   : VideoWallTest::playlistMenuEditsPreservePausedIntentAndCloseUndo()
+PASS   : VideoWallTest::cleanupTestCase()
+Totals: 13 passed, 0 failed, 0 skipped, 0 blacklisted, 9161ms
+
+Rendered captures
+Source: build/acceptance/playlists/capture.log
+PASS   : VideoWallCapture::initTestCase()
+PASS   : VideoWallCapture::captureLayouts()
+PASS   : VideoWallCapture::cleanupTestCase()
+Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 18248ms

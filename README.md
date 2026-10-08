@@ -64,6 +64,7 @@ Configure these commands in the app’s **Settings → Configure Keyboard Shortc
 | `Ctrl+Return` | Add selected videos as separate panes |
 | `Ctrl+Shift+L` | Create one playlist from selected videos, in browser order |
 | `Ctrl+Alt+L` | Append selected videos to the chosen audio pane |
+| `Ctrl+Alt+Space` | Play or pause the chosen audio pane |
 | `Ctrl+Alt+Left` / `Ctrl+Alt+Right` | Previous / next track in the chosen audio pane |
 | `Ctrl+Alt+R` | Cycle Don’t loop → Loop current video → Loop playlist |
 | `Ctrl+Alt+Q` | Open the chosen audio pane’s playlist |

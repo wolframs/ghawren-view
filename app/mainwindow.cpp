@@ -29,6 +29,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include <QFileDialog>
 #include <QImageReader>
 #include <QLineEdit>
+#include <QMediaPlayer>
 #include <QMenuBar>
 #include <QMouseEvent>
 #include <QPushButton>
@@ -536,7 +537,11 @@ struct MainWindow::Private {
         connect(playlistAppend, &QAction::triggered, q, [this, selectedPlaylistUrls] {
             mVideoWallPage->appendToPane(mVideoWallPage->audioPane(), selectedPlaylistUrls());
         });
-        for (const auto &definition : QList<QStringList>{{QStringLiteral("wall_playlist_previous"),
+        for (const auto &definition : QList<QStringList>{{QStringLiteral("wall_playlist_play_pause"),
+                                                          i18n("Play or pause chosen pane"),
+                                                          QStringLiteral("media-playback-start"),
+                                                          QStringLiteral("Ctrl+Alt+Space")},
+                                                         {QStringLiteral("wall_playlist_previous"),
                                                           i18n("Previous track in chosen pane"),
                                                           QStringLiteral("media-skip-backward"),
                                                           QStringLiteral("Ctrl+Alt+Left")},
@@ -558,7 +563,9 @@ struct MainWindow::Private {
                 auto pane = mVideoWallPage->audioPane();
                 if (!pane)
                     return;
-                if (key == QStringLiteral("wall_playlist_previous"))
+                if (key == QStringLiteral("wall_playlist_play_pause"))
+                    mVideoWallPage->setSourcePlayback(pane->player()->playbackState() != QMediaPlayer::PlayingState);
+                else if (key == QStringLiteral("wall_playlist_previous"))
                     pane->previousTrack();
                 else if (key == QStringLiteral("wall_playlist_next"))
                     pane->nextTrack();
@@ -1132,7 +1139,8 @@ struct MainWindow::Private {
         if (auto enlarge = actionCollection->action(QStringLiteral("wall_enlarge")))
             enlarge->setEnabled(wallMode && mVideoWallPage->paneCount() > 0);
         auto sourcePane = mVideoWallPage->audioPane();
-        for (const QString &key : {QStringLiteral("wall_playlist_previous"),
+        for (const QString &key : {QStringLiteral("wall_playlist_play_pause"),
+                                   QStringLiteral("wall_playlist_previous"),
                                    QStringLiteral("wall_playlist_next"),
                                    QStringLiteral("wall_playlist_repeat"),
                                    QStringLiteral("wall_playlist_show")}) {

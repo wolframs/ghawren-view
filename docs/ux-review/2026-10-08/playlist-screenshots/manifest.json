@@ -1,0 +1,27 @@
+{
+  "date": "2026-10-08",
+  "generator": "scripts/capture-video-wall.sh / tests/manual/videowallcapture.cpp",
+  "style": "Layan/Kvantum, Qt xcb on Xvfb, QT_SCALE_FACTOR=1.25",
+  "media": "Synthetic landscape and portrait clips; output volume zero",
+  "scope": "Three playlist states selected from thirteen capture states. Original UX artifacts remain unchanged.",
+  "files": [
+    {
+      "file": "12-playlists.png",
+      "width": 1875,
+      "height": 1125,
+      "sha256": "674bed3cfabf959ddd4e4eb68d1c5e0f554474969265907add42d2f35e5700a7"
+    },
+    {
+      "file": "13-playlist-menu.png",
+      "width": 1920,
+      "height": 1200,
+      "sha256": "de18205c544daf5b05cd6bf2b36aed78afac925f209bd2f632bb2484c2cfa582"
+    },
+    {
+      "file": "14-narrow-playlists.png",
+      "width": 1291,
+      "height": 875,
+      "sha256": "ac44e4b733b4af91254661ba6cfacd91ed6144ccfab8eb0365d6ac5e980cfd4a"
+    }
+  ]
+}

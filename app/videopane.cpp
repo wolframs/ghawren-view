@@ -361,9 +361,7 @@ void VideoPane::showPlaylist()
     auto repeatMenu = menu->addMenu(i18n("Repeat"));
     auto group = new QActionGroup(repeatMenu);
     for (const auto mode : {NoRepeat, RepeatOne, RepeatPlaylist}) {
-        auto action = repeatMenu->addAction(mode == NoRepeat        ? i18n("Don't repeat")
-                                                : mode == RepeatOne ? i18n("Repeat current video")
-                                                                    : i18n("Repeat playlist"));
+        auto action = repeatMenu->addAction(mode == NoRepeat ? i18n("Don't loop") : mode == RepeatOne ? i18n("Loop current video") : i18n("Loop playlist"));
         action->setCheckable(true);
         action->setChecked(mRepeatMode == mode);
         group->addAction(action);
@@ -378,7 +376,8 @@ void VideoPane::showPlaylist()
     for (int index = 0; index < mPlaylist.size(); ++index) {
         const auto &url = mPlaylist.at(index);
         const QString name = url.fileName().isEmpty() ? url.toDisplayString() : url.fileName();
-        auto action = menu->addAction(QStringLiteral("%1. %2").arg(index + 1).arg(QString(name).replace(QLatin1Char('&'), QStringLiteral("&&"))));
+        const QString displayName = menu->fontMetrics().elidedText(name, Qt::ElideMiddle, qBound(220, width(), 560));
+        auto action = menu->addAction(QStringLiteral("%1. %2").arg(index + 1).arg(QString(displayName).replace(QLatin1Char('&'), QStringLiteral("&&"))));
         action->setCheckable(true);
         action->setChecked(index == mCurrentIndex);
         action->setToolTip(url.toDisplayString());
@@ -453,9 +452,7 @@ void VideoPane::updateState()
 {
     const QString identity = i18n("Pane %1: %2", mPaneNumber, mUrl.fileName());
     const QString state = stateDescription();
-    const QString repeat = mRepeatMode == RepeatOne ? i18n("Repeat current video")
-        : mRepeatMode == RepeatPlaylist             ? i18n("Repeat playlist")
-                                                    : i18n("No repeat");
+    const QString repeat = mRepeatMode == RepeatOne ? i18n("Loop current video") : mRepeatMode == RepeatPlaylist ? i18n("Loop playlist") : i18n("No repeat");
     mPlaylistButton->setText(QStringLiteral("%1/%2").arg(mCurrentIndex + 1).arg(mPlaylist.size()));
     mPlaylistButton->setIcon(QIcon::fromTheme(mRepeatMode == RepeatOne            ? QStringLiteral("media-playlist-repeat-song")
                                                   : mRepeatMode == RepeatPlaylist ? QStringLiteral("media-playlist-repeat")

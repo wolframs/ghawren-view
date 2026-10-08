@@ -7,6 +7,7 @@
 - Added configurable chosen-pane playlist shortcuts, desktop media Next/Previous and repeat control, including distinct track IDs for duplicate queue entries.
 - Extended Undo and paused session recovery to retain complete playlists, current index and repeat mode. Existing one-video sessions migrate.
 - Browser badges now include every queued video. Playlist actions update immediately when the chosen source or track changes.
+- Verified 37 wall checks, 8 MPRIS checks and 13 native Wayland playlist checks, including setup/cleanup. [Playlist guide and acceptance evidence](docs/ux-review/2026-10-08/PLAYLISTS.md).
 
 ## 2026-10-08 — everyday-use improvements
 

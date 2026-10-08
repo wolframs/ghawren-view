@@ -54,3 +54,12 @@ The review is a candidate backlog; this file records delivered behavior separate
 - Added separate MPRIS and screenshot helper scripts. Saved ten inspected Layan captures with hashes and capture assertions, plus durable [verification receipts](verification-results.txt).
 - Verified the actual executable's remembered-folder, explicit-folder and missing-folder launch paths. Reinstalled the desktop entry and launched the current build through KDE; left that instance open for the user.
 - [Implementation status](IMPLEMENTATION_STATUS.md) maps all 52 candidates to present behavior and remaining acceptance. [QA.md](QA.md) records unrecorded flicker, Orca, theme/font, physical drag/drop, backend and long-session limits. This checkpoint completes the implementation pass, without declaring those manual quality gates closed.
+
+
+### Per-pane playlists
+
+- Delivered the requested grouped-drop/append semantics, per-pane queues, three repeat modes, chosen-pane configurable transport shortcuts, and media-key playlist routing.
+- Extended Undo and paused session recovery with queue/index/repeat; queued-file browser badges refresh after edits. Added compact queue controls and bounded long menu labels.
+- Integration checks caught and fixed replacement URL reentrancy, loss of Ended state when pausing at end-of-media, and modified arrows falling through to a different pane's seek slider. The final chosen-pane play/pause key is registered and tested.
+- Final validation: **37 wall checks, 8 MPRIS checks, and 13 native Wayland playlist checks passed**, including setup/cleanup. Rendered capture assertions passed for thirteen states; three new playlist states are retained with hashes.
+- See [playlist behavior, shortcuts and acceptance](PLAYLISTS.md). Physical cross-application drag/drop and unrecorded flicker acceptance remain distinct from synthetic/native Qt event tests.

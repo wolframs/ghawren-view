@@ -2,6 +2,8 @@
 
 The implementation prioritizes browsing while two to four independent videos play. The original review is retained unchanged except for links to delivery status. These checks describe observed results, not an assertion that every possible desktop/backend combination is covered.
 
+For the later playlist implementation and its updated test totals, see [PLAYLISTS.md](PLAYLISTS.md). This page preserves the preceding UX checkpoint.
+
 ## Automated results
 
 | Run | Result | Scope |

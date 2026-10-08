@@ -2,6 +2,8 @@
 
 This is a handoff snapshot of the current implementation against the [52 candidate improvements](UX_BACKLOG.md). “Baseline present” means the corresponding behavior exists in this checkout; it does not mean every acceptance condition has passed. Open work is listed per item and in the quality gates below. The priority remains browsing folders while two to four videos keep playing.
 
+The subsequent [per-pane playlist delivery](PLAYLISTS.md) adds grouped drops, appending, track navigation and three repeat modes, with its own updated verification receipts. The original baseline results below are retained for provenance.
+
 ## Candidate status
 
 | ID | Current baseline | Remaining acceptance or limitation |

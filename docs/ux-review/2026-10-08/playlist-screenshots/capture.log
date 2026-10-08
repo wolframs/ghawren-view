@@ -1,0 +1,342 @@
+dbus-daemon[1035004]: [session uid=1000 pid=1035004 pidfd=5] Activating service name='org.freedesktop.portal.Desktop' requested by ':1.0' (uid=1000 pid=1035018 comm="build/bin/videowallcapture --fixtures ~" label="unconfined")
+dbus-daemon[1035004]: [session uid=1000 pid=1035004 pidfd=5] Activating service name='org.freedesktop.impl.portal.PermissionStore' requested by ':1.1' (uid=1000 pid=1035021 comm="/usr/libexec/xdg-desktop-portal" label="unconfined")
+dbus-daemon[1035004]: [session uid=1000 pid=1035004 pidfd=5] Successfully activated service 'org.freedesktop.impl.portal.PermissionStore'
+dbus-daemon[1035004]: [session uid=1000 pid=1035004 pidfd=5] Activating service name='org.freedesktop.portal.Documents' requested by ':1.1' (uid=1000 pid=1035021 comm="/usr/libexec/xdg-desktop-portal" label="unconfined")
+dbus-daemon[1035004]: [session uid=1000 pid=1035004 pidfd=5] Successfully activated service 'org.freedesktop.portal.Documents'
+
+(/usr/libexec/xdg-desktop-portal:1035021): xdg-desktop-portal-WARNING **: 22:11:36.156: Choosing gtk.portal for org.freedesktop.impl.portal.Lockdown as a last-resort fallback
+dbus-daemon[1035004]: [session uid=1000 pid=1035004 pidfd=5] Activating service name='org.freedesktop.impl.portal.desktop.gtk' requested by ':1.1' (uid=1000 pid=1035021 comm="/usr/libexec/xdg-desktop-portal" label="unconfined")
+dbus-daemon[1035004]: [session uid=1000 pid=1035004 pidfd=5] Successfully activated service 'org.freedesktop.impl.portal.desktop.gtk'
+dbus-daemon[1035004]: [session uid=1000 pid=1035004 pidfd=5] Activating service name='org.freedesktop.impl.portal.desktop.kde' requested by ':1.1' (uid=1000 pid=1035021 comm="/usr/libexec/xdg-desktop-portal" label="unconfined")
+********* Start testing of VideoWallCapture *********
+Config: Using QtTest library 6.10.2, Qt 6.10.2 (x86_64-little_endian-lp64 shared (dynamic) release build; by GCC 15.2.0), ubuntu 26.04
+PASS   : VideoWallCapture::initTestCase()
+QWARN  : VideoWallCapture::captureLayouts() kf.kwidgetsaddons: Invalid pixmap specified.
+QWARN  : VideoWallCapture::captureLayouts() QTimeLine::setDuration: cannot set duration <= 0
+QWARN  : VideoWallCapture::captureLayouts() kf.kwidgetsaddons: Invalid pixmap specified.
+QWARN  : VideoWallCapture::captureLayouts() QTimeLine::setDuration: cannot set duration <= 0
+QWARN  : VideoWallCapture::captureLayouts() kf.kwidgetsaddons: Invalid pixmap specified.
+QWARN  : VideoWallCapture::captureLayouts() QTimeLine::setDuration: cannot set duration <= 0
+QWARN  : VideoWallCapture::captureLayouts() kf.kwidgetsaddons: Invalid pixmap specified.
+QWARN  : VideoWallCapture::captureLayouts() QTimeLine::setDuration: cannot set duration <= 0
+dbus-daemon[1035004]: [session uid=1000 pid=1035004 pidfd=5] Successfully activated service 'org.freedesktop.impl.portal.desktop.kde'
+qt.accessibility.atspi: AtSpiAdaptor::applicationInterface does not implement "GetApplicationBusAddress" "/org/a11y/atspi/accessible/root"
+QWARN  : VideoWallCapture::captureLayouts() kf.kwidgetsaddons: Invalid pixmap specified.
+QWARN  : VideoWallCapture::captureLayouts() QTimeLine::setDuration: cannot set duration <= 0
+dbus-daemon[1035004]: [session uid=1000 pid=1035004 pidfd=5] Activating service name='org.freedesktop.impl.portal.desktop.kwallet' requested by ':1.1' (uid=1000 pid=1035021 comm="/usr/libexec/xdg-desktop-portal" label="unconfined")
+kf.wallet.ksecretd: Lacking a socket, pipe: 0 env: 0
+dbus-daemon[1035004]: [session uid=1000 pid=1035004 pidfd=5] Successfully activated service 'org.freedesktop.portal.Desktop'
+qt.qpa.services: Failed to register with host portal QDBusError("org.freedesktop.portal.Error.Failed", "Could not register app ID: Connection already associated with an application ID")
+dbus-daemon[1035004]: [session uid=1000 pid=1035004 pidfd=5] Activating service name='org.freedesktop.FileManager1' requested by ':1.0' (uid=1000 pid=1035018 comm="build/bin/videowallcapture --fixtures ~" label="unconfined")
+QWARN  : VideoWallCapture::captureLayouts() qt.qpa.services: Failed to register with host portal QDBusError("org.freedesktop.portal.Error.Failed", "Could not register app ID: App info not found for 'org.kde.ghawren-view'")
+QWARN  : VideoWallCapture::captureLayouts() qt.qpa.services: Failed to register with host portal QDBusError("org.freedesktop.portal.Error.Failed", "Could not register app ID: App info not found for 'org.kde.ghawren-view'")
+dbus-daemon[1035004]: [session uid=1000 pid=1035004 pidfd=5] Successfully activated service 'org.freedesktop.impl.portal.desktop.kwallet'
+qt.accessibility.atspi: AtSpiAdaptor::applicationInterface does not implement "GetApplicationBusAddress" "/org/a11y/atspi/accessible/root"
+dbus-daemon[1035004]: [session uid=1000 pid=1035004 pidfd=5] Successfully activated service 'org.freedesktop.FileManager1'
+org.kde.dolphin: Could not load default global viewproperties
+org.kde.dolphin: Could not load default global viewproperties
+qt.accessibility.atspi: AtSpiAdaptor::applicationInterface does not implement "GetApplicationBusAddress" "/org/a11y/atspi/accessible/root"
+QINFO  : VideoWallCapture::captureLayouts() Saved ~/Projects/ghawren-view/build/acceptance/playlists/02-empty-wall.png
+QINFO  : VideoWallCapture::captureLayouts() qt.multimedia.ffmpeg: Using Qt multimedia with FFmpeg version 8.0.1-3ubuntu2 GPL version 2 or later
+QWARN  : VideoWallCapture::captureLayouts() spaVisitChoice: parse error "Object: size 144, type Spa:Pod:Object:Param:Format (262147), id Spa:Enum:ParamId:EnumFormat (3)" "  Prop: key Spa:Pod:Object:Param:Format:mediaType (1), flags 00000000" "    Id 1        (Spa:Enum:MediaType:audio)" "  Prop: key Spa:Pod:Object:Param:Format:mediaSubtype (2), flags 00000000" "    Id 3        (Spa:Enum:MediaSubtype:iec958)" "  Prop: key Spa:Pod:Object:Param:Format:Audio:iec958Codec (65542), flags 00000000" "    Choice: type Spa:Enum:Choice:Enum, flags 00000000 24 4" "      Id 1        (Spa:Enum:AudioIEC958Codec:PCM)" "      Id 1        (Spa:Enum:AudioIEC958Codec:PCM)" "  Prop: key Spa:Pod:Object:Param:Format:Audio:rate (65539), flags 00000000" "    Choice: type Spa:Enum:Choice:Range, flags 00000000 28 4" "      Int 48000" "      Int 32000" "      Int 48000"
+Input #0, mov,mp4,m4a,3gp,3g2,mj2, from '~/Projects/ghawren-view/build/capture-state/fixtures/landscape-reference.mp4':
+  Metadata:
+    major_brand     : isom
+    minor_version   : 512
+    compatible_brands: isomiso2mp41
+    encoder         : Lavf62.3.100
+  Duration: 00:00:10.00, start: 0.000000, bitrate: 1065 kb/s
+  Stream #0:0[0x1](und): Video: mpeg4 (Simple Profile) (mp4v / 0x7634706D), yuv420p, 640x360 [SAR 1:1 DAR 16:9], 1063 kb/s, 15 fps, 15 tbr, 15360 tbn (default)
+    Metadata:
+      handler_name    : VideoHandler
+      vendor_id       : [0][0][0][0]
+      encoder         : Lavc62.11.100 mpeg4
+QWARN  : VideoWallCapture::captureLayouts() qt.core.qfuture.continuations: Parent future has 2 result(s), but only the first result will be handled in the continuation.
+QINFO  : VideoWallCapture::captureLayouts() qt.multimedia.playbackengine.codec: "No HW decoder found"
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0x619b53bed140] Format mov,mp4,m4a,3gp,3g2,mj2 detected only with low score of 1, misdetection possible!
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0x619b53bed140] moov atom not found
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0x619b53bed140] Format mov,mp4,m4a,3gp,3g2,mj2 detected only with low score of 1, misdetection possible!
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0x619b53bed140] moov atom not found
+QINFO  : VideoWallCapture::captureLayouts() 03-single-pane.png landscape-reference.mp4 decoded frame true position 1266 state Playing · No audio · Source muted
+QINFO  : VideoWallCapture::captureLayouts() Saved ~/Projects/ghawren-view/build/acceptance/playlists/03-single-pane.png
+Input #0, mov,mp4,m4a,3gp,3g2,mj2, from '~/Projects/ghawren-view/build/capture-state/fixtures/2026-10-08-comparison-take-02-landscape-reference-with-a-long-descriptive-filename.mp4':
+  Metadata:
+    major_brand     : isom
+    minor_version   : 512
+    compatible_brands: isomiso2mp41
+    encoder         : Lavf62.3.100
+  Duration: 00:00:10.00, start: 0.000000, bitrate: 1065 kb/s
+  Stream #0:0[0x1](und): Video: mpeg4 (Simple Profile) (mp4v / 0x7634706D), yuv420p, 640x360 [SAR 1:1 DAR 16:9], 1063 kb/s, 15 fps, 15 tbr, 15360 tbn (default)
+    Metadata:
+      handler_name    : VideoHandler
+      vendor_id       : [0][0][0][0]
+      encoder         : Lavc62.11.100 mpeg4
+QINFO  : VideoWallCapture::captureLayouts() 04-two-panes.png landscape-reference.mp4 decoded frame true position 1533 state Playing · No audio · Source muted
+QINFO  : VideoWallCapture::captureLayouts() qt.multimedia.playbackengine.codec: "No HW decoder found"
+QINFO  : VideoWallCapture::captureLayouts() 04-two-panes.png 2026-10-08-comparison-take-02-landscape-reference-with-a-long-descriptive-filename.mp4 decoded frame true position 1266 state Playing · No audio
+QINFO  : VideoWallCapture::captureLayouts() Saved ~/Projects/ghawren-view/build/acceptance/playlists/04-two-panes.png
+QINFO  : VideoWallCapture::captureLayouts() 05-browser-selection.png landscape-reference.mp4 decoded frame true position 3266 state Playing · No audio · Source muted
+QINFO  : VideoWallCapture::captureLayouts() 05-browser-selection.png 2026-10-08-comparison-take-02-landscape-reference-with-a-long-descriptive-filename.mp4 decoded frame true position 1533 state Playing · No audio
+QINFO  : VideoWallCapture::captureLayouts() Saved ~/Projects/ghawren-view/build/acceptance/playlists/05-browser-selection.png
+Input #0, mov,mp4,m4a,3gp,3g2,mj2, from '~/Projects/ghawren-view/build/capture-state/fixtures/portrait-reference.mp4':
+  Metadata:
+    major_brand     : isom
+    minor_version   : 512
+    compatible_brands: isomiso2mp41
+    encoder         : Lavf62.3.100
+  Duration: 00:00:10.00, start: 0.000000, bitrate: 1268 kb/s
+  Stream #0:0[0x1](und): Video: mpeg4 (Simple Profile) (mp4v / 0x7634706D), yuv420p, 360x640 [SAR 1:1 DAR 9:16], 1267 kb/s, 15 fps, 15 tbr, 15360 tbn (default)
+    Metadata:
+      handler_name    : VideoHandler
+      vendor_id       : [0][0][0][0]
+      encoder         : Lavc62.11.100 mpeg4
+Input #0, mov,mp4,m4a,3gp,3g2,mj2, from '~/Projects/ghawren-view/build/capture-state/fixtures/landscape-reference.mp4':
+  Metadata:
+    major_brand     : isom
+    minor_version   : 512
+    compatible_brands: isomiso2mp41
+    encoder         : Lavf62.3.100
+  Duration: 00:00:10.00, start: 0.000000, bitrate: 1065 kb/s
+  Stream #0:0[0x1](und): Video: mpeg4 (Simple Profile) (mp4v / 0x7634706D), yuv420p, 640x360 [SAR 1:1 DAR 16:9], 1063 kb/s, 15 fps, 15 tbr, 15360 tbn (default)
+    Metadata:
+      handler_name    : VideoHandler
+      vendor_id       : [0][0][0][0]
+      encoder         : Lavc62.11.100 mpeg4
+QINFO  : VideoWallCapture::captureLayouts() 06-four-mixed-aspect.png landscape-reference.mp4 decoded frame true position 3600 state Playing · No audio · Source muted
+QINFO  : VideoWallCapture::captureLayouts() 06-four-mixed-aspect.png 2026-10-08-comparison-take-02-landscape-reference-with-a-long-descriptive-filename.mp4 decoded frame true position 1800 state Playing · No audio
+QINFO  : VideoWallCapture::captureLayouts() qt.multimedia.playbackengine.codec: "No HW decoder found"
+QINFO  : VideoWallCapture::captureLayouts() qt.multimedia.playbackengine.codec: "No HW decoder found"
+QINFO  : VideoWallCapture::captureLayouts() 06-four-mixed-aspect.png portrait-reference.mp4 decoded frame true position 1266 state Playing · No audio
+QINFO  : VideoWallCapture::captureLayouts() 06-four-mixed-aspect.png landscape-reference.mp4 decoded frame true position 1266 state Playing · No audio
+QINFO  : VideoWallCapture::captureLayouts() Saved ~/Projects/ghawren-view/build/acceptance/playlists/06-four-mixed-aspect.png
+Input #0, mov,mp4,m4a,3gp,3g2,mj2, from '~/Projects/ghawren-view/build/capture-state/fixtures/2026-10-08-comparison-take-02-landscape-reference-with-a-long-descriptive-filename.mp4':
+  Metadata:
+    major_brand     : isom
+    minor_version   : 512
+    compatible_brands: isomiso2mp41
+    encoder         : Lavf62.3.100
+  Duration: 00:00:10.00, start: 0.000000, bitrate: 1065 kb/s
+  Stream #0:0[0x1](und): Video: mpeg4 (Simple Profile) (mp4v / 0x7634706D), yuv420p, 640x360 [SAR 1:1 DAR 16:9], 1063 kb/s, 15 fps, 15 tbr, 15360 tbn (default)
+    Metadata:
+      handler_name    : VideoHandler
+      vendor_id       : [0][0][0][0]
+      encoder         : Lavc62.11.100 mpeg4
+Input #0, mov,mp4,m4a,3gp,3g2,mj2, from '~/Projects/ghawren-view/build/capture-state/fixtures/portrait-reference.mp4':
+  Metadata:
+    major_brand     : isom
+    minor_version   : 512
+    compatible_brands: isomiso2mp41
+    encoder         : Lavf62.3.100
+  Duration: 00:00:10.00, start: 0.000000, bitrate: 1268 kb/s
+  Stream #0:0[0x1](und): Video: mpeg4 (Simple Profile) (mp4v / 0x7634706D), yuv420p, 360x640 [SAR 1:1 DAR 9:16], 1267 kb/s, 15 fps, 15 tbr, 15360 tbn (default)
+    Metadata:
+      handler_name    : VideoHandler
+      vendor_id       : [0][0][0][0]
+      encoder         : Lavc62.11.100 mpeg4
+QINFO  : VideoWallCapture::captureLayouts() 07-six-mixed-aspect.png landscape-reference.mp4 decoded frame true position 5333 state Playing · No audio · Source muted
+QINFO  : VideoWallCapture::captureLayouts() 07-six-mixed-aspect.png 2026-10-08-comparison-take-02-landscape-reference-with-a-long-descriptive-filename.mp4 decoded frame true position 3533 state Playing · No audio
+QINFO  : VideoWallCapture::captureLayouts() 07-six-mixed-aspect.png portrait-reference.mp4 decoded frame true position 1466 state Playing · No audio
+QINFO  : VideoWallCapture::captureLayouts() 07-six-mixed-aspect.png landscape-reference.mp4 decoded frame true position 1466 state Playing · No audio
+QINFO  : VideoWallCapture::captureLayouts() qt.multimedia.playbackengine.codec: "No HW decoder found"
+QINFO  : VideoWallCapture::captureLayouts() qt.multimedia.playbackengine.codec: "No HW decoder found"
+QINFO  : VideoWallCapture::captureLayouts() 07-six-mixed-aspect.png 2026-10-08-comparison-take-02-landscape-reference-with-a-long-descriptive-filename.mp4 decoded frame true position 1266 state Playing · No audio
+QINFO  : VideoWallCapture::captureLayouts() 07-six-mixed-aspect.png portrait-reference.mp4 decoded frame true position 1266 state Playing · No audio
+QINFO  : VideoWallCapture::captureLayouts() Saved ~/Projects/ghawren-view/build/acceptance/playlists/07-six-mixed-aspect.png
+Input #0, mov,mp4,m4a,3gp,3g2,mj2, from '~/Projects/ghawren-view/build/capture-state/fixtures/landscape-reference.mp4':
+  Metadata:
+    major_brand     : isom
+    minor_version   : 512
+    compatible_brands: isomiso2mp41
+    encoder         : Lavf62.3.100
+  Duration: 00:00:10.00, start: 0.000000, bitrate: 1065 kb/s
+  Stream #0:0[0x1](und): Video: mpeg4 (Simple Profile) (mp4v / 0x7634706D), yuv420p, 640x360 [SAR 1:1 DAR 16:9], 1063 kb/s, 15 fps, 15 tbr, 15360 tbn (default)
+    Metadata:
+      handler_name    : VideoHandler
+      vendor_id       : [0][0][0][0]
+      encoder         : Lavc62.11.100 mpeg4
+Input #0, mov,mp4,m4a,3gp,3g2,mj2, from '~/Projects/ghawren-view/build/capture-state/fixtures/portrait-reference.mp4':
+  Metadata:
+    major_brand     : isom
+    minor_version   : 512
+    compatible_brands: isomiso2mp41
+    encoder         : Lavf62.3.100
+  Duration: 00:00:10.00, start: 0.000000, bitrate: 1268 kb/s
+  Stream #0:0[0x1](und): Video: mpeg4 (Simple Profile) (mp4v / 0x7634706D), yuv420p, 360x640 [SAR 1:1 DAR 9:16], 1267 kb/s, 15 fps, 15 tbr, 15360 tbn (default)
+    Metadata:
+      handler_name    : VideoHandler
+      vendor_id       : [0][0][0][0]
+      encoder         : Lavc62.11.100 mpeg4
+Input #0, mov,mp4,m4a,3gp,3g2,mj2, from '~/Projects/ghawren-view/build/capture-state/fixtures/2026-10-08-comparison-take-02-landscape-reference-with-a-long-descriptive-filename.mp4':
+  Metadata:
+    major_brand     : isom
+    minor_version   : 512
+    compatible_brands: isomiso2mp41
+    encoder         : Lavf62.3.100
+  Duration: 00:00:10.00, start: 0.000000, bitrate: 1065 kb/s
+  Stream #0:0[0x1](und): Video: mpeg4 (Simple Profile) (mp4v / 0x7634706D), yuv420p, 640x360 [SAR 1:1 DAR 16:9], 1063 kb/s, 15 fps, 15 tbr, 15360 tbn (default)
+    Metadata:
+      handler_name    : VideoHandler
+      vendor_id       : [0][0][0][0]
+      encoder         : Lavc62.11.100 mpeg4
+Input #0, mov,mp4,m4a,3gp,3g2,mj2, from '~/Projects/ghawren-view/build/capture-state/fixtures/landscape-reference.mp4':
+  Metadata:
+    major_brand     : isom
+    minor_version   : 512
+    compatible_brands: isomiso2mp41
+    encoder         : Lavf62.3.100
+  Duration: 00:00:10.00, start: 0.000000, bitrate: 1065 kb/s
+  Stream #0:0[0x1](und): Video: mpeg4 (Simple Profile) (mp4v / 0x7634706D), yuv420p, 640x360 [SAR 1:1 DAR 16:9], 1063 kb/s, 15 fps, 15 tbr, 15360 tbn (default)
+    Metadata:
+      handler_name    : VideoHandler
+      vendor_id       : [0][0][0][0]
+      encoder         : Lavc62.11.100 mpeg4
+QINFO  : VideoWallCapture::captureLayouts() qt.multimedia.playbackengine.codec: "No HW decoder found"
+QINFO  : VideoWallCapture::captureLayouts() qt.multimedia.playbackengine.codec: "No HW decoder found"
+QINFO  : VideoWallCapture::captureLayouts() qt.multimedia.playbackengine.codec: "No HW decoder found"
+QINFO  : VideoWallCapture::captureLayouts() qt.multimedia.playbackengine.codec: "No HW decoder found"
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0x619b53bed140] Format mov,mp4,m4a,3gp,3g2,mj2 detected only with low score of 1, misdetection possible!
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0x619b53bed140] moov atom not found
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0x619b53bed140] Format mov,mp4,m4a,3gp,3g2,mj2 detected only with low score of 1, misdetection possible!
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0x619b53bed140] moov atom not found
+QINFO  : VideoWallCapture::captureLayouts() 08-narrow-four-panes.png landscape-reference.mp4 decoded frame true position 1266 state Playing · No audio · Source muted
+QINFO  : VideoWallCapture::captureLayouts() 08-narrow-four-panes.png portrait-reference.mp4 decoded frame true position 1266 state Playing · No audio
+QINFO  : VideoWallCapture::captureLayouts() 08-narrow-four-panes.png 2026-10-08-comparison-take-02-landscape-reference-with-a-long-descriptive-filename.mp4 decoded frame true position 1266 state Playing · No audio
+QINFO  : VideoWallCapture::captureLayouts() 08-narrow-four-panes.png landscape-reference.mp4 decoded frame true position 1266 state Playing · No audio
+QINFO  : VideoWallCapture::captureLayouts() Saved ~/Projects/ghawren-view/build/acceptance/playlists/08-narrow-four-panes.png
+Input #0, mov,mp4,m4a,3gp,3g2,mj2, from '~/Projects/ghawren-view/build/capture-state/fixtures/landscape-reference.mp4':
+  Metadata:
+    major_brand     : isom
+    minor_version   : 512
+    compatible_brands: isomiso2mp41
+    encoder         : Lavf62.3.100
+  Duration: 00:00:10.00, start: 0.000000, bitrate: 1065 kb/s
+  Stream #0:0[0x1](und): Video: mpeg4 (Simple Profile) (mp4v / 0x7634706D), yuv420p, 640x360 [SAR 1:1 DAR 16:9], 1063 kb/s, 15 fps, 15 tbr, 15360 tbn (default)
+    Metadata:
+      handler_name    : VideoHandler
+      vendor_id       : [0][0][0][0]
+      encoder         : Lavc62.11.100 mpeg4
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0x7078480026c0] Format mov,mp4,m4a,3gp,3g2,mj2 detected only with low score of 1, misdetection possible!
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0x7078480026c0] moov atom not found
+QWARN  : VideoWallCapture::captureLayouts() qt.multimedia.ffmpeg.mediadataholder: Could not open media. FFmpeg error description: Invalid data found when processing input
+QINFO  : VideoWallCapture::captureLayouts() qt.multimedia.playbackengine.codec: "No HW decoder found"
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0x619b53bed140] Format mov,mp4,m4a,3gp,3g2,mj2 detected only with low score of 1, misdetection possible!
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0x619b53bed140] moov atom not found
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0x619b53bed140] Format mov,mp4,m4a,3gp,3g2,mj2 detected only with low score of 1, misdetection possible!
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0x619b53bed140] moov atom not found
+QINFO  : VideoWallCapture::captureLayouts() 09-error-pane.png landscape-reference.mp4 decoded frame true position 1266 state Playing · No audio · Source muted
+QINFO  : VideoWallCapture::captureLayouts() 09-error-pane.png unreadable-reference.mp4 expected invalid source; error QMediaPlayer::FormatError
+QINFO  : VideoWallCapture::captureLayouts() Saved ~/Projects/ghawren-view/build/acceptance/playlists/09-error-pane.png
+Input #0, mov,mp4,m4a,3gp,3g2,mj2, from '~/Projects/ghawren-view/build/capture-state/fixtures/landscape-reference.mp4':
+  Metadata:
+    major_brand     : isom
+    minor_version   : 512
+    compatible_brands: isomiso2mp41
+    encoder         : Lavf62.3.100
+  Duration: 00:00:10.00, start: 0.000000, bitrate: 1065 kb/s
+  Stream #0:0[0x1](und): Video: mpeg4 (Simple Profile) (mp4v / 0x7634706D), yuv420p, 640x360 [SAR 1:1 DAR 16:9], 1063 kb/s, 15 fps, 15 tbr, 15360 tbn (default)
+    Metadata:
+      handler_name    : VideoHandler
+      vendor_id       : [0][0][0][0]
+      encoder         : Lavc62.11.100 mpeg4
+Input #0, mov,mp4,m4a,3gp,3g2,mj2, from '~/Projects/ghawren-view/build/capture-state/fixtures/portrait-reference.mp4':
+  Metadata:
+    major_brand     : isom
+    minor_version   : 512
+    compatible_brands: isomiso2mp41
+    encoder         : Lavf62.3.100
+  Duration: 00:00:10.00, start: 0.000000, bitrate: 1268 kb/s
+  Stream #0:0[0x1](und): Video: mpeg4 (Simple Profile) (mp4v / 0x7634706D), yuv420p, 360x640 [SAR 1:1 DAR 9:16], 1267 kb/s, 15 fps, 15 tbr, 15360 tbn (default)
+    Metadata:
+      handler_name    : VideoHandler
+      vendor_id       : [0][0][0][0]
+      encoder         : Lavc62.11.100 mpeg4
+QINFO  : VideoWallCapture::captureLayouts() qt.multimedia.playbackengine.codec: "No HW decoder found"
+QINFO  : VideoWallCapture::captureLayouts() qt.multimedia.playbackengine.codec: "No HW decoder found"
+QINFO  : VideoWallCapture::captureLayouts() 10-focus-enlarged.png landscape-reference.mp4 decoded frame true position 1266 state Playing · No audio
+QINFO  : VideoWallCapture::captureLayouts() 10-focus-enlarged.png portrait-reference.mp4 decoded frame true position 1266 state Playing · No audio · Source muted
+QINFO  : VideoWallCapture::captureLayouts() Saved ~/Projects/ghawren-view/build/acceptance/playlists/10-focus-enlarged.png
+QINFO  : VideoWallCapture::captureLayouts() 11-muted-paused.png landscape-reference.mp4 decoded frame true position 1533 state Paused · No audio
+QINFO  : VideoWallCapture::captureLayouts() 11-muted-paused.png portrait-reference.mp4 decoded frame true position 1533 state Playing · No audio · Source muted
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0x619b53bed140] Format mov,mp4,m4a,3gp,3g2,mj2 detected only with low score of 1, misdetection possible!
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0x619b53bed140] moov atom not found
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0x619b53bed140] Format mov,mp4,m4a,3gp,3g2,mj2 detected only with low score of 1, misdetection possible!
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0x619b53bed140] moov atom not found
+QINFO  : VideoWallCapture::captureLayouts() Saved ~/Projects/ghawren-view/build/acceptance/playlists/11-muted-paused.png
+QWARN  : VideoWallCapture::captureLayouts() qt.multimedia.ffmpeg.mediadataholder: Could not open media. FFmpeg error description: Immediate exit requested
+Input #0, mov,mp4,m4a,3gp,3g2,mj2, from '~/Projects/ghawren-view/build/capture-state/fixtures/landscape-reference.mp4':
+  Metadata:
+    major_brand     : isom
+    minor_version   : 512
+    compatible_brands: isomiso2mp41
+    encoder         : Lavf62.3.100
+  Duration: 00:00:10.00, start: 0.000000, bitrate: 1065 kb/s
+  Stream #0:0[0x1](und): Video: mpeg4 (Simple Profile) (mp4v / 0x7634706D), yuv420p, 640x360 [SAR 1:1 DAR 16:9], 1063 kb/s, 15 fps, 15 tbr, 15360 tbn (default)
+    Metadata:
+      handler_name    : VideoHandler
+      vendor_id       : [0][0][0][0]
+      encoder         : Lavc62.11.100 mpeg4
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0x707948053bc0] moov atom not found
+QWARN  : VideoWallCapture::captureLayouts() qt.multimedia.ffmpeg.mediadataholder: Could not open media. FFmpeg error description: Invalid data found when processing input
+Input #0, mov,mp4,m4a,3gp,3g2,mj2, from '~/Projects/ghawren-view/build/capture-state/fixtures/portrait-reference.mp4':
+  Metadata:
+    major_brand     : isom
+    minor_version   : 512
+    compatible_brands: isomiso2mp41
+    encoder         : Lavf62.3.100
+  Duration: 00:00:10.00, start: 0.000000, bitrate: 1268 kb/s
+  Stream #0:0[0x1](und): Video: mpeg4 (Simple Profile) (mp4v / 0x7634706D), yuv420p, 360x640 [SAR 1:1 DAR 9:16], 1267 kb/s, 15 fps, 15 tbr, 15360 tbn (default)
+    Metadata:
+      handler_name    : VideoHandler
+      vendor_id       : [0][0][0][0]
+      encoder         : Lavc62.11.100 mpeg4
+QINFO  : VideoWallCapture::captureLayouts() qt.multimedia.playbackengine.codec: "No HW decoder found"
+QINFO  : VideoWallCapture::captureLayouts() qt.multimedia.playbackengine.codec: "No HW decoder found"
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0x619b53bed140] Format mov,mp4,m4a,3gp,3g2,mj2 detected only with low score of 1, misdetection possible!
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0x619b53bed140] moov atom not found
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0x619b53bed140] Format mov,mp4,m4a,3gp,3g2,mj2 detected only with low score of 1, misdetection possible!
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0x619b53bed140] moov atom not found
+QINFO  : VideoWallCapture::captureLayouts() 12-playlists.png landscape-reference.mp4 decoded frame true position 1266 state Playing · No audio · Source muted
+QINFO  : VideoWallCapture::captureLayouts() 12-playlists.png portrait-reference.mp4 decoded frame true position 1266 state Playing · No audio
+QINFO  : VideoWallCapture::captureLayouts() Saved ~/Projects/ghawren-view/build/acceptance/playlists/12-playlists.png
+QWARN  : VideoWallCapture::captureLayouts() qt.multimedia.ffmpeg.mediadataholder: Could not open media. FFmpeg error description: Immediate exit requested
+Input #0, mov,mp4,m4a,3gp,3g2,mj2, from '~/Projects/ghawren-view/build/capture-state/fixtures/landscape-reference.mp4':
+  Metadata:
+    major_brand     : isom
+    minor_version   : 512
+    compatible_brands: isomiso2mp41
+    encoder         : Lavf62.3.100
+  Duration: 00:00:10.00, start: 0.000000, bitrate: 1065 kb/s
+  Stream #0:0[0x1](und): Video: mpeg4 (Simple Profile) (mp4v / 0x7634706D), yuv420p, 640x360 [SAR 1:1 DAR 16:9], 1063 kb/s, 15 fps, 15 tbr, 15360 tbn (default)
+    Metadata:
+      handler_name    : VideoHandler
+      vendor_id       : [0][0][0][0]
+      encoder         : Lavc62.11.100 mpeg4
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0x707848008b40] moov atom not found
+QWARN  : VideoWallCapture::captureLayouts() qt.multimedia.ffmpeg.mediadataholder: Could not open media. FFmpeg error description: Invalid data found when processing input
+Input #0, mov,mp4,m4a,3gp,3g2,mj2, from '~/Projects/ghawren-view/build/capture-state/fixtures/portrait-reference.mp4':
+  Metadata:
+    major_brand     : isom
+    minor_version   : 512
+    compatible_brands: isomiso2mp41
+    encoder         : Lavf62.3.100
+  Duration: 00:00:10.00, start: 0.000000, bitrate: 1268 kb/s
+  Stream #0:0[0x1](und): Video: mpeg4 (Simple Profile) (mp4v / 0x7634706D), yuv420p, 360x640 [SAR 1:1 DAR 9:16], 1267 kb/s, 15 fps, 15 tbr, 15360 tbn (default)
+    Metadata:
+      handler_name    : VideoHandler
+      vendor_id       : [0][0][0][0]
+      encoder         : Lavc62.11.100 mpeg4
+QINFO  : VideoWallCapture::captureLayouts() 14-narrow-playlists.png landscape-reference.mp4 decoded frame true position 1533 state Playing · No audio · Source muted
+QINFO  : VideoWallCapture::captureLayouts() 14-narrow-playlists.png portrait-reference.mp4 decoded frame true position 1533 state Playing · No audio
+QINFO  : VideoWallCapture::captureLayouts() qt.multimedia.playbackengine.codec: "No HW decoder found"
+QINFO  : VideoWallCapture::captureLayouts() qt.multimedia.playbackengine.codec: "No HW decoder found"
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0x619b53bed140] Format mov,mp4,m4a,3gp,3g2,mj2 detected only with low score of 1, misdetection possible!
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0x619b53bed140] moov atom not found
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0x619b53bed140] Format mov,mp4,m4a,3gp,3g2,mj2 detected only with low score of 1, misdetection possible!
+[mov,mp4,m4a,3gp,3g2,mj2 @ 0x619b53bed140] moov atom not found
+QINFO  : VideoWallCapture::captureLayouts() 14-narrow-playlists.png landscape-reference.mp4 decoded frame true position 1266 state Playing · No audio
+QINFO  : VideoWallCapture::captureLayouts() 14-narrow-playlists.png portrait-reference.mp4 decoded frame true position 1266 state Playing · No audio
+QINFO  : VideoWallCapture::captureLayouts() Saved ~/Projects/ghawren-view/build/acceptance/playlists/14-narrow-playlists.png
+PASS   : VideoWallCapture::captureLayouts()
+PASS   : VideoWallCapture::cleanupTestCase()
+Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 18248ms
+********* Finished testing of VideoWallCapture *********

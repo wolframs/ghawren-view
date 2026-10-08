@@ -2,7 +2,7 @@
 
 The intended daily workflow is **browse files while two to four videos keep playing**, inside a native Gwenview explorer. Videos remain independent; one chosen pane supplies sound. This review turns that working prototype into a concrete improvement backlog.
 
-[Prioritized backlog](UX_BACKLOG.md) · [Decision record](DECISIONS.md) · [Conversation and provenance](conversation/)
+[Per-pane playlists and acceptance](PLAYLISTS.md) · [Prioritized backlog](UX_BACKLOG.md) · [Decision record](DECISIONS.md) · [Conversation and provenance](conversation/)
 
 ## Evidence
 

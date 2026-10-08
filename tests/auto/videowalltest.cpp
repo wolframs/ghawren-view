@@ -90,6 +90,7 @@ private Q_SLOTS:
     void playlistUndoRestoresQueueAndPosition();
     void playlistSessionRecoveryPreservesQueuePaused();
     void playlistShortcutsTargetChosenSource();
+    void playlistMenuEditsPreservePausedIntentAndCloseUndo();
 
 private:
     QTemporaryDir mFixtures;
@@ -1216,7 +1217,72 @@ void VideoWallTest::playlistShortcutsTargetChosenSource()
     QCOMPARE(players[1]->repeatMode(), VideoPane::RepeatPlaylist);
     QTest::keyClick(firstSeek, Qt::Key_R, Qt::ControlModifier | Qt::AltModifier);
     QCOMPARE(players[1]->repeatMode(), VideoPane::NoRepeat);
+    QTest::keyClick(firstSeek, Qt::Key_Space, Qt::ControlModifier | Qt::AltModifier);
+    QTRY_COMPARE(players[1]->player()->playbackState(), QMediaPlayer::PlayingState);
+    QCOMPARE(players[0]->player()->playbackState(), QMediaPlayer::PausedState);
+    QCOMPARE(players[0]->player()->position(), unselectedPosition);
+    QTest::keyClick(firstSeek, Qt::Key_Space, Qt::ControlModifier | Qt::AltModifier);
+    QTRY_COMPARE(players[1]->player()->playbackState(), QMediaPlayer::PausedState);
+    QCOMPARE(players[0]->player()->playbackState(), QMediaPlayer::PausedState);
     QCOMPARE(mWall->audioPane(), players[1]);
+}
+
+void VideoWallTest::playlistMenuEditsPreservePausedIntentAndCloseUndo()
+{
+    VideoPane *pane = mWall->panes().first();
+    pane->setPlaybackIntent(false);
+    pane->setPlaylist({mUrls[0], mUrls[1], mUrls[0]});
+    pane->setRepeatMode(VideoPane::RepeatPlaylist);
+    QTRY_COMPARE(pane->player()->playbackState(), QMediaPlayer::PausedState);
+    const auto triggerMenuAction = [pane](const QString &text) {
+        pane->showPlaylist();
+        auto menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        if (!menu || menu->objectName() != QStringLiteral("panePlaylistMenu"))
+            return false;
+        for (auto action : menu->actions()) {
+            if (action->text() == text) {
+                action->trigger();
+                // Real menu activation closes the popup. Programmatic QAction
+                // activation also needs dismissal if the action made no change.
+                if (QApplication::activePopupWidget() == menu)
+                    menu->close();
+                return true;
+            }
+        }
+        menu->close();
+        return false;
+    };
+    QVERIFY(triggerMenuAction(QStringLiteral("2. feed-2.mp4")));
+    QCOMPARE(pane->currentIndex(), 1);
+    QCOMPARE(pane->url(), mUrls[1]);
+    QTRY_COMPARE(pane->player()->playbackState(), QMediaPlayer::PausedState);
+    QVERIFY(!pane->playbackIntent());
+
+    QVERIFY(triggerMenuAction(QStringLiteral("Remove current video")));
+    QCOMPARE(pane->playlist(), (QList<QUrl>{mUrls[0], mUrls[0]}));
+    QCOMPARE(pane->currentIndex(), 1);
+    QCOMPARE(pane->url(), mUrls[0]);
+    QCOMPARE(pane->repeatMode(), VideoPane::RepeatPlaylist);
+    QTRY_COMPARE(pane->player()->playbackState(), QMediaPlayer::PausedState);
+    QVERIFY(!pane->playbackIntent());
+
+    pane->player()->setPosition(2400);
+    QTRY_VERIFY(qAbs(pane->player()->position() - 2400) < 200);
+    const qint64 position = pane->player()->position();
+    QVERIFY(triggerMenuAction(QStringLiteral("Keep only current video")));
+    QCOMPARE(pane->playlist(), (QList<QUrl>{mUrls[0]}));
+    QCOMPARE(pane->currentIndex(), 0);
+    QCOMPARE(pane->player()->position(), position);
+    QVERIFY(!pane->playbackIntent());
+    QVERIFY(triggerMenuAction(QStringLiteral("Remove current video")));
+    QCOMPARE(mWall->paneCount(), 1);
+    mWall->undo();
+    QCOMPARE(mWall->paneCount(), 2);
+    auto restored = mWall->panes().first();
+    QCOMPARE(restored->playlist(), (QList<QUrl>{mUrls[0]}));
+    QCOMPARE(restored->repeatMode(), VideoPane::RepeatPlaylist);
+    QTRY_COMPARE(restored->player()->playbackState(), QMediaPlayer::PausedState);
+    QTRY_VERIFY(qAbs(restored->player()->position() - position) < 500);
 }
 
 QTEST_MAIN(VideoWallTest)
