@@ -90,8 +90,9 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "gwenview_app_debug.h"
 #include "imageopscontextmanageritem.h"
 #include "infocontextmanageritem.h"
-#include "viewmainpage.h"
+#include "videopane.h"
 #include "videowallpage.h"
+#include "viewmainpage.h"
 #ifndef GWENVIEW_SEMANTICINFO_BACKEND_NONE
 #include "semanticinfocontextmanageritem.h"
 #endif
@@ -212,6 +213,14 @@ struct MainWindow::Private {
     QAction *mViewAction = nullptr;
     QAction *mWallAction = nullptr;
     QAction *mWallAddAction = nullptr;
+    QAction *mWallVideosOnlyAction = nullptr;
+    QList<QAction *> mWallOnlyActions;
+    MimeTypeUtils::Kinds mKindsBeforeWall;
+    bool mWallFilterActive = false;
+    QAction *mWallFocusAction = nullptr;
+    bool mFocusPreviousFullScreen = false;
+    bool mFocusPreviousBrowser = true;
+    QPointer<VideoPane> mFocusPreviousPane;
     QAction *mGoUpAction = nullptr;
     QAction *mGoToPreviousAction = nullptr;
     QAction *mGoToNextAction = nullptr;
@@ -440,6 +449,156 @@ struct MainWindow::Private {
         mWallAddAction->setIcon(QIcon::fromTheme(QStringLiteral("list-add")));
         actionCollection->setDefaultShortcut(mWallAddAction, Qt::CTRL | Qt::Key_Return);
         mVideoWallPage->setAddAction(mWallAddAction);
+
+        auto wallCommand = [this, actionCollection, view](const QString &name, const QString &text, const QString &icon, const QKeySequence &shortcut = {}) {
+            auto command = view->addAction(name);
+            command->setText(text);
+            command->setIcon(QIcon::fromTheme(icon));
+            actionCollection->setDefaultShortcut(command, shortcut);
+            mWallOnlyActions.append(command);
+            return command;
+        };
+        for (const auto &definition : QList<QStringList>{
+                 {QStringLiteral("wall_pause_all"), i18n("Pause wall"), QStringLiteral("media-playback-pause"), QStringLiteral("Ctrl+Alt+P")},
+                 {QStringLiteral("wall_clear"), i18n("Clear wall"), QStringLiteral("edit-clear"), QString()},
+                 {QStringLiteral("wall_mute"), i18n("Mute wall"), QStringLiteral("audio-volume-muted"), QStringLiteral("Ctrl+Alt+M")},
+                 {QStringLiteral("wall_hide_browser"), i18n("Hide browser"), QStringLiteral("view-split-left-right"), QStringLiteral("Ctrl+Alt+B")},
+                 {QStringLiteral("wall_undo"), i18n("Undo wall change"), QStringLiteral("edit-undo"), QStringLiteral("Ctrl+Alt+Z")},
+                 {QStringLiteral("wall_restore_session"), i18n("Restore last wall (paused)"), QStringLiteral("document-revert"), QString()}}) {
+            auto command = wallCommand(definition[0], definition[1], definition[2], QKeySequence(definition[3]));
+            mVideoWallPage->setAction(definition[0], command);
+            // Controller maintains availability; widget context scopes shortcuts to the wall.
+            mWallOnlyActions.removeOne(command);
+            command->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+            mVideoWallPage->addAction(command);
+        }
+        mWallVideosOnlyAction = wallCommand(QStringLiteral("wall_videos_only"), i18n("Videos only"), QStringLiteral("video-x-generic"));
+        mWallVideosOnlyAction->setCheckable(true);
+        mWallVideosOnlyAction->setChecked(KConfigGroup(KSharedConfig::openConfig(), "VideoWall").readEntry("VideosOnly", false));
+        connect(mWallVideosOnlyAction, &QAction::toggled, q, [this](bool checked) {
+            KConfigGroup(KSharedConfig::openConfig(), "VideoWall").writeEntry("VideosOnly", checked);
+            updateWallFilter();
+        });
+        auto find = wallCommand(QStringLiteral("wall_find"), i18n("Find filename"), QStringLiteral("edit-find"), QKeySequence(QStringLiteral("Ctrl+Shift+F")));
+        connect(find, &QAction::triggered, q, [this]() {
+            mVideoWallPage->setBrowserVisible(true);
+            mBrowseMainPage->focusNameFilter();
+        });
+        mBrowseMainPage->setWallBrowserActions(mWallVideosOnlyAction, find);
+        auto advance = wallCommand(QStringLiteral("wall_add_advance"),
+                                   i18n("Add selected and advance"),
+                                   QStringLiteral("list-add"),
+                                   QKeySequence(QStringLiteral("Ctrl+Shift+Return")));
+        connect(advance, &QAction::triggered, q, [this]() {
+            if (!mWallAddAction->isEnabled())
+                return;
+            int lastRow = mThumbnailView->currentIndex().row();
+            for (const auto &index : mContextManager->selectionModel()->selectedIndexes())
+                lastRow = qMax(lastRow, index.row());
+            const int before = mVideoWallPage->paneCount();
+            q->addSelectedVideosToWall();
+            if (mVideoWallPage->paneCount() <= before || mVideoWallPage->paneCount() >= VideoWallPage::MaxPaneCount)
+                return;
+            for (int row = lastRow + 1; row < mDirModel->rowCount(); ++row) {
+                const QModelIndex next = mDirModel->index(row, 0);
+                if (MimeTypeUtils::fileItemKind(mDirModel->itemForIndex(next)) == MimeTypeUtils::KIND_VIDEO) {
+                    mThumbnailView->setCurrentIndex(next);
+                    mThumbnailView->scrollTo(next);
+                    break;
+                }
+            }
+        });
+        for (int i = 1; i <= VideoWallPage::MaxPaneCount; ++i) {
+            auto source = wallCommand(QStringLiteral("wall_source_%1").arg(i),
+                                      i18n("Choose sound from pane %1", i),
+                                      QStringLiteral("audio-volume-high"),
+                                      QKeySequence(QStringLiteral("Alt+%1").arg(i)));
+            connect(source, &QAction::triggered, q, [this, i]() {
+                mVideoWallPage->selectAudioNumber(i);
+            });
+        }
+        auto focusBrowser =
+            wallCommand(QStringLiteral("wall_focus_browser"), i18n("Focus browser"), QStringLiteral("folder"), QKeySequence(QStringLiteral("Ctrl+Alt+F")));
+        connect(focusBrowser, &QAction::triggered, q, [this]() {
+            mVideoWallPage->setBrowserVisible(true);
+            mThumbnailView->setFocus();
+        });
+        auto focusPane = wallCommand(QStringLiteral("wall_focus_next"),
+                                     i18n("Focus next video pane"),
+                                     QStringLiteral("go-next"),
+                                     QKeySequence(QStringLiteral("Ctrl+Alt+N")));
+        connect(focusPane, &QAction::triggered, q, [this]() {
+            auto panes = mVideoWallPage->panes();
+            panes.removeIf([](VideoPane *pane) {
+                return !pane->isVisible();
+            });
+            if (panes.isEmpty())
+                return;
+            int current = -1;
+            for (int i = 0; i < panes.size(); ++i) {
+                if (panes[i] == QApplication::focusWidget() || panes[i]->isAncestorOf(QApplication::focusWidget()))
+                    current = i;
+            }
+            panes[(current + 1) % panes.size()]->focusVideo();
+        });
+        auto enlarge = wallCommand(QStringLiteral("wall_enlarge"),
+                                   i18n("Enlarge chosen pane / restore grid"),
+                                   QStringLiteral("view-fullscreen"),
+                                   QKeySequence(QStringLiteral("Ctrl+Alt+E")));
+        mVideoWallPage->setAction(QStringLiteral("wall_enlarge"), enlarge);
+        connect(enlarge, &QAction::triggered, q, [this]() {
+            mVideoWallPage->toggleEnlargedPane();
+        });
+        mWallFocusAction = wallCommand(QStringLiteral("wall_focus_view"),
+                                       i18n("Focus view"),
+                                       QStringLiteral("view-fullscreen"),
+                                       QKeySequence(QStringLiteral("Ctrl+Alt+Return")));
+        mWallFocusAction->setCheckable(true);
+        mVideoWallPage->setAction(QStringLiteral("wall_focus_view"), mWallFocusAction);
+        connect(mWallFocusAction, &QAction::toggled, q, [this](bool enabled) {
+            if (enabled) {
+                mFocusPreviousFullScreen = q->isFullScreen();
+                mFocusPreviousBrowser = mVideoWallPage->browserVisible();
+                const int previous = mVideoWallPage->enlargedPaneNumber();
+                mFocusPreviousPane = previous > 0 ? mVideoWallPage->panes().value(previous - 1) : nullptr;
+                if (!mVideoWallPage->isEnlarged())
+                    mVideoWallPage->toggleEnlargedPane();
+                mVideoWallPage->setBrowserVisible(false);
+                if (!q->isFullScreen()) {
+                    mFullScreenAction->setChecked(true);
+                    q->toggleFullScreen(true);
+                }
+            } else {
+                mVideoWallPage->restoreGrid();
+                if (mFocusPreviousPane) {
+                    const int previous = mVideoWallPage->panes().indexOf(mFocusPreviousPane);
+                    if (previous >= 0)
+                        mVideoWallPage->toggleEnlargedPane(previous + 1);
+                }
+                mVideoWallPage->setBrowserVisible(mFocusPreviousBrowser);
+                if (q->isFullScreen() != mFocusPreviousFullScreen) {
+                    mFullScreenAction->setChecked(mFocusPreviousFullScreen);
+                    q->toggleFullScreen(mFocusPreviousFullScreen);
+                }
+            }
+            mWallFocusAction->setText(enabled ? i18n("Exit focus view") : i18n("Focus view"));
+        });
+        connect(mVideoWallPage, &VideoWallPage::enlargedChanged, q, [this](bool enlarged) {
+            if (!enlarged && mWallFocusAction->isChecked())
+                mWallFocusAction->setChecked(false);
+        });
+        connect(mVideoWallPage, &VideoWallPage::paneCountChanged, q, [this]() {
+            mBrowseMainPage->setWallUrls(mVideoWallPage->urls());
+            updateActions();
+        });
+        connect(mVideoWallPage, &VideoWallPage::showInBrowserRequested, q, [this](const QUrl &url) {
+            mVideoWallPage->setBrowserVisible(true);
+            q->openDirUrl(url.adjusted(QUrl::RemoveFilename));
+            mContextManager->setUrlToSelect(url);
+        });
+        connect(mVideoWallPage, &VideoWallPage::openInViewRequested, q, [this](const QUrl &url) {
+            q->openUrl(url);
+        });
 
         mViewModeActionGroup = new QActionGroup(q);
         mViewModeActionGroup->addAction(mBrowseAction);
@@ -829,6 +988,35 @@ struct MainWindow::Private {
         setActionEnabled("view_toggle_spotlightmode", enabled);
     }
 
+    void updateWallMedia()
+    {
+#ifdef HAVE_QTDBUS
+        if (!mMpris2Service)
+            return;
+        auto pane = mVideoWallPage->audioPane();
+        mMpris2Service->setWallPlayer(pane ? pane->player() : nullptr, pane ? pane->audioOutput() : nullptr);
+        mMpris2Service->setWallActive(mCurrentMainPageId == VideoWallPageId);
+#endif
+    }
+
+    void updateWallFilter()
+    {
+        const bool wall = mCurrentMainPageId == VideoWallPageId;
+        if (wall && !mWallFilterActive) {
+            mKindsBeforeWall = mDirModel->kindFilter();
+            mWallFilterActive = true;
+        }
+        if (wall) {
+            mDirModel->setKindFilter(mWallVideosOnlyAction->isChecked()
+                                         ? MimeTypeUtils::Kinds(MimeTypeUtils::KIND_DIR | MimeTypeUtils::KIND_ARCHIVE | MimeTypeUtils::KIND_VIDEO)
+                                         : mKindsBeforeWall | MimeTypeUtils::KIND_VIDEO);
+        } else if (mWallFilterActive) {
+            mWallFilterActive = false;
+            mDirModel->setKindFilter(mKindsBeforeWall);
+        }
+        mBrowseMainPage->setWallMode(wall);
+    }
+
     void updateActions()
     {
         bool isRasterImage = false;
@@ -852,15 +1040,31 @@ struct MainWindow::Private {
         actionCollection->action(QStringLiteral("file_print"))->setEnabled(isRasterImage);
         actionCollection->action(QStringLiteral("file_print_preview"))->setEnabled(isRasterImage);
 
-        bool hasVideoSelection = false;
+        int selectedVideoCount = 0;
         const auto wallSelection = mContextManager->selectedFileItemList();
         for (const KFileItem &item : wallSelection) {
             if (MimeTypeUtils::fileItemKind(item) == MimeTypeUtils::KIND_VIDEO) {
-                hasVideoSelection = true;
-                break;
+                ++selectedVideoCount;
             }
         }
-        mWallAddAction->setEnabled(hasVideoSelection && mCurrentMainPageId != StartMainPageId);
+        const int room = VideoWallPage::MaxPaneCount - mVideoWallPage->paneCount();
+        mWallAddAction->setEnabled(selectedVideoCount > 0 && room > 0 && mCurrentMainPageId != StartMainPageId);
+        mWallAddAction->setToolTip(room == 0 ? i18n("Wall full — close a pane to add another")
+                                             : i18n("Add %1 selected videos; %2 spaces available", selectedVideoCount, room));
+        mVideoWallPage->setSelectedBrowserUrl(selectedVideoCount == 1 && wallSelection.size() == 1 ? wallSelection.first().url() : QUrl());
+        for (auto command : std::as_const(mWallOnlyActions))
+            command->setEnabled(mCurrentMainPageId == VideoWallPageId);
+        if (auto advance = actionCollection->action(QStringLiteral("wall_add_advance")))
+            advance->setEnabled(mCurrentMainPageId == VideoWallPageId && mWallAddAction->isEnabled());
+        const bool wallMode = mCurrentMainPageId == VideoWallPageId;
+        mWallFocusAction->setEnabled(wallMode && (mVideoWallPage->paneCount() > 0 || mWallFocusAction->isChecked()));
+        if (auto enlarge = actionCollection->action(QStringLiteral("wall_enlarge")))
+            enlarge->setEnabled(wallMode && mVideoWallPage->paneCount() > 0);
+        mVideoWallPage->setActive(wallMode);
+        updateWallMedia();
+        mToggleOperationsSideBarAction->setVisible(!wallMode);
+        mGoToPreviousAction->setToolTip(wallMode ? i18n("Select previous media file") : i18n("Previous image"));
+        mGoToNextAction->setToolTip(wallMode ? i18n("Select next media file") : i18n("Next image"));
 
 #if HAVE_PURPOSE
         const KFileItemList selectedFiles = mContextManager->selectedFileItemList();
@@ -1145,6 +1349,17 @@ MainWindow::MainWindow()
 #ifdef HAVE_QTDBUS
     d->mMpris2Service =
         new Mpris2Service(d->mSlideShow, d->mContextManager, d->mToggleSlideShowAction, d->mFullScreenAction, d->mGoToPreviousAction, d->mGoToNextAction, this);
+    connect(d->mVideoWallPage, &VideoWallPage::audioSourceChanged, this, [this]() {
+        d->updateWallMedia();
+    });
+    connect(d->mMpris2Service, &Mpris2Service::playRequested, d->mVideoWallPage, [this]() {
+        d->mVideoWallPage->setSourcePlayback(true);
+    });
+    connect(d->mMpris2Service, &Mpris2Service::pauseRequested, d->mVideoWallPage, [this]() {
+        d->mVideoWallPage->setSourcePlayback(false);
+    });
+    connect(d->mMpris2Service, &Mpris2Service::volumeRequested, d->mVideoWallPage, &VideoWallPage::setVolume);
+    d->updateWallMedia();
 #endif
 
     auto ratingMenu = static_cast<QMenu *>(guiFactory()->container(QStringLiteral("rating"), this));
@@ -1163,6 +1378,11 @@ MainWindow::MainWindow()
 
 MainWindow::~MainWindow()
 {
+    disconnect(d->mVideoWallPage, nullptr, this, nullptr);
+#ifdef HAVE_QTDBUS
+    delete d->mMpris2Service;
+    d->mMpris2Service = nullptr;
+#endif
     delete d->mThumbnailProvider;
     delete d;
 }
@@ -1229,8 +1449,11 @@ void MainWindow::startSlideShow()
 
 void MainWindow::setActiveViewModeAction(QAction *action)
 {
+    if (action != d->mWallAction && d->mWallFocusAction->isChecked())
+        d->mWallFocusAction->setChecked(false);
     if (action != d->mWallAction && d->mBrowseMainPage->parentWidget() != d->mViewStackedWidget) {
-        d->mVideoWallPage->pauseAll();
+        d->mVideoWallPage->pauseForHiddenMode();
+        d->mVideoWallPage->detachBrowser();
         d->mBrowseMainPage->setParent(d->mViewStackedWidget);
         d->mViewStackedWidget->addWidget(d->mBrowseMainPage);
     }
@@ -1265,6 +1488,7 @@ void MainWindow::setActiveViewModeAction(QAction *action)
         }
         setCaption(d->mUrlNavigator->locationUrl().adjusted(QUrl::RemoveScheme).toString());
     }
+    d->updateWallFilter();
     d->autoAssignThumbnailProvider();
     toggleSideBar(d->sideBarVisibility());
     toggleStatusBar(d->statusBarVisibility());
@@ -1375,12 +1599,16 @@ void MainWindow::goUp()
 
 void MainWindow::showStartMainPage()
 {
-    d->mVideoWallPage->pauseAll();
+    if (d->mWallFocusAction->isChecked())
+        d->mWallFocusAction->setChecked(false);
+    d->mVideoWallPage->pauseForHiddenMode();
+    d->mVideoWallPage->detachBrowser();
     if (d->mBrowseMainPage->parentWidget() != d->mViewStackedWidget) {
         d->mBrowseMainPage->setParent(d->mViewStackedWidget);
         d->mViewStackedWidget->addWidget(d->mBrowseMainPage);
     }
     d->mCurrentMainPageId = StartMainPageId;
+    d->updateWallFilter();
     d->setActionsDisabledOnStartMainPageEnabled(false);
 
     d->saveSplitterConfig();
@@ -1609,6 +1837,10 @@ void MainWindow::slotSelectionChanged()
 void MainWindow::slotCurrentDirUrlChanged(const QUrl &url)
 {
     if (url.isValid()) {
+        if (url.isLocalFile() && QFileInfo(url.toLocalFile()).isDir()) {
+            KConfigGroup group(KSharedConfig::openConfig(), "VideoWall");
+            group.writeEntry("LastFolder", url);
+        }
         d->mUrlNavigator->setLocationUrl(url);
         d->mGoUpAction->setEnabled(url.path() != "/");
         if (d->mCurrentMainPageId == BrowseMainPageId || d->mCurrentMainPageId == VideoWallPageId) {
@@ -1765,6 +1997,12 @@ void MainWindow::leaveFullScreen()
 
 void MainWindow::toggleFullScreen(bool checked)
 {
+    if (!checked && d->mWallFocusAction && d->mWallFocusAction->isChecked()) {
+        // A direct fullscreen exit also unwinds the temporary wall layout.
+        d->mFocusPreviousFullScreen = false;
+        d->mWallFocusAction->setChecked(false);
+        return;
+    }
     setUpdatesEnabled(false);
     if (checked) {
         leaveSpotlightMode();

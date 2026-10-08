@@ -59,3 +59,11 @@ ecm_add_test(videowalltest.cpp
     LINK_LIBRARIES Qt::Test gwenview_app
 )
 add_dependencies(buildtests videowalltest)
+
+if (HAVE_QTDBUS)
+    ecm_add_test(wallmpristest.cpp
+        TEST_NAME wallmpristest
+        LINK_LIBRARIES Qt::Test Qt::DBus gwenview_app
+    )
+    add_dependencies(buildtests wallmpristest)
+endif()

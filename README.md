@@ -19,14 +19,16 @@ Open videos directly into the wall:
 
 - Browse folders on the left while up to six video panes play on the right.
 - Select videos and click **Add selected**, press **Ctrl+Enter**, double-click a video, or drag videos onto the wall.
-- Each pane has its own play/pause button, timeline, and looping playback.
-- Click **Listen** or click a video's surface to select its sound. All other panes stay muted.
+- Each pane has its own play/pause button and timeline. Playback, seek position, loop, speed, and Fit/Fill are per pane.
+- Click **Listen** or left-click a video's surface to choose its sound. Other panes stay muted; the wall can also be muted or have its volume changed.
 - The same file can be added more than once and played at different positions.
-- **Pause all** pauses every pane. The close button removes one pane; **Clear** removes them all.
-- Browsing another directory keeps the playing panes. Switching to **Browse**, **View**, or Home pauses the wall and retains its panes for your return.
+- **Pause all** and **Resume wall** preserve individual pause intent. Closing or clearing panes offers **Undo** and releases the removed players.
+- Browsing another directory keeps playback. Leaving wall mode pauses it; returning offers explicit **Resume wall**.
+- **Videos only** keeps folders available, and **Find filename** focuses Gwenview's existing name filter. Browser membership badges show pane numbers.
+- Use **Enlarge chosen pane** or **Focus view** for temporary viewing space. Focus view restores the previous browser, layout, and fullscreen state when exited.
 - **View** opens images with Gwenview's normal viewing and editing tools. **Ctrl+Shift+W** returns to the wall.
 
-This first version uses Qt Multimedia, Gwenview's existing playback backend. Haruna/libmpv controls and live-stream URL entry have not been integrated. The wall is retained within the current window, not saved across application restarts.
+The wall uses Qt Multimedia and Gwenview's playback backend. On restart, the last wall can be restored explicitly in a paused state. Live-stream URL entry and named walls are not part of this interface.
 
 The executable is `build/bin/ghawren-view`. It uses its own `ghawren-viewrc` settings and runs alongside the installed Gwenview.
 
@@ -36,7 +38,26 @@ Add **Ghawren View** to KDE's app launcher:
 ./scripts/install-launcher.sh
 ```
 
-The user-local launcher calls this checkout's `run.sh`, so it always opens the latest binary in `build/bin/ghawren-view` in wall mode. Rebuilding needs no launcher update. Run the installer again if you move the checkout. Without file arguments it opens your Pictures folder, matching `run.sh`.
+The user-local launcher calls this checkout's `run.sh`, so it always opens the latest binary in `build/bin/ghawren-view` in wall mode. Rebuilding needs no launcher update. Run the installer again if you move the checkout. With no arguments it opens the last valid folder, falling back to Pictures (or Home if Pictures is unavailable). Explicit file and folder arguments take precedence.
+
+## Wall shortcuts
+
+These wall commands are configurable in KDE's shortcut settings and are scoped to the wall:
+
+| Shortcut | Action |
+| --- | --- |
+| `Alt+1` … `Alt+6` | Choose the numbered pane as the sound source |
+| `Ctrl+Shift+F` | Find a filename in the browser |
+| `Ctrl+Alt+B` | Hide or show the browser |
+| `Ctrl+Alt+P` | Pause or resume the wall |
+| `Ctrl+Alt+M` | Mute or unmute the wall |
+| `Ctrl+Alt+Z` | Undo the latest wall change |
+| `Ctrl+Alt+E` | Enlarge the selected pane or restore the grid |
+| `Ctrl+Alt+Return` | Enter or exit Focus view |
+| `Ctrl+Alt+N` | Focus the next pane |
+| `Ctrl+Alt+F` | Focus the browser |
+| `Ctrl+Shift+Return` | Add selected videos and advance to the next video |
+| `Ctrl+Return` | Add selected videos |
 
 The wall's gaps and pane borders paint with opaque theme colours, avoiding reliance on translucent parent painting around Qt's native video surfaces. The rest of the interface continues to use the desktop's widget style.
 
@@ -56,12 +77,19 @@ The local build disables optional image annotations and the Baloo metadata backe
 ./scripts/test-video-wall.sh
 ```
 
-The Qt integration tests generate two actual MPEG-4/AAC clips with FFmpeg and check decoded video frames, simultaneous progress, independent pause and seek, exclusive audio routing, browser navigation, pane closure, the six-pane limit, clearing, and returning from Browse mode. A painting regression checks opaque backgrounds and selected-pane border colours with a translucent palette during playback and mouse hover. Test audio volume is zero; mute state is checked without emitting tones on the speakers.
+Run the separate MPRIS integration target when QtDBus is available:
 
-Tests run in an isolated Xvfb display and D-Bus session with their own settings. The rendered window screenshot is saved to `build/acceptance/video-wall.png`; logs are in `build/video-wall-tests.txt` and `build/video-wall-tests-runtime.log`.
+```sh
+cmake --build build --target wallmpristest -j 6
+dbus-run-session -- xvfb-run -a build/bin/wallmpristest
+```
+
+The Qt integration tests generate real media with FFmpeg and check decoded frames, simultaneous independent playback, pause intent, seek input, audio routing and mute, filter/navigation behavior, retry, Undo and session recovery, and temporary layout changes. A painting regression checks opaque backgrounds and selected-pane borders using a translucent palette during playback and hover. The MPRIS suite checks remote playback, seek, metadata, volume and service lifecycle. Test audio volume is zero.
+
+The video-wall script runs in an isolated Xvfb display and D-Bus session with its own settings. The rendered window screenshot is saved to `build/acceptance/video-wall.png`; logs are in `build/video-wall-tests.txt` and `build/video-wall-tests-runtime.log`.
 
 The original Gwenview documentation and license notices are retained. This fork remains GPL-2.0-or-later.
 
 ## UX improvement backlog
 
-The [2026-10-08 UX review](docs/ux-review/2026-10-08/README.md) contains a prioritized [52-item backlog](docs/ux-review/2026-10-08/UX_BACKLOG.md), screenshot evidence, and three critique rounds with `claude-opus-5-5`. It prioritizes browsing files while two to four videos keep playing, with effort estimates, dependencies, and acceptance checks.
+The [2026-10-08 UX review](docs/ux-review/2026-10-08/README.md) contains the prioritized [52-item backlog](docs/ux-review/2026-10-08/UX_BACKLOG.md), screenshot evidence, and three critique rounds. The [implementation status](docs/ux-review/2026-10-08/IMPLEMENTATION_STATUS.md) records delivered behavior and open acceptance work; it does not treat all 52 candidates as fully accepted.

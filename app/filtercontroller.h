@@ -123,6 +123,9 @@ public:
         }
         const SemanticInfoDirModel *currentModel = static_cast<const SemanticInfoDirModel *>(index.model());
         const KFileItem fileItem = currentModel->itemForIndex(index);
+        if (mKeepFolders && (fileItem.isDir() || MimeTypeUtils::fileItemKind(fileItem) == MimeTypeUtils::KIND_ARCHIVE)) {
+            return true;
+        }
         switch (mMode) {
         case Contains:
             if (currentModel->hasChildren(index)) {
@@ -137,6 +140,12 @@ public:
             }
             return !index.data().toString().contains(mText, Qt::CaseInsensitive);
         }
+    }
+
+    void setKeepFolders(bool keep)
+    {
+        mKeepFolders = keep;
+        model()->applyFilters();
     }
 
     void setText(const QString &text)
@@ -154,6 +163,7 @@ public:
 private:
     QString mText;
     Mode mMode;
+    bool mKeepFolders = false;
 };
 
 class NameFilterWidget : public QWidget
@@ -162,6 +172,11 @@ class NameFilterWidget : public QWidget
 public:
     NameFilterWidget(SortedDirModel *);
     ~NameFilterWidget() override;
+    void focusEditor();
+    void setKeepFolders(bool keep);
+
+protected:
+    bool eventFilter(QObject *, QEvent *) override;
 
 private Q_SLOTS:
     void applyNameFilter();
@@ -488,6 +503,8 @@ public:
     FilterController(QFrame *filterFrame, SortedDirModel *model);
 
     QList<QAction *> actionList() const;
+    void focusNameFilter();
+    void setKeepFolders(bool keep);
 
 private Q_SLOTS:
     void addFilterByName();
@@ -508,6 +525,7 @@ private:
     SortedDirModel *mDirModel;
     QList<QAction *> mActionList;
 
+    bool mKeepFolders = false;
     int mFilterWidgetCount; /**< How many filter widgets are in mFrame */
 };
 

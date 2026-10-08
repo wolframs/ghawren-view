@@ -1,6 +1,6 @@
 # Ghawren View: 52 improvements for everyday use
 
-**Priority: browse files while two to four videos keep playing.** This backlog follows three critique rounds between Codex and `claude-opus-5-5`, using eleven screenshots and the current implementation. It is a review and delivery plan; the changes below have not been implemented.
+**Priority: browse files while two to four videos keep playing.** This backlog follows three critique rounds between Codex and `claude-opus-5-5`, using eleven screenshots and the current implementation. This preserves the original review and delivery plan. See [implementation status](IMPLEMENTATION_STATUS.md) and the [delivery ledger](DELIVERY.md) for current behavior and verification; the acceptance criteria below are not automatic completion claims.
 
 The biggest opportunities are readable file identity, a browser that remembers its space, controls that tell the truth, confident audio control, and recovery from accidental actions. The existing independent playback, folder navigation and opaque wall painting are foundations to preserve.
 

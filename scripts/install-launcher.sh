@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 
 project = Path(sys.argv[1])
 applications = Path(os.environ.get('XDG_DATA_HOME') or Path.home() / '.local/share') / 'applications'
@@ -26,21 +27,29 @@ def exec_argument(value):
     return desktop_string('"' + value + '"')
 
 
-launcher.write_text(f'''[Desktop Entry]
+entry = f'''[Desktop Entry]
 Type=Application
 Name=Ghawren View
 GenericName=Media Browser and Video Wall
 Comment=Browse folders while independent video panes keep playing
 Exec={exec_argument(project / 'run.sh')} %U
 Path={desktop_string(project)}
-Icon=gwenview
+Icon={desktop_string(project / 'app/ghawren-view.svg')}
 Terminal=false
 StartupNotify=true
 StartupWMClass=org.kde.ghawren-view
 Categories=Qt;KDE;Graphics;Viewer;
 Keywords=Ghawren;Gwenview;Video;Wall;Images;Browse;
-''', encoding='utf-8')
-subprocess.run(['desktop-file-validate', str(launcher)], check=True)
+'''
+with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', suffix='.desktop', dir=applications, delete=False) as staged:
+    staged.write(entry)
+    staged_path = Path(staged.name)
+try:
+    subprocess.run(['desktop-file-validate', str(staged_path)], check=True)
+    staged_path.chmod(0o644)
+    staged_path.replace(launcher)
+finally:
+    staged_path.unlink(missing_ok=True)
 subprocess.run(['kbuildsycoca6', '--noincremental'], check=True)
 print(f'Installed {launcher}')
 print('Search for Ghawren View in the KDE app launcher.')

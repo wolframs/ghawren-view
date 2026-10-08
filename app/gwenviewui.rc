@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <!DOCTYPE gui SYSTEM "kpartgui.dtd">
-<gui name="ghawren-view" version="72">
+<gui name="ghawren-view" version="73">
 
 <MenuBar>
     <Menu name="file" >
@@ -21,7 +21,28 @@
         <Action name="browse" />
         <Action name="view" />
         <Action name="video_wall" />
-        <Action name="wall_add_selected" />
+        <Menu name="wall_controls"><text>Video Wall Controls</text>
+            <Action name="wall_add_selected" />
+            <Action name="wall_add_advance" />
+            <Action name="wall_pause_all" />
+            <Action name="wall_mute" />
+            <Action name="wall_hide_browser" />
+            <Action name="wall_videos_only" />
+            <Action name="wall_find" />
+            <Action name="wall_focus_browser" />
+            <Action name="wall_focus_next" />
+            <Action name="wall_enlarge" />
+            <Action name="wall_focus_view" />
+            <Action name="wall_undo" />
+            <Action name="wall_clear" />
+            <Action name="wall_restore_session" />
+            <Action name="wall_source_1" />
+            <Action name="wall_source_2" />
+            <Action name="wall_source_3" />
+            <Action name="wall_source_4" />
+            <Action name="wall_source_5" />
+            <Action name="wall_source_6" />
+        </Menu>
         <Separator/>
         <Action name="view_toggle_spotlightmode" />
         <Separator/>

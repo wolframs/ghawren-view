@@ -2,32 +2,47 @@
     SPDX-License-Identifier: GPL-2.0-or-later
 */
 #include <app/browsemainpage.h>
+#include <app/filtercontroller.h>
 #include <app/mainwindow.h>
 #include <app/videopane.h>
 #include <app/videowallpage.h>
 #include <lib/contextmanager.h>
 #include <lib/thumbnailview/thumbnailview.h>
 
+#include <QAbstractItemModel>
+#include <QAccessible>
+#include <QAction>
+#include <QApplication>
 #include <QAudioOutput>
 #include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QImage>
+#include <QLineEdit>
 #include <QMediaPlayer>
+#include <QMenu>
 #include <QProcess>
 #include <QScreen>
 #include <QSignalSpy>
 #include <QSlider>
+#include <QSplitter>
 #include <QStandardPaths>
+#include <QStringList>
 #include <QStyle>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimer>
 #include <QToolButton>
 #include <QVideoFrame>
 #include <QVideoSink>
 #include <QVideoWidget>
+#include <QWheelEvent>
 
 #include <KAboutData>
 #include <KActionCollection>
+#include <KConfigGroup>
 #include <KLocalizedString>
+#include <KSharedConfig>
 #include <KUrlNavigator>
 
 using namespace Gwenview;
@@ -47,10 +62,27 @@ private Q_SLOTS:
     void seekingOnlyChangesOnePane();
     void paneLimitAndClear();
     void leavingWallPausesPlayersAndPreservesPanes();
+    void videoSurfaceOnlySelectsAudioOnLeftClick();
+    void mutePersistsAcrossNumberedSourceSelection();
+    void bulkPauseResumePreservesIndividualPauseIntent();
+    void hiddenModeRequiresExplicitResume();
+    void undoCloseAndClearReleasesAndRestoresPlayers();
+    void initialControlsSilentMediaAndRetry();
+    void splitterWidthSurvivesWallRoundTrip();
+    void videosOnlyAndQuickFindKeepFoldersAndPlayback();
+    void pausedSessionRecoveryRestoresEntries();
+    void undoReplacementPreservesNewSourceAndMute();
+    void enlargingKeepsHiddenPanePlaying();
+    void focusViewRestoresPriorWallAndWindowState();
+    void wallCommandsAreDisabledInBrowseMode();
+    void seekInputRequiresFocus();
+    void accessibleControlsDistinguishDuplicatePanes();
 
 private:
     QTemporaryDir mFixtures;
     QList<QUrl> mUrls;
+    QUrl mSilentUrl;
+    QUrl mUnreadableUrl;
     MainWindow *mWindow = nullptr;
     VideoWallPage *mWall = nullptr;
     QList<VideoPane *> panes() const;
@@ -69,34 +101,89 @@ void VideoWallTest::initTestCase()
     for (int i = 0; i < 2; ++i) {
         const QString path = mFixtures.path() + QStringLiteral("/feed-%1.mp4").arg(i + 1);
         QProcess encoder;
-        encoder.start(ffmpeg, {QStringLiteral("-hide_banner"), QStringLiteral("-loglevel"), QStringLiteral("error"),
-                              QStringLiteral("-f"), QStringLiteral("lavfi"), QStringLiteral("-i"),
-                              i == 0 ? QStringLiteral("testsrc2=size=320x180:rate=15") : QStringLiteral("testsrc=size=320x180:rate=15"),
-                              QStringLiteral("-f"), QStringLiteral("lavfi"), QStringLiteral("-i"),
-                              QStringLiteral("sine=frequency=%1:sample_rate=48000").arg(i == 0 ? 440 : 880),
-                              QStringLiteral("-t"), QStringLiteral("12"), QStringLiteral("-c:v"), QStringLiteral("mpeg4"),
-                              QStringLiteral("-q:v"), QStringLiteral("6"), QStringLiteral("-pix_fmt"), QStringLiteral("yuv420p"),
-                              QStringLiteral("-c:a"), QStringLiteral("aac"), QStringLiteral("-y"), path});
+        encoder.start(ffmpeg,
+                      {QStringLiteral("-hide_banner"),
+                       QStringLiteral("-loglevel"),
+                       QStringLiteral("error"),
+                       QStringLiteral("-f"),
+                       QStringLiteral("lavfi"),
+                       QStringLiteral("-i"),
+                       i == 0 ? QStringLiteral("testsrc2=size=320x180:rate=15") : QStringLiteral("testsrc=size=320x180:rate=15"),
+                       QStringLiteral("-f"),
+                       QStringLiteral("lavfi"),
+                       QStringLiteral("-i"),
+                       QStringLiteral("sine=frequency=%1:sample_rate=48000").arg(i == 0 ? 440 : 880),
+                       QStringLiteral("-t"),
+                       QStringLiteral("12"),
+                       QStringLiteral("-c:v"),
+                       QStringLiteral("mpeg4"),
+                       QStringLiteral("-q:v"),
+                       QStringLiteral("6"),
+                       QStringLiteral("-pix_fmt"),
+                       QStringLiteral("yuv420p"),
+                       QStringLiteral("-c:a"),
+                       QStringLiteral("aac"),
+                       QStringLiteral("-y"),
+                       path});
         QVERIFY(encoder.waitForFinished(15000));
         QVERIFY2(encoder.exitCode() == 0, encoder.readAllStandardError().constData());
         mUrls.append(QUrl::fromLocalFile(path));
     }
+
+    const QString silentPath = mFixtures.path() + QStringLiteral("/silent.mp4");
+    QProcess silentEncoder;
+    silentEncoder.start(ffmpeg,
+                        {QStringLiteral("-hide_banner"),
+                         QStringLiteral("-loglevel"),
+                         QStringLiteral("error"),
+                         QStringLiteral("-f"),
+                         QStringLiteral("lavfi"),
+                         QStringLiteral("-i"),
+                         QStringLiteral("testsrc2=size=320x180:rate=15"),
+                         QStringLiteral("-t"),
+                         QStringLiteral("12"),
+                         QStringLiteral("-c:v"),
+                         QStringLiteral("mpeg4"),
+                         QStringLiteral("-q:v"),
+                         QStringLiteral("6"),
+                         QStringLiteral("-pix_fmt"),
+                         QStringLiteral("yuv420p"),
+                         QStringLiteral("-y"),
+                         silentPath});
+    QVERIFY(silentEncoder.waitForFinished(15000));
+    QVERIFY2(silentEncoder.exitCode() == 0, silentEncoder.readAllStandardError().constData());
+    mSilentUrl = QUrl::fromLocalFile(silentPath);
+
+    const QString unreadablePath = mFixtures.path() + QStringLiteral("/another-folder/unreadable.mp4");
+    QFile unreadable(unreadablePath);
+    QVERIFY(unreadable.open(QIODevice::WriteOnly));
+    QCOMPARE(unreadable.write("not a video"), qint64(11));
+    unreadable.close();
+    mUnreadableUrl = QUrl::fromLocalFile(unreadablePath);
+
+    QImage image(16, 16, QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::red);
+    QVERIFY(image.save(mFixtures.path() + QStringLiteral("/image.png")));
 }
 
 void VideoWallTest::init()
 {
+    // Keep persisted wall settings and session state from one case out of the next.
+    auto config = KSharedConfig::openConfig();
+    KConfigGroup wallConfig(config, QStringLiteral("VideoWall"));
+    wallConfig.deleteGroup();
+    wallConfig.writeEntry("Volume", 0);
+    config->sync();
     mWindow = new MainWindow;
     mWindow->resize(1500, 900);
     mWindow->setInitialUrl(QUrl::fromLocalFile(mFixtures.path()));
-    mWindow->showVideoWall(mUrls);
     mWall = mWindow->findChild<VideoWallPage *>();
     QVERIFY(mWall);
-    for (VideoPane *pane : panes()) {
-        // Exercise mute routing without playing test tones on the user's speakers.
-        pane->audioOutput()->setVolume(0);
-    }
+    mWindow->showVideoWall(mUrls);
     mWindow->show();
     QVERIFY(QTest::qWaitForWindowExposed(mWindow));
+    mWindow->activateWindow();
+    QVERIFY(QTest::qWaitForWindowActive(mWindow));
     QTRY_VERIFY_WITH_TIMEOUT(panes()[0]->player()->position() > 150, 10000);
     QTRY_VERIFY_WITH_TIMEOUT(panes()[1]->player()->position() > 150, 10000);
 }
@@ -161,8 +248,8 @@ void VideoWallTest::opaqueWallPaintingDuringPlayback()
 {
     auto background = mWall->findChild<QWidget *>(QStringLiteral("videoWallBackground"));
     QVERIFY(background);
-    qInfo() << "Wall rendering:" << QGuiApplication::platformName() << QApplication::style()->objectName()
-            << "DPR" << mWindow->devicePixelRatioF() << "translucent window" << mWindow->testAttribute(Qt::WA_TranslucentBackground);
+    qInfo() << "Wall rendering:" << QGuiApplication::platformName() << QApplication::style()->objectName() << "DPR" << mWindow->devicePixelRatioF()
+            << "translucent window" << mWindow->testAttribute(Qt::WA_TranslucentBackground);
     // A translucent theme must not let missing/stale parent pixels show through
     // the gaps or borders while native video surfaces keep presenting frames.
     QPalette translucent = background->palette();
@@ -193,8 +280,7 @@ void VideoWallTest::opaqueWallPaintingDuringPlayback()
             const QImage panePaint = paintedBackground(players[i]);
             QCOMPARE(panePaint.pixelColor(players[i]->rect().center()), QColor(29, 37, 53));
             QCOMPARE(panePaint.pixelColor(0, 0).alpha(), 255);
-            QCOMPARE(panePaint.pixelColor(1, players[i]->height() / 2),
-                     i == audible ? QColor(109, 127, 199) : QColor(69, 79, 99));
+            QCOMPARE(panePaint.pixelColor(1, players[i]->height() / 2), i == audible ? QColor(109, 127, 199) : QColor(69, 79, 99));
         }
     }
     QTRY_VERIFY(players[1]->player()->position() > before + 250);
@@ -292,7 +378,9 @@ void VideoWallTest::paneLimitAndClear()
     QCOMPARE(audibleCount(), 1);
     mWall->addUrls({QUrl::fromLocalFile(mFixtures.path() + QStringLiteral("/image.png"))});
     QCOMPARE(mWall->paneCount(), VideoWallPage::MaxPaneCount);
-    QTest::mouseClick(mWall->findChild<QToolButton *>(QStringLiteral("clearWallButton")), Qt::LeftButton);
+    QAction *clearWall = mWindow->actionCollection()->action(QStringLiteral("wall_clear"));
+    QVERIFY(clearWall && clearWall->isEnabled());
+    clearWall->trigger();
     QCOMPARE(mWall->paneCount(), 0);
     QCOMPARE(panes().count(), 0);
     QCOMPARE(audibleCount(), 0);
@@ -317,6 +405,552 @@ void VideoWallTest::leavingWallPausesPlayersAndPreservesPanes()
     QVERIFY(mWindow->findChild<BrowseMainPage *>()->isVisible());
     QCOMPARE(panes(), before);
     QCOMPARE(audibleCount(), 1);
+}
+
+void VideoWallTest::videoSurfaceOnlySelectsAudioOnLeftClick()
+{
+    const auto players = panes();
+    auto firstVideo = players[0]->findChild<QVideoWidget *>();
+    auto secondVideo = players[1]->findChild<QVideoWidget *>();
+    QVERIFY(firstVideo && secondVideo);
+    QVERIFY(!players[0]->audioOutput()->isMuted());
+    QVERIFY(players[1]->audioOutput()->isMuted());
+
+    // Dismiss the wall's context menu from its nested event loop after checking
+    // the real right-click event path on the video surface.
+    QTimer::singleShot(0, qApp, [] {
+        if (QWidget *popup = QApplication::activePopupWidget()) {
+            popup->close();
+        }
+    });
+    QTest::mouseClick(secondVideo, Qt::RightButton);
+    QCOMPARE(audibleCount(), 1);
+    QVERIFY(!players[0]->audioOutput()->isMuted());
+    QVERIFY(players[1]->audioOutput()->isMuted());
+
+    QTest::mouseClick(secondVideo, Qt::MiddleButton);
+    QCOMPARE(audibleCount(), 1);
+    QVERIFY(!players[0]->audioOutput()->isMuted());
+    QVERIFY(players[1]->audioOutput()->isMuted());
+
+    QTest::mouseClick(secondVideo, Qt::LeftButton);
+    QCOMPARE(audibleCount(), 1);
+    QVERIFY(players[0]->audioOutput()->isMuted());
+    QVERIFY(!players[1]->audioOutput()->isMuted());
+}
+
+void VideoWallTest::mutePersistsAcrossNumberedSourceSelection()
+{
+    const auto players = panes();
+    QAction *mute = mWindow->actionCollection()->action(QStringLiteral("wall_mute"));
+    QAction *sourceTwo = mWindow->actionCollection()->action(QStringLiteral("wall_source_2"));
+    QVERIFY(mute && mute->isCheckable() && sourceTwo);
+    mute->setChecked(true);
+    sourceTwo->trigger();
+    QCOMPARE(audibleCount(), 0);
+    QVERIFY(players[0]->audioOutput()->isMuted());
+    QVERIFY(players[1]->audioOutput()->isMuted());
+
+    mute->setChecked(false);
+    QCOMPARE(audibleCount(), 1);
+    QVERIFY(players[0]->audioOutput()->isMuted());
+    QVERIFY(!players[1]->audioOutput()->isMuted());
+
+    mWall->selectAudioNumber(6);
+    QCOMPARE(audibleCount(), 1);
+    QVERIFY(!players[1]->audioOutput()->isMuted());
+}
+
+void VideoWallTest::bulkPauseResumePreservesIndividualPauseIntent()
+{
+    const auto players = panes();
+    QAction *pause = mWindow->actionCollection()->action(QStringLiteral("wall_pause_all"));
+    QVERIFY(pause);
+    QTest::mouseClick(players[1]->findChild<QToolButton *>(QStringLiteral("playPauseButton")), Qt::LeftButton);
+    QTRY_COMPARE(players[1]->player()->playbackState(), QMediaPlayer::PausedState);
+    QVERIFY(players[0]->playbackIntent());
+    QVERIFY(!players[1]->playbackIntent());
+
+    pause->trigger();
+    QTRY_COMPARE(players[0]->player()->playbackState(), QMediaPlayer::PausedState);
+    QCOMPARE(players[1]->player()->playbackState(), QMediaPlayer::PausedState);
+    QVERIFY(players[0]->playbackIntent());
+    QVERIFY(!players[1]->playbackIntent());
+
+    pause->trigger();
+    QTRY_COMPARE(players[0]->player()->playbackState(), QMediaPlayer::PlayingState);
+    QCOMPARE(players[1]->player()->playbackState(), QMediaPlayer::PausedState);
+    QVERIFY(players[0]->playbackIntent());
+    QVERIFY(!players[1]->playbackIntent());
+}
+
+void VideoWallTest::hiddenModeRequiresExplicitResume()
+{
+    const auto before = panes();
+    mWall->pauseForHiddenMode();
+    QTRY_COMPARE(before[0]->player()->playbackState(), QMediaPlayer::PausedState);
+    QTRY_COMPARE(before[1]->player()->playbackState(), QMediaPlayer::PausedState);
+
+    mWindow->actionCollection()->action(QStringLiteral("browse"))->trigger();
+    QVERIFY(!mWall->isVisible());
+    mWindow->actionCollection()->action(QStringLiteral("video_wall"))->trigger();
+    QVERIFY(mWall->isVisible());
+    QCOMPARE(panes(), before);
+    QCOMPARE(before[0]->player()->playbackState(), QMediaPlayer::PausedState);
+    QCOMPARE(before[1]->player()->playbackState(), QMediaPlayer::PausedState);
+
+    QAction *pause = mWindow->actionCollection()->action(QStringLiteral("wall_pause_all"));
+    QVERIFY(pause);
+    QCOMPARE(pause->text(), QStringLiteral("Resume wall"));
+    pause->trigger();
+    QTRY_COMPARE(before[0]->player()->playbackState(), QMediaPlayer::PlayingState);
+    QTRY_COMPARE(before[1]->player()->playbackState(), QMediaPlayer::PlayingState);
+}
+
+void VideoWallTest::undoCloseAndClearReleasesAndRestoresPlayers()
+{
+    auto original = panes();
+    auto slider = original[0]->findChild<QSlider *>(QStringLiteral("seekSlider"));
+    QVERIFY(slider && slider->isEnabled());
+    slider->setValue(3300);
+    QTRY_VERIFY(qAbs(original[0]->player()->position() - 3960) < 400);
+    QTest::mouseClick(original[0]->findChild<QToolButton *>(QStringLiteral("playPauseButton")), Qt::LeftButton);
+    QTRY_COMPARE(original[0]->player()->playbackState(), QMediaPlayer::PausedState);
+    const qint64 savedPosition = original[0]->player()->position();
+    const QUrl savedUrl = original[0]->url();
+
+    QTest::mouseClick(original[0]->findChild<QToolButton *>(QStringLiteral("closePaneButton")), Qt::LeftButton);
+    QCOMPARE(mWall->paneCount(), 1);
+    QCOMPARE(mWall->findChildren<QMediaPlayer *>().count(), mWall->paneCount());
+    QAction *undo = mWindow->actionCollection()->action(QStringLiteral("wall_undo"));
+    QVERIFY(undo && undo->isEnabled());
+    undo->trigger();
+    QCOMPARE(mWall->paneCount(), 2);
+    QCOMPARE(mWall->urls().first(), savedUrl);
+    QCOMPARE(mWall->findChildren<QMediaPlayer *>().count(), mWall->paneCount());
+    VideoPane *restored = nullptr;
+    for (VideoPane *pane : panes()) {
+        if (pane->url() == savedUrl) {
+            restored = pane;
+            break;
+        }
+    }
+    QVERIFY(restored);
+    QTRY_VERIFY(qAbs(restored->player()->position() - savedPosition) < 500);
+    QCOMPARE(restored->player()->playbackState(), QMediaPlayer::PausedState);
+
+    mWall->clear();
+    QCOMPARE(mWall->paneCount(), 0);
+    QCOMPARE(mWall->findChildren<QMediaPlayer *>().count(), 0);
+    QVERIFY(undo->isEnabled());
+    undo->trigger();
+    QCOMPARE(mWall->paneCount(), 2);
+    QCOMPARE(mWall->urls(), mUrls);
+    QCOMPARE(mWall->findChildren<QMediaPlayer *>().count(), mWall->paneCount());
+    for (const QUrl &url : mUrls) {
+        VideoPane *pane = nullptr;
+        for (VideoPane *candidate : panes()) {
+            if (candidate->url() == url) {
+                pane = candidate;
+                break;
+            }
+        }
+        QVERIFY(pane);
+        QTRY_VERIFY(pane->player()->position() > 150);
+    }
+}
+
+void VideoWallTest::initialControlsSilentMediaAndRetry()
+{
+    for (VideoPane *pane : panes()) {
+        auto play = pane->findChild<QToolButton *>(QStringLiteral("playPauseButton"));
+        QVERIFY(play);
+        QVERIFY(!play->icon().isNull());
+    }
+    auto initialPlay = panes().first()->findChild<QToolButton *>(QStringLiteral("playPauseButton"));
+    QCOMPARE(initialPlay->text(), QStringLiteral("Pause"));
+
+    mWall->addUrls({mSilentUrl});
+    VideoPane *silent = panes().last();
+    QTRY_VERIFY_WITH_TIMEOUT(silent->player()->position() > 150, 10000);
+    QTRY_VERIFY_WITH_TIMEOUT((silent->player()->mediaStatus() == QMediaPlayer::LoadedMedia || silent->player()->mediaStatus() == QMediaPlayer::BufferedMedia)
+                                 && !silent->player()->hasAudio(),
+                             10000);
+    QVERIFY(silent->stateDescription().contains(QStringLiteral("No audio"), Qt::CaseInsensitive));
+    QCOMPARE(silent->findChild<QToolButton *>(QStringLiteral("playPauseButton"))->text(), QStringLiteral("Pause"));
+
+    mWall->addUrls({mUnreadableUrl});
+    VideoPane *failed = panes().last();
+    QTRY_VERIFY_WITH_TIMEOUT(failed->player()->error() != QMediaPlayer::NoError, 10000);
+    QCOMPARE(failed->stateDescription(), QStringLiteral("Failed"));
+    auto retry = failed->findChild<QToolButton *>(QStringLiteral("retryButton"));
+    QVERIFY(retry);
+
+    QVERIFY(QFile::remove(mUnreadableUrl.toLocalFile()));
+    QVERIFY(QFile::copy(mUrls.first().toLocalFile(), mUnreadableUrl.toLocalFile()));
+    QTest::mouseClick(retry, Qt::LeftButton);
+    auto video = failed->findChild<QVideoWidget *>();
+    QVERIFY(video);
+    QTRY_VERIFY_WITH_TIMEOUT(video->videoSink()->videoFrame().isValid(), 10000);
+    QCOMPARE(failed->stateDescription().contains(QStringLiteral("Failed")), false);
+}
+
+void VideoWallTest::splitterWidthSurvivesWallRoundTrip()
+{
+    auto splitter = mWall->findChild<QSplitter *>();
+    QVERIFY(splitter);
+    QVERIFY(splitter->count() >= 2);
+    const int originalWidth = splitter->sizes().first();
+    auto handle = splitter->handle(1);
+    QVERIFY(handle);
+    const QPoint start = handle->rect().center();
+    QTest::mousePress(handle, Qt::LeftButton, Qt::NoModifier, start);
+    QTest::mouseMove(handle, start + QPoint(120, 0), 100);
+    QTest::mouseRelease(handle, Qt::LeftButton, Qt::NoModifier, handle->rect().center());
+    QTRY_VERIFY(splitter->sizes().first() > originalWidth + 50);
+    const int adjustedWidth = splitter->sizes().first();
+
+    mWindow->actionCollection()->action(QStringLiteral("browse"))->trigger();
+    QVERIFY(!mWall->isVisible());
+    mWindow->actionCollection()->action(QStringLiteral("video_wall"))->trigger();
+    QVERIFY(mWall->isVisible());
+    QTRY_VERIFY(qAbs(splitter->sizes().first() - adjustedWidth) <= 8);
+}
+
+void VideoWallTest::videosOnlyAndQuickFindKeepFoldersAndPlayback()
+{
+    auto browser = mWindow->findChild<BrowseMainPage *>();
+    QVERIFY(browser);
+    auto model = browser->thumbnailView()->model();
+    const auto visibleNames = [model]() {
+        QStringList names;
+        for (int row = 0; row < model->rowCount(); ++row) {
+            names.append(QFileInfo(model->index(row, 0).data().toString()).fileName());
+        }
+        return names;
+    };
+    QTRY_VERIFY(visibleNames().contains(QStringLiteral("image.png")));
+    QVERIFY(visibleNames().contains(QStringLiteral("another-folder")));
+
+    QAction *videosOnly = mWindow->actionCollection()->action(QStringLiteral("wall_videos_only"));
+    QVERIFY(videosOnly && videosOnly->isCheckable());
+    videosOnly->setChecked(true);
+    QTRY_VERIFY(!visibleNames().contains(QStringLiteral("image.png")));
+    const QStringList expectedVisible{QStringLiteral("feed-1.mp4"),
+                                      QStringLiteral("feed-2.mp4"),
+                                      QStringLiteral("silent.mp4"),
+                                      QStringLiteral("another-folder")};
+    for (const QString &name : expectedVisible) {
+        QTRY_VERIFY(visibleNames().contains(name));
+    }
+    if (QFileInfo(mUnreadableUrl.toLocalFile()).absolutePath() == mFixtures.path()) {
+        QTRY_VERIFY(visibleNames().contains(mUnreadableUrl.fileName()));
+    }
+
+    const auto before = panes();
+    const qint64 beforePosition = before.first()->player()->position();
+    QAction *find = mWindow->actionCollection()->action(QStringLiteral("wall_find"));
+    QVERIFY(find);
+    find->trigger();
+    auto nameFilter = browser->findChild<NameFilterWidget *>();
+    QTRY_VERIFY(nameFilter);
+    auto editor = nameFilter->findChild<QLineEdit *>();
+    QVERIFY(editor);
+    QTRY_VERIFY(editor->hasFocus());
+    QTest::keyClicks(editor, QStringLiteral("feed-1"));
+    QVERIFY(visibleNames().contains(QStringLiteral("feed-1.mp4")));
+    QVERIFY(visibleNames().contains(QStringLiteral("another-folder")));
+    QTRY_VERIFY(!visibleNames().contains(QStringLiteral("feed-2.mp4")));
+    QVERIFY(!visibleNames().contains(QStringLiteral("silent.mp4")));
+
+    QTest::keyClick(editor, Qt::Key_Escape);
+    for (const QString &name : expectedVisible) {
+        QTRY_VERIFY(visibleNames().contains(name));
+    }
+    QVERIFY(mWall->isVisible());
+    QCOMPARE(panes(), before);
+    QTRY_VERIFY(before.first()->player()->position() > beforePosition + 350);
+
+    videosOnly->setChecked(false);
+    QTRY_VERIFY(visibleNames().contains(QStringLiteral("image.png")));
+}
+
+void VideoWallTest::pausedSessionRecoveryRestoresEntries()
+{
+    auto original = panes();
+    auto slider = original[0]->findChild<QSlider *>(QStringLiteral("seekSlider"));
+    QVERIFY(slider && slider->isEnabled());
+    slider->setValue(4800);
+    QTRY_VERIFY(qAbs(original[0]->player()->position() - 5760) < 400);
+    QTest::mouseClick(original[0]->findChild<QToolButton *>(QStringLiteral("playPauseButton")), Qt::LeftButton);
+    QTRY_COMPARE(original[0]->player()->playbackState(), QMediaPlayer::PausedState);
+    const qint64 savedPosition = original[0]->player()->position();
+
+    delete mWindow;
+    mWindow = nullptr;
+    mWall = nullptr;
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+
+    mWindow = new MainWindow;
+    mWindow->resize(1500, 900);
+    mWindow->setInitialUrl(QUrl::fromLocalFile(mFixtures.path()));
+    mWall = mWindow->findChild<VideoWallPage *>();
+    QVERIFY(mWall);
+    mWindow->showVideoWall({});
+    mWindow->show();
+    QVERIFY(QTest::qWaitForWindowExposed(mWindow));
+
+    QAction *restore = mWindow->actionCollection()->action(QStringLiteral("wall_restore_session"));
+    QVERIFY(restore && restore->isEnabled());
+    restore->trigger();
+    QCOMPARE(mWall->paneCount(), 2);
+    QCOMPARE(mWall->urls(), mUrls);
+    QCOMPARE(mWall->findChildren<QMediaPlayer *>().count(), 2);
+    QCOMPARE(audibleCount(), 1);
+    for (VideoPane *pane : panes()) {
+        QTRY_COMPARE(pane->player()->playbackState(), QMediaPlayer::PausedState);
+    }
+    VideoPane *restoredFirst = nullptr;
+    for (VideoPane *pane : panes()) {
+        if (pane->url() == mUrls.first()) {
+            restoredFirst = pane;
+            break;
+        }
+    }
+    QVERIFY(restoredFirst);
+    QTRY_VERIFY(qAbs(restoredFirst->player()->position() - savedPosition) < 500);
+}
+
+void VideoWallTest::undoReplacementPreservesNewSourceAndMute()
+{
+    auto original = panes();
+    VideoPane *replaced = original.first();
+    mWall->setSelectedBrowserUrl(mSilentUrl);
+    bool replaceActionTriggered = false;
+    QTimer popupWatchdog;
+    popupWatchdog.setSingleShot(true);
+    connect(&popupWatchdog, &QTimer::timeout, qApp, [] {
+        if (QWidget *popup = QApplication::activePopupWidget()) {
+            popup->close();
+        }
+    });
+    popupWatchdog.start(5000);
+    QTimer::singleShot(0, qApp, [&replaceActionTriggered] {
+        auto menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        if (!menu) {
+            return;
+        }
+        for (QAction *action : menu->actions()) {
+            if (action->text() == QStringLiteral("Replace with selected browser video")) {
+                replaceActionTriggered = true;
+                menu->close();
+                action->trigger();
+                return;
+            }
+        }
+    });
+    replaced->contextMenuRequested(replaced->mapToGlobal(replaced->rect().center()));
+    popupWatchdog.stop();
+    QVERIFY(replaceActionTriggered);
+    QCOMPARE(mWall->urls().first(), mSilentUrl);
+    QCOMPARE(mWall->findChildren<QMediaPlayer *>().count(), mWall->paneCount());
+
+    mWindow->actionCollection()->action(QStringLiteral("wall_source_2"))->trigger();
+    QCOMPARE(audibleCount(), 1);
+    QVERIFY(!original[1]->audioOutput()->isMuted());
+    QAction *mute = mWindow->actionCollection()->action(QStringLiteral("wall_mute"));
+    QVERIFY(mute && mute->isCheckable());
+    mute->setChecked(true);
+    QCOMPARE(audibleCount(), 0);
+
+    QAction *undo = mWindow->actionCollection()->action(QStringLiteral("wall_undo"));
+    QVERIFY(undo && undo->isEnabled());
+    undo->trigger();
+    QCOMPARE(mWall->urls(), mUrls);
+    QCOMPARE(mWall->findChildren<QMediaPlayer *>().count(), mWall->paneCount());
+    QCOMPARE(audibleCount(), 0);
+    mute->setChecked(false);
+    QCOMPARE(audibleCount(), 1);
+    VideoPane *restoredSource = nullptr;
+    VideoPane *currentSource = nullptr;
+    for (VideoPane *pane : panes()) {
+        if (pane->url() == mUrls.first()) {
+            restoredSource = pane;
+        } else if (pane->url() == mUrls[1]) {
+            currentSource = pane;
+        }
+    }
+    QVERIFY(restoredSource && currentSource);
+    QVERIFY(restoredSource->audioOutput()->isMuted());
+    QVERIFY(!currentSource->audioOutput()->isMuted());
+}
+
+void VideoWallTest::enlargingKeepsHiddenPanePlaying()
+{
+    const auto before = mWall->panes();
+    QCOMPARE(before.size(), 2);
+    for (VideoPane *pane : before) {
+        auto video = pane->findChild<QVideoWidget *>();
+        QVERIFY(video);
+        QTRY_VERIFY_WITH_TIMEOUT(video->videoSink()->videoFrame().isValid(), 10000);
+    }
+    VideoPane *audioSource = mWall->audioPane();
+    QVERIFY(audioSource);
+    QCOMPARE(audibleCount(), 1);
+
+    // Hide pane 1's native surface behind pane 2 while leaving its player alive.
+    mWall->toggleEnlargedPane(2);
+    QVERIFY(mWall->isEnlarged());
+    QCOMPARE(mWall->enlargedPaneNumber(), 2);
+    QVERIFY(!before[0]->isVisible());
+    QVERIFY(before[1]->isVisible());
+    const qint64 hiddenPosition = before[0]->player()->position();
+    QTRY_VERIFY_WITH_TIMEOUT(before[0]->player()->position() > hiddenPosition + 300, 5000);
+
+    auto hiddenSink = before[0]->findChild<QVideoWidget *>()->videoSink();
+    QSignalSpy freshFrames(hiddenSink, &QVideoSink::videoFrameChanged);
+    mWall->restoreGrid();
+    QTRY_VERIFY_WITH_TIMEOUT(freshFrames.count() > 2, 5000);
+    QVERIFY(!mWall->isEnlarged());
+    QVERIFY(before[0]->isVisible());
+    QVERIFY(before[1]->isVisible());
+    QCOMPARE(mWall->panes(), before);
+    QCOMPARE(mWall->audioPane(), audioSource);
+    QCOMPARE(audibleCount(), 1);
+    for (VideoPane *pane : before) {
+        QTRY_VERIFY_WITH_TIMEOUT(pane->findChild<QVideoWidget *>()->videoSink()->videoFrame().isValid(), 5000);
+    }
+}
+
+void VideoWallTest::focusViewRestoresPriorWallAndWindowState()
+{
+    QAction *focus = mWindow->actionCollection()->action(QStringLiteral("wall_focus_view"));
+    QVERIFY(focus && focus->isCheckable());
+
+    // Focus view must restore a pre-existing hidden browser and an existing
+    // enlarged pane, while leaving a previously windowed main window windowed.
+    mWall->setBrowserVisible(false);
+    mWall->toggleEnlargedPane(2);
+    QVERIFY(mWall->isEnlarged());
+    QCOMPARE(mWall->enlargedPaneNumber(), 2);
+    QVERIFY(!mWindow->isFullScreen());
+    focus->setChecked(true);
+    QVERIFY(mWall->isEnlarged());
+    QVERIFY(!mWall->browserVisible());
+    QTRY_VERIFY(mWindow->isFullScreen());
+    focus->setChecked(false);
+    QTRY_VERIFY(!mWindow->isFullScreen());
+    QVERIFY(!mWall->browserVisible());
+    QVERIFY(mWall->isEnlarged());
+    QCOMPARE(mWall->enlargedPaneNumber(), 2);
+
+    // Starting in fullscreen with the browser visible must survive the same
+    // focus-view round trip.
+    mWall->restoreGrid();
+    mWall->setBrowserVisible(true);
+    QAction *fullScreen = mWindow->actionCollection()->action(QStringLiteral("fullscreen"));
+    QVERIFY(fullScreen);
+    if (!mWindow->isFullScreen())
+        fullScreen->trigger();
+    QTRY_VERIFY(mWindow->isFullScreen());
+    QVERIFY(mWall->browserVisible());
+    focus->setChecked(true);
+    QVERIFY(!mWall->browserVisible());
+    focus->setChecked(false);
+    QTRY_VERIFY(mWindow->isFullScreen());
+    QVERIFY(mWall->browserVisible());
+}
+
+void VideoWallTest::wallCommandsAreDisabledInBrowseMode()
+{
+    const QStringList wallCommands{QStringLiteral("wall_pause_all"),
+                                   QStringLiteral("wall_mute"),
+                                   QStringLiteral("wall_hide_browser"),
+                                   QStringLiteral("wall_find"),
+                                   QStringLiteral("wall_enlarge"),
+                                   QStringLiteral("wall_focus_view"),
+                                   QStringLiteral("wall_source_1")};
+    for (const QString &name : wallCommands) {
+        QAction *action = mWindow->actionCollection()->action(name);
+        QVERIFY2(action, qPrintable(name));
+        QVERIFY2(action->isEnabled(), qPrintable(name));
+    }
+
+    mWindow->actionCollection()->action(QStringLiteral("browse"))->trigger();
+    for (const QString &name : wallCommands) {
+        QAction *action = mWindow->actionCollection()->action(name);
+        QTRY_VERIFY2(!action->isEnabled(), qPrintable(name));
+    }
+
+    mWindow->actionCollection()->action(QStringLiteral("video_wall"))->trigger();
+    for (const QString &name : wallCommands) {
+        QAction *action = mWindow->actionCollection()->action(name);
+        QTRY_VERIFY2(action->isEnabled(), qPrintable(name));
+    }
+}
+
+void VideoWallTest::seekInputRequiresFocus()
+{
+    const auto players = mWall->panes();
+    VideoPane *target = players[0];
+    VideoPane *other = players[1];
+    target->setPlaybackIntent(false);
+    other->setPlaybackIntent(false);
+    QTRY_COMPARE(target->player()->playbackState(), QMediaPlayer::PausedState);
+    QTRY_COMPARE(other->player()->playbackState(), QMediaPlayer::PausedState);
+
+    auto slider = target->findChild<QSlider *>(QStringLiteral("seekSlider"));
+    QVERIFY(slider && slider->isEnabled());
+    auto otherSlider = other->findChild<QSlider *>(QStringLiteral("seekSlider"));
+    QVERIFY(otherSlider);
+    otherSlider->setFocus();
+    QTRY_VERIFY(otherSlider->hasFocus());
+    const qint64 before = target->player()->position();
+    const qint64 otherBefore = other->player()->position();
+    QWheelEvent wheel(QPointF(slider->rect().center()),
+                      QPointF(slider->mapToGlobal(slider->rect().center())),
+                      QPoint(),
+                      QPoint(0, 120),
+                      Qt::NoButton,
+                      Qt::NoModifier,
+                      Qt::NoScrollPhase,
+                      false);
+    QCoreApplication::sendEvent(slider, &wheel);
+    QTest::qWait(100);
+    QVERIFY(qAbs(target->player()->position() - before) < 150);
+    QVERIFY(qAbs(other->player()->position() - otherBefore) < 150);
+
+    slider->setFocus();
+    QTRY_VERIFY(slider->hasFocus());
+    QTest::keyClick(slider, Qt::Key_Right);
+    QTRY_VERIFY(qAbs(target->player()->position() - (before + 5000)) < 400);
+    QVERIFY(qAbs(other->player()->position() - otherBefore) < 200);
+}
+
+void VideoWallTest::accessibleControlsDistinguishDuplicatePanes()
+{
+    mWall->addUrls({mUrls[0], mUrls[0]});
+    QSet<QString> names;
+    auto source = mWall->audioPane();
+    for (auto pane : mWall->panes()) {
+        for (const QString &control : {QStringLiteral("playPauseButton"), QStringLiteral("listenButton"), QStringLiteral("closePaneButton")}) {
+            auto button = pane->findChild<QToolButton *>(control);
+            QVERIFY(button);
+            auto interface = QAccessible::queryAccessibleInterface(button);
+            QVERIFY(interface);
+            const QString name = interface->text(QAccessible::Name);
+            QVERIFY(!name.isEmpty());
+            QVERIFY2(!names.contains(name), qPrintable(name));
+            names.insert(name);
+            button->setFocus();
+            QCOMPARE(mWall->audioPane(), source);
+        }
+    }
+    QCOMPARE(names.size(), 12);
+    mWall->setMuted(true);
+    QVERIFY(mWindow->actionCollection()->action(QStringLiteral("wall_mute"))->isChecked());
+    mWall->setMuted(false);
+    QVERIFY(!mWindow->actionCollection()->action(QStringLiteral("wall_mute"))->isChecked());
 }
 
 QTEST_MAIN(VideoWallTest)

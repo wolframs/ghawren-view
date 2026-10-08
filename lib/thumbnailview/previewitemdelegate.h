@@ -25,6 +25,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Cambridge, MA 02110-1301, USA
 
 // Qt
 #include <QItemDelegate>
+#include <QUrl>
 
 // KF
 
@@ -82,6 +83,7 @@ public:
     Qt::TextElideMode textElideMode() const;
 
     void setTextElideMode(Qt::TextElideMode);
+    void setWallUrls(const QList<QUrl> &urls);
 
     QWidget *createEditor(QWidget *parent, const QStyleOptionViewItem &option, const QModelIndex &index) const override;
     void setEditorData(QWidget *editor, const QModelIndex &index) const override;

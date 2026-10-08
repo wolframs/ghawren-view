@@ -38,3 +38,11 @@ The review is a candidate backlog; this file records delivered behavior separate
 - MPRIS exposes chosen-source metadata, transport, seeking, rate and volume; video navigation does not invoke the slideshow. Source deletion disconnects the old target.
 - Validation on the integrated working tree: **7 MPRIS checks passed** using actual D-Bus requests and generated media in an isolated session. These include source switching, stale track IDs, remote Play during bulk pause, hidden/empty service lifetime, volume/mute and simulated lockscreen notifications.
 - The inherited single-process/multiple-main-window D-Bus object-path limitation remains: the first registered window owns the service.
+
+### Integrated daily-use wall
+
+- Integrated browser persistence/filtering/membership, shared KDE commands, truthful sound/mute/volume, explicit bulk resume, menus/replacement/Undo, paused session recovery, last-folder launch, enlarge/Fit/Fill and reversible focus view.
+- Fixed source-slot restoration after Undo, action availability outside wall mode, queued filter acceptance, decoder readiness during restoration, and narrow header/count clipping found during review.
+- **25 wall checks passed** on Xvfb, including decoded media, fresh frames after enlargement, accessibility identity, filter continuity, error retry, snapshot resource counts, recovery, focus view and seek input. **10 selected native Wayland checks passed** under Kvantum for painting, native pointer/context-menu delivery, surface hide/show, focus view, seek, filtering, replacement and accessible controls.
+- **7 MPRIS checks passed** on an isolated session bus. Simulated lock notifications test policy; they do not constitute a physical lockscreen test.
+- Next: final 125% Layan captures, theme checks, reproducible capture helper, and final status/limitations documentation. The user-recording-sensitive flicker still needs an unrecorded visual observation; tests cannot certify its absence.

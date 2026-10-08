@@ -1,61 +1,153 @@
-/*
-    SPDX-License-Identifier: GPL-2.0-or-later
-*/
+/* SPDX-License-Identifier: GPL-2.0-or-later */
 #ifndef VIDEOWALLPAGE_H
 #define VIDEOWALLPAGE_H
-
+#include <QHash>
 #include <QList>
+#include <QPointer>
 #include <QUrl>
 #include <QWidget>
-
 class QAction;
 class QGridLayout;
-class QLabel;
+class KSqueezedTextLabel;
 class QSplitter;
 class QToolButton;
-
+class QSlider;
+class QTimer;
+class QMenu;
+class QPushButton;
 namespace Gwenview
 {
 class VideoPane;
-
-/** A persistent set of independent players alongside the folder browser. */
 class VideoWallPage : public QWidget
 {
     Q_OBJECT
 public:
     static constexpr int MaxPaneCount = 6;
-
     explicit VideoWallPage(QWidget *parent = nullptr);
+    ~VideoWallPage() override;
     void attachBrowser(QWidget *browser);
+    void detachBrowser();
     void setAddAction(QAction *action);
+    void setActive(bool active);
+    void setAction(const QString &key, QAction *action);
     void addUrls(const QList<QUrl> &urls);
-    void pauseAll();
-    void clear();
     int paneCount() const;
     QList<QUrl> urls() const;
-
+    QList<VideoPane *> panes() const
+    {
+        return mPanes;
+    }
+    VideoPane *audioPane() const
+    {
+        return mAudioPane;
+    }
+    bool browserVisible() const
+    {
+        return mBrowserVisible;
+    }
+    int enlargedPaneNumber() const;
+    bool isEnlarged() const
+    {
+        return !mEnlargedPane.isNull();
+    }
+    void setSelectedBrowserUrl(const QUrl &url)
+    {
+        mSelectedBrowserUrl = url;
+    }
+    QUrl selectedBrowserUrl() const
+    {
+        return mSelectedBrowserUrl;
+    }
+public Q_SLOTS:
+    void pauseAll();
+    void togglePauseAll();
+    void pauseForHiddenMode();
+    void clear();
+    void setMuted(bool muted);
+    void setVolume(qreal linear);
+    void setSourcePlayback(bool playing);
+    void setBrowserVisible(bool visible);
+    void selectAudioNumber(int number);
+    void undo();
+    void toggleEnlargedPane(int number = 0);
+    void restoreGrid();
 Q_SIGNALS:
     void paneCountChanged(int count);
+    void audioSourceChanged(VideoPane *pane);
+    void enlargedChanged(bool enlarged);
+    void showInBrowserRequested(const QUrl &url);
+    void openInViewRequested(const QUrl &url);
 
 protected:
     void dragEnterEvent(QDragEnterEvent *event) override;
     void dropEvent(QDropEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
-    void selectAudio(VideoPane *pane);
+    struct Snapshot {
+        QUrl url;
+        qint64 position;
+        bool playing;
+        int loops;
+        qreal rate;
+        int slot;
+        bool selected;
+        bool fill = false;
+    };
+    Snapshot snapshot(VideoPane *pane) const;
+    VideoPane *createPane(const QUrl &url, bool playing);
+    void selectAudio(VideoPane *pane, bool userChoice = true);
+    void routeAudio();
     void removePane(VideoPane *pane);
+    void showPaneMenu(VideoPane *pane, const QPoint &point);
     void updateLayout();
-
+    void updateStatus();
+    void updateHeader();
+    void setFill(VideoPane *pane, bool fill);
+    void notice(const QString &text);
+    void saveSplitter();
+    void scheduleSessionSave();
+    void saveSession();
+    void restoreSession();
     QSplitter *mSplitter;
     QWidget *mWall;
     QGridLayout *mGrid;
-    QLabel *mMessage;
+    KSqueezedTextLabel *mMessage;
+    KSqueezedTextLabel *mStatus;
     QToolButton *mAddButton;
     QToolButton *mPauseButton;
     QToolButton *mClearButton;
+    QToolButton *mMuteButton;
+    QToolButton *mUndoButton;
+    QToolButton *mRestoreGridButton;
+    QToolButton *mFocusButton;
+    QMenu *mWallMenu;
+    QAction *mDetailsAction;
+    QWidget *mVacant;
+    QPushButton *mRestoreSessionButton;
+    QPointer<VideoPane> mEnlargedPane;
+    QSlider *mVolume;
+    QTimer *mNoticeTimer;
+    QTimer *mSaveTimer;
+    QPointer<QWidget> mBrowser;
+    QByteArray mSplitterState;
     QList<VideoPane *> mPanes;
     VideoPane *mAudioPane = nullptr;
+    QHash<QString, QPointer<QAction>> mActions;
+    QList<Snapshot> mUndo;
+    QList<Snapshot> mSavedSession;
+    QPointer<VideoPane> mUndoReplacement;
+    QUrl mSelectedBrowserUrl;
+    bool mMuted = false;
+    bool mSuspended = false;
+    bool mBrowserVisible = true;
+    bool mSessionDirty = false;
+    bool mSessionActivated = false;
+    bool mActive = true;
+    bool mReportedEnlarged = false;
+    quint64 mAudioRevision = 0;
+    quint64 mUndoAudioRevision = 0;
 };
 }
-
 #endif

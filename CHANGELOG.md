@@ -5,6 +5,10 @@
 - Added a KDE launcher installer that follows the current checkout's latest build.
 - Added numbered, middle-elided pane titles, a single transport row, explicit loading/paused/error states, Retry, media details, and safer seek controls. Audio selection now responds only to the left mouse button.
 - Routed MPRIS/media keys to the chosen wall source, including state, metadata, seeking, speed, and shared volume. Hidden/locked desktop states retain the existing service privacy policy.
+- Added remembered browser width/visibility, videos-only and quick name filtering, pane membership badges, add-and-advance, and a launcher that returns to the last valid folder.
+- Added exclusive wall mute/volume, intent-preserving bulk pause and explicit Resume, source shortcuts, pane menus, replacement, and single-level Undo for Close/Clear/Replace.
+- Added explicit paused session recovery, error retry, loop/speed/Fit/Fill, pane moves, enlargement, and reversible fullscreen focus view.
+- Added a distinct app icon, configurable wall actions, stable notice space and contextual accessible control names.
 - Started delivery of the [UX review](docs/ux-review/2026-10-08/README.md). Implementation and validation progress is recorded in [DELIVERY.md](docs/ux-review/2026-10-08/DELIVERY.md).
 
 ## 2026-10-08 — independent video wall

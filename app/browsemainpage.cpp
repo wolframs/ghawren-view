@@ -83,6 +83,7 @@ struct BrowseMainPagePrivate : public Ui_BrowseMainPage {
     KToggleAction *mShowHiddenFilesAction = nullptr;
     QActionGroup *mThumbnailDetailsActionGroup = nullptr;
     PreviewItemDelegate *mDelegate = nullptr;
+    QWidget *mWallTools = nullptr;
 
     void setupWidgets()
     {
@@ -334,6 +335,12 @@ BrowseMainPage::BrowseMainPage(QWidget *parent, KActionCollection *actionCollect
     d->setupWidgets();
     d->setupActions(actionCollection);
     d->setupFilterController();
+    d->mWallTools = new QWidget(this);
+    d->mWallTools->setObjectName(QStringLiteral("wallBrowserTools"));
+    auto wallToolsLayout = new QHBoxLayout(d->mWallTools);
+    wallToolsLayout->setContentsMargins(6, 2, 6, 2);
+    static_cast<QVBoxLayout *>(layout())->insertWidget(1, d->mWallTools);
+    d->mWallTools->hide();
     loadConfig();
     updateSortOrder();
     updateThumbnailDetails();
@@ -356,6 +363,42 @@ BrowseMainPage::~BrowseMainPage()
     d->mSelectedMediaItems->clear();
     delete d->mSelectedMediaItems;
     delete d;
+}
+
+void BrowseMainPage::setWallBrowserActions(QAction *videosOnly, QAction *find)
+{
+    for (QAction *action : {videosOnly, find}) {
+        auto button = new QToolButton(d->mWallTools);
+        button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        button->setDefaultAction(action);
+        d->mWallTools->layout()->addWidget(button);
+    }
+    static_cast<QHBoxLayout *>(d->mWallTools->layout())->addStretch();
+}
+
+void BrowseMainPage::setWallMode(bool enabled)
+{
+    d->mWallTools->setVisible(enabled);
+    d->mFilterController->setKeepFolders(enabled);
+    d->mAddFilterButton->setToolButtonStyle(enabled ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextOnly);
+    d->mAddFilterButton->setIcon(QIcon::fromTheme(QStringLiteral("view-filter")));
+    d->mAddFilterButton->setToolTip(i18n("Add filter"));
+    d->mDocumentCountLabel->setContentsMargins(enabled ? 2 : 15, 0, enabled ? 2 : 15, 0);
+    d->mThumbnailSlider->setMinimumWidth(enabled ? 100 : 120);
+    d->mThumbnailSlider->setMaximumWidth(enabled ? 100 : QWIDGETSIZE_MAX);
+    d->mDelegate->setContextBarActions(enabled
+                                           ? PreviewItemDelegate::SelectionAction
+                                           : PreviewItemDelegate::SelectionAction | PreviewItemDelegate::FullScreenAction | PreviewItemDelegate::RotateAction);
+}
+
+void BrowseMainPage::setWallUrls(const QList<QUrl> &urls)
+{
+    d->mDelegate->setWallUrls(urls);
+}
+
+void BrowseMainPage::focusNameFilter()
+{
+    d->mFilterController->focusNameFilter();
 }
 
 void BrowseMainPage::loadConfig()

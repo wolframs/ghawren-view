@@ -2,4 +2,7 @@
 <qresource prefix="/kxmlgui5/ghawren-view">
 <file>gwenviewui.rc</file>
 </qresource>
+<qresource prefix="/icons">
+<file>ghawren-view.svg</file>
+</qresource>
 </RCC>

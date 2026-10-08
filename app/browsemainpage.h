@@ -29,6 +29,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Cambridge, MA 02110-1301, USA
 
 // Local
 
+class QAction;
 class QDropEvent;
 class QModelIndex;
 class QItemSelection;
@@ -55,6 +56,10 @@ public:
     ~BrowseMainPage() override;
 
     void reload();
+    void setWallMode(bool enabled);
+    void setWallUrls(const QList<QUrl> &urls);
+    void focusNameFilter();
+    void setWallBrowserActions(QAction *videosOnly, QAction *find);
 
     ThumbnailView *thumbnailView() const;
     KUrlNavigator *urlNavigator() const;

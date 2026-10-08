@@ -118,6 +118,7 @@ struct PreviewItemDelegatePrivate {
     using ShadowCache = QHash<int, QPixmap>;
     mutable ShadowCache mShadowCache;
 
+    QHash<QUrl, QStringList> mWallMembership;
     PreviewItemDelegate *q;
     QPointer<ThumbnailView> mView;
     QWidget *mContextBar;
@@ -688,6 +689,15 @@ bool PreviewItemDelegate::eventFilter(QObject *object, QEvent *event)
     }
 }
 
+void PreviewItemDelegate::setWallUrls(const QList<QUrl> &urls)
+{
+    d->mWallMembership.clear();
+    for (int i = 0; i < urls.size(); ++i) {
+        d->mWallMembership[urls[i]].append(QString::number(i + 1));
+    }
+    d->mView->viewport()->update();
+}
+
 void PreviewItemDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option, const QModelIndex &index) const
 {
     int thumbnailHeight = d->mThumbnailSize.height();
@@ -856,6 +866,19 @@ void PreviewItemDelegate::paint(QPainter *painter, const QStyleOptionViewItem &o
         painter->fillRect(rect.left(), rect.top(), 12, 12, Qt::red);
     }
 #endif
+    const QStringList paneNumbers = d->mWallMembership.value(fileItem.url());
+    if (!paneNumbers.isEmpty()) {
+        painter->save();
+        const QString label = i18n("Wall %1", paneNumbers.join(QStringLiteral(", ")));
+        const int width = qMin(rect.width() - 8, option.fontMetrics.horizontalAdvance(label) + 12);
+        const QRect badge(rect.right() - width - 4, rect.top() + 4, width, option.fontMetrics.height() + 6);
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(option.palette.color(QPalette::Highlight));
+        painter->drawRoundedRect(badge, 3, 3);
+        painter->setPen(option.palette.color(QPalette::HighlightedText));
+        painter->drawText(badge.adjusted(4, 0, -4, 0), Qt::AlignCenter, option.fontMetrics.elidedText(label, Qt::ElideRight, width - 8));
+        painter->restore();
+    }
 }
 
 void PreviewItemDelegate::setThumbnailSize(const QSize &value)

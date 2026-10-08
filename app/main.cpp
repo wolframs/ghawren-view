@@ -23,8 +23,10 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QDir>
+#include <QFileInfo>
 #include <QPointer>
 #include <QScopedPointer>
+#include <QStandardPaths>
 #include <QStringList>
 #include <QTemporaryDir>
 #include <QUrl>
@@ -32,10 +34,12 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 // KF
 #include <KAboutData>
 #include <KActionCollection>
+#include <KConfigGroup>
 #include <KCrash>
 #include <KIO/CopyJob>
 #include <KIconTheme>
 #include <KLocalizedString>
+#include <KSharedConfig>
 
 #define HAVE_STYLE_MANAGER __has_include(<KStyleManager>)
 #if HAVE_STYLE_MANAGER
@@ -216,7 +220,7 @@ int main(int argc, char *argv[])
 
     aboutData->setOrganizationDomain(QByteArray("kde.org"));
     KAboutData::setApplicationData(*aboutData);
-    QApplication::setWindowIcon(QIcon::fromTheme(QStringLiteral("gwenview"), app.windowIcon()));
+    QApplication::setWindowIcon(QIcon(QStringLiteral(":/icons/ghawren-view.svg")));
 
     KCrash::initialize();
 
@@ -242,7 +246,13 @@ int main(int argc, char *argv[])
         auto window = new Gwenview::MainWindow;
         const QStringList arguments = parser.positionalArguments();
         QList<QUrl> urls;
-        QUrl browserUrl = QUrl::fromLocalFile(QDir::homePath());
+        const QString pictures = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
+        QUrl browserUrl = QUrl::fromLocalFile(QFileInfo(pictures).isDir() ? pictures : QDir::homePath());
+        if (arguments.isEmpty()) {
+            const QUrl previous = KConfigGroup(KSharedConfig::openConfig(), "VideoWall").readEntry("LastFolder", QUrl());
+            if (previous.isLocalFile() && QFileInfo(previous.toLocalFile()).isDir())
+                browserUrl = previous;
+        }
         for (const QString &argument : arguments) {
             const QUrl url = QUrl::fromUserInput(argument, QDir::currentPath(), QUrl::AssumeLocalFile);
             if (Gwenview::UrlUtils::urlIsDirectory(url)) {

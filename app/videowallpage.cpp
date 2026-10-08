@@ -4,18 +4,38 @@
 #include "videowallpage.h"
 #include "videopane.h"
 
+#include <KConfigGroup>
+#include <KSharedConfig>
+#include <KSqueezedTextLabel>
 #include <QAction>
+#include <QApplication>
+#include <QAudio>
+#include <QAudioOutput>
+#include <QClipboard>
 #include <QDragEnterEvent>
 #include <QDropEvent>
+#include <QFileInfo>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
+#include <QMediaPlayer>
+#include <QMenu>
+#include <QMessageBox>
 #include <QMimeData>
 #include <QPainter>
+#include <QPushButton>
+#include <QSignalBlocker>
+#include <QSlider>
 #include <QSplitter>
+#include <QStyle>
+#include <QStyleOptionToolButton>
+#include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
+#include <QVideoWidget>
+#include <algorithm>
+#include <functional>
 
 #include <KLocalizedString>
 #include <lib/mimetypeutils.h>
@@ -25,6 +45,40 @@ namespace Gwenview
 {
 namespace
 {
+class WallDropTarget : public QWidget
+{
+public:
+    std::function<int()> room;
+    std::function<void(const QList<QUrl> &)> add;
+    explicit WallDropTarget(QWidget *parent)
+        : QWidget(parent)
+    {
+        setAcceptDrops(true);
+    }
+
+protected:
+    void dragEnterEvent(QDragEnterEvent *event) override
+    {
+        if (!room || room() <= 0)
+            return;
+        for (const auto &url : event->mimeData()->urls())
+            if (url.isLocalFile() && MimeTypeUtils::urlKind(url) == MimeTypeUtils::KIND_VIDEO) {
+                event->acceptProposedAction();
+                return;
+            }
+    }
+    void dropEvent(QDropEvent *event) override
+    {
+        if (!room || room() <= 0)
+            return;
+        for (const auto &url : event->mimeData()->urls())
+            if (url.isLocalFile() && MimeTypeUtils::urlKind(url) == MimeTypeUtils::KIND_VIDEO) {
+                add(event->mimeData()->urls());
+                event->acceptProposedAction();
+                return;
+            }
+    }
+};
 class VideoWallBackground : public QWidget
 {
 public:
@@ -51,195 +105,897 @@ VideoWallPage::VideoWallPage(QWidget *parent)
     , mSplitter(new QSplitter(Qt::Horizontal, this))
     , mWall(new VideoWallBackground(mSplitter))
     , mGrid(new QGridLayout)
-    , mMessage(new QLabel(mWall))
+    , mMessage(new KSqueezedTextLabel(mWall))
+    , mStatus(new KSqueezedTextLabel(mWall))
     , mAddButton(new QToolButton(mWall))
     , mPauseButton(new QToolButton(mWall))
     , mClearButton(new QToolButton(mWall))
+    , mMuteButton(new QToolButton(mWall))
+    , mUndoButton(new QToolButton(mWall))
+    , mRestoreGridButton(new QToolButton(mWall))
+    , mFocusButton(new QToolButton(mWall))
+    , mWallMenu(new QMenu(this))
+    , mVacant(new WallDropTarget(mWall))
+    , mRestoreSessionButton(new QPushButton(mVacant))
+    , mVolume(new QSlider(Qt::Horizontal, mWall))
+    , mNoticeTimer(new QTimer(this))
+    , mSaveTimer(new QTimer(this))
 {
     setObjectName(QStringLiteral("videoWallPage"));
     setAcceptDrops(true);
+    mWall->installEventFilter(this);
+    KConfigGroup config(KSharedConfig::openConfig(), QStringLiteral("VideoWall"));
+    mSplitterState = config.readEntry("SplitterState", QByteArray());
+    const int savedCount = qBound(0, config.readEntry("SessionCount", 0), MaxPaneCount);
+    const int savedSource = config.readEntry("SessionSource", 0);
+    for (int i = 0; i < savedCount; ++i) {
+        KConfigGroup entry(&config, QString::number(i));
+        const QUrl url = entry.readEntry("Url", QUrl());
+        if (url.isValid())
+            mSavedSession.append({url,
+                                  entry.readEntry("Position", qint64(0)),
+                                  false,
+                                  entry.readEntry("Loops", int(QMediaPlayer::Infinite)),
+                                  entry.readEntry("Rate", 1.0),
+                                  i,
+                                  i == savedSource,
+                                  entry.readEntry("Fill", false)});
+    }
+    mMuted = config.readEntry("Muted", false);
+    mBrowserVisible = config.readEntry("BrowserVisible", true);
     auto layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->addWidget(mSplitter);
     mSplitter->setChildrenCollapsible(false);
+    connect(mSplitter, &QSplitter::splitterMoved, this, [this] {
+        saveSplitter();
+    });
     auto wallLayout = new QVBoxLayout(mWall);
     wallLayout->setContentsMargins(8, 8, 8, 8);
     auto header = new QHBoxLayout;
-    auto title = new QLabel(i18n("Video Wall"), mWall);
-    QFont font = title->font();
-    font.setBold(true);
-    title->setFont(font);
-    header->addWidget(title);
-    header->addStretch();
+    mStatus->setMinimumWidth(0);
+    mStatus->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    mStatus->setTextFormat(Qt::PlainText);
+    mStatus->setWordWrap(false);
+    mStatus->setTextElideMode(Qt::ElideRight);
+    header->addWidget(mStatus, 1);
+    auto button = [header](QToolButton *b, const QString &text, const QString &icon) {
+        b->setText(text);
+        b->setIcon(QIcon::fromTheme(icon));
+        b->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        header->addWidget(b);
+    };
     mAddButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     header->addWidget(mAddButton);
-    mPauseButton->setText(i18n("Pause all"));
+    button(mPauseButton, i18n("Pause all"), QStringLiteral("media-playback-pause"));
     mPauseButton->setObjectName(QStringLiteral("pauseAllButton"));
-    mPauseButton->setIcon(QIcon::fromTheme(QStringLiteral("media-playback-pause")));
-    mPauseButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    connect(mPauseButton, &QToolButton::clicked, this, &VideoWallPage::pauseAll);
-    header->addWidget(mPauseButton);
-    mClearButton->setText(i18n("Clear"));
-    mClearButton->setObjectName(QStringLiteral("clearWallButton"));
-    mClearButton->setIcon(QIcon::fromTheme(QStringLiteral("edit-clear")));
-    mClearButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    connect(mClearButton, &QToolButton::clicked, this, &VideoWallPage::clear);
-    header->addWidget(mClearButton);
+    connect(mPauseButton, &QToolButton::clicked, this, &VideoWallPage::togglePauseAll);
+    button(mMuteButton, i18n("Mute wall"), QStringLiteral("audio-volume-muted"));
+    mMuteButton->setCheckable(true);
+    mMuteButton->setChecked(mMuted);
+    connect(mMuteButton, &QToolButton::toggled, this, &VideoWallPage::setMuted);
+    mVolume->setRange(0, 100);
+    mVolume->setValue(config.readEntry("Volume", 80));
+    mVolume->setFixedWidth(90);
+    mVolume->setAccessibleName(i18n("Wall volume"));
+    mVolume->setToolTip(i18n("Wall volume"));
+    header->addWidget(mVolume);
+    connect(mVolume, &QSlider::valueChanged, this, [this](int value) {
+        KConfigGroup c(KSharedConfig::openConfig(), QStringLiteral("VideoWall"));
+        c.writeEntry("Volume", value);
+        routeAudio();
+    });
+    button(mUndoButton, i18n("Undo"), QStringLiteral("edit-undo"));
+    connect(mUndoButton, &QToolButton::clicked, this, &VideoWallPage::undo);
+    // Destructive scope is deliberately separated from transport.
+    auto more = new QToolButton(mWall);
+    more->setIcon(QIcon::fromTheme(QStringLiteral("overflow-menu")));
+    more->setText(i18n("More"));
+    if (more->icon().isNull())
+        more->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    more->setToolTip(i18n("Wall actions"));
+    auto menu = mWallMenu;
+    auto clearAction = menu->addAction(i18n("Clear wall"), this, &VideoWallPage::clear);
+    mActions.insert(QStringLiteral("clearFallback"), clearAction);
+    mDetailsAction = menu->addAction(i18n("Wall status and notice details"), this, [this] {
+        QMessageBox::information(this, i18n("Wall details"), mStatus->toolTip() + QStringLiteral("\n\n") + mMessage->toolTip());
+    });
+    more->setMenu(menu);
+    more->setPopupMode(QToolButton::InstantPopup);
+    header->addWidget(more);
+    button(mRestoreGridButton, i18n("Restore grid"), QStringLiteral("view-grid"));
+    connect(mRestoreGridButton, &QToolButton::clicked, this, &VideoWallPage::restoreGrid);
+    mRestoreGridButton->hide();
+    header->addWidget(mFocusButton);
+    mFocusButton->hide();
+    connect(mFocusButton, &QToolButton::toggled, this, [this] {
+        updateHeader();
+    });
+    mClearButton->hide();
     wallLayout->addLayout(header);
-    mMessage->setWordWrap(true);
-    mMessage->setAlignment(Qt::AlignCenter);
+    // This row always occupies the same height, including when no notice is active.
     mMessage->setTextFormat(Qt::PlainText);
+    mMessage->setWordWrap(false);
+    mMessage->setTextElideMode(Qt::ElideRight);
+    mMessage->setMinimumWidth(0);
+    mMessage->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+    mMessage->setFixedHeight(mMessage->fontMetrics().height() + 4);
     wallLayout->addWidget(mMessage);
+    mNoticeTimer->setSingleShot(true);
+    connect(mNoticeTimer, &QTimer::timeout, this, [this] {
+        mMessage->clear();
+        mMessage->setToolTip(QString());
+        mMessage->setAccessibleName(QString());
+    });
+    auto vacantLayout = new QVBoxLayout(mVacant);
+    auto hint = new QLabel(i18n("Drop video here\nSelect videos in the browser and Add selected."), mVacant);
+    hint->setAlignment(Qt::AlignCenter);
+    hint->setWordWrap(true);
+    vacantLayout->addStretch();
+    vacantLayout->addWidget(hint);
+    mRestoreSessionButton->setText(i18n("Restore last wall (paused)"));
+    connect(mRestoreSessionButton, &QPushButton::clicked, this, &VideoWallPage::restoreSession);
+    vacantLayout->addWidget(mRestoreSessionButton, 0, Qt::AlignCenter);
+    vacantLayout->addStretch();
+    auto dropTarget = static_cast<WallDropTarget *>(mVacant);
+    dropTarget->room = [this] {
+        return MaxPaneCount - int(mPanes.size());
+    };
+    dropTarget->add = [this](const QList<QUrl> &urls) {
+        addUrls(urls);
+    };
     mGrid->setSpacing(8);
     wallLayout->addLayout(mGrid, 1);
+    mSaveTimer->setSingleShot(true);
+    mSaveTimer->setInterval(1000);
+    connect(mSaveTimer, &QTimer::timeout, this, &VideoWallPage::saveSession);
+    auto checkpoint = new QTimer(this);
+    checkpoint->setInterval(15000);
+    connect(checkpoint, &QTimer::timeout, this, [this] {
+        if (mSessionActivated) {
+            mSessionDirty = true;
+            saveSession();
+        }
+    });
+    checkpoint->start();
     updateLayout();
 }
-
+VideoWallPage::~VideoWallPage()
+{
+    saveSplitter();
+    if (mSessionActivated) {
+        mSessionDirty = true;
+        saveSession();
+    }
+}
+void VideoWallPage::saveSplitter()
+{
+    if (!mBrowser || !mBrowserVisible)
+        return;
+    mSplitterState = mSplitter->saveState();
+    KConfigGroup c(KSharedConfig::openConfig(), QStringLiteral("VideoWall"));
+    c.writeEntry("SplitterState", mSplitterState);
+}
 void VideoWallPage::attachBrowser(QWidget *browser)
 {
+    if (mBrowser == browser && mSplitter->indexOf(browser) >= 0)
+        return;
+    mBrowser = browser;
     mSplitter->insertWidget(0, browser);
     browser->show();
     mSplitter->setStretchFactor(0, 0);
     mSplitter->setStretchFactor(1, 1);
-    mSplitter->setSizes({350, 850});
+    if (mSplitterState.isEmpty() || !mSplitter->restoreState(mSplitterState))
+        mSplitter->setSizes({350, 850});
+    browser->setVisible(mBrowserVisible);
 }
-
+void VideoWallPage::detachBrowser()
+{
+    saveSplitter();
+    mBrowser = nullptr;
+}
+void VideoWallPage::setBrowserVisible(bool visible)
+{
+    if (!visible)
+        saveSplitter();
+    mBrowserVisible = visible;
+    if (mBrowser) {
+        mBrowser->setVisible(visible);
+        if (visible && !mSplitterState.isEmpty())
+            mSplitter->restoreState(mSplitterState);
+    }
+    KConfigGroup c(KSharedConfig::openConfig(), QStringLiteral("VideoWall"));
+    c.writeEntry("BrowserVisible", visible);
+    if (auto a = mActions.value(QStringLiteral("wall_hide_browser")))
+        a->setChecked(!visible);
+}
+void VideoWallPage::setActive(bool active)
+{
+    mActive = active;
+    updateStatus();
+}
 void VideoWallPage::setAddAction(QAction *action)
 {
     mAddButton->setDefaultAction(action);
 }
-
+void VideoWallPage::setAction(const QString &key, QAction *action)
+{
+    mActions.insert(key, action);
+    if (key == QStringLiteral("wall_pause_all")) {
+        disconnect(mPauseButton, nullptr, this, nullptr);
+        mPauseButton->setDefaultAction(action);
+        connect(action, &QAction::triggered, this, &VideoWallPage::togglePauseAll);
+    } else if (key == QStringLiteral("wall_clear")) {
+        if (auto fallback = mActions.take(QStringLiteral("clearFallback"))) {
+            mWallMenu->removeAction(fallback);
+            delete fallback;
+        }
+        mWallMenu->addAction(action);
+        connect(action, &QAction::triggered, this, &VideoWallPage::clear);
+    } else if (key == QStringLiteral("wall_mute")) {
+        disconnect(mMuteButton, nullptr, this, nullptr);
+        action->setCheckable(true);
+        action->setChecked(mMuted);
+        mMuteButton->setDefaultAction(action);
+        connect(action, &QAction::toggled, this, &VideoWallPage::setMuted);
+    } else if (key == QStringLiteral("wall_hide_browser")) {
+        action->setCheckable(true);
+        action->setChecked(!mBrowserVisible);
+        mWallMenu->addAction(action);
+        connect(action, &QAction::toggled, this, [this](bool hidden) {
+            setBrowserVisible(!hidden);
+        });
+    } else if (key == QStringLiteral("wall_undo")) {
+        disconnect(mUndoButton, nullptr, this, nullptr);
+        action->setText(i18n("Undo"));
+        action->setToolTip(i18n("Undo last close, clear or replacement"));
+        mUndoButton->setDefaultAction(action);
+        connect(action, &QAction::triggered, this, &VideoWallPage::undo);
+    } else if (key == QStringLiteral("wall_restore_session")) {
+        mWallMenu->addAction(action);
+        connect(action, &QAction::triggered, this, &VideoWallPage::restoreSession);
+    }
+    if (key == QStringLiteral("wall_focus_view")) {
+        mFocusButton->setDefaultAction(action);
+        mFocusButton->show();
+        mWallMenu->addAction(action);
+    } else if (key == QStringLiteral("wall_enlarge"))
+        mWallMenu->addAction(action);
+    updateStatus();
+}
+VideoPane *VideoWallPage::createPane(const QUrl &url, bool playing)
+{
+    auto pane = new VideoPane(url, mWall, false);
+    mPanes.append(pane);
+    pane->setSuspended(mSuspended);
+    pane->setPlaybackIntent(playing);
+    connect(pane, &VideoPane::audioRequested, this, [this, pane] {
+        selectAudio(pane);
+    });
+    connect(pane, &VideoPane::closeRequested, this, [this, pane] {
+        removePane(pane);
+    });
+    connect(pane, &VideoPane::stateChanged, this, &VideoWallPage::updateStatus);
+    connect(pane, &VideoPane::playbackIntentChanged, this, [this] {
+        scheduleSessionSave();
+        updateStatus();
+    });
+    connect(pane, &VideoPane::showInBrowserRequested, this, [this, pane] {
+        Q_EMIT showInBrowserRequested(pane->url());
+    });
+    connect(pane, &VideoPane::contextMenuRequested, this, [this, pane](const QPoint &p) {
+        showPaneMenu(pane, p);
+    });
+    return pane;
+}
 void VideoWallPage::addUrls(const QList<QUrl> &urls)
 {
-    int skipped = 0;
-    int overflow = 0;
-    for (const QUrl &url : urls) {
+    int added = 0, skipped = 0, overflow = 0;
+    for (const auto &url : urls) {
         if (MimeTypeUtils::urlKind(url) != MimeTypeUtils::KIND_VIDEO) {
             ++skipped;
             continue;
         }
-        if (mPanes.count() >= MaxPaneCount) {
+        if (mPanes.size() >= MaxPaneCount) {
             ++overflow;
             continue;
         }
-        auto pane = new VideoPane(url, mWall);
-        mPanes.append(pane);
-        connect(pane, &VideoPane::audioRequested, this, [this, pane]() {
-            selectAudio(pane);
-        });
-        connect(pane, &VideoPane::closeRequested, this, [this, pane]() {
-            removePane(pane);
-        });
-        if (!mAudioPane) {
-            selectAudio(pane);
-        }
+        auto pane = createPane(url, true);
+        ++added;
+        if (!mAudioPane)
+            selectAudio(pane, false);
     }
     updateLayout();
-    if (overflow > 0) {
-        mMessage->setText(i18n("The wall holds up to %1 video panes. Close a pane to add another.", MaxPaneCount));
-        mMessage->show();
-    } else if (skipped > 0) {
-        mMessage->setText(i18n("Only video files can be added to the wall. Open images with View."));
-        mMessage->show();
-    }
-    Q_EMIT paneCountChanged(mPanes.count());
+    notice(i18n("Added %1 · unsupported %2 · no room %3 · %4 spaces left", added, skipped, overflow, MaxPaneCount - mPanes.size()));
+    if (added)
+        scheduleSessionSave();
+    Q_EMIT paneCountChanged(mPanes.size());
 }
-
-void VideoWallPage::selectAudio(VideoPane *pane)
+void VideoWallPage::routeAudio()
 {
-    // Mute everyone first, so changing selection never briefly mixes audio.
-    for (VideoPane *other : std::as_const(mPanes)) {
-        other->setAudible(false);
+    for (auto pane : std::as_const(mPanes))
+        pane->setAudible(false);
+    const qreal fraction = mVolume->value() / 100.0;
+    const qreal linear = QAudio::convertVolume(fraction, QAudio::LogarithmicVolumeScale, QAudio::LinearVolumeScale);
+    for (auto pane : std::as_const(mPanes)) {
+        pane->setVolume(linear);
+        pane->setAudioState(pane == mAudioPane, mMuted);
     }
-    mAudioPane = pane;
-    if (pane) {
-        pane->setAudible(true);
-    }
+    updateStatus();
 }
-
+void VideoWallPage::selectAudio(VideoPane *pane, bool userChoice)
+{
+    if (pane && !mPanes.contains(pane))
+        return;
+    if (userChoice)
+        ++mAudioRevision;
+    mAudioPane = pane;
+    routeAudio();
+    Q_EMIT audioSourceChanged(mAudioPane);
+    scheduleSessionSave();
+}
+void VideoWallPage::selectAudioNumber(int n)
+{
+    if (n > 0 && n <= mPanes.size())
+        selectAudio(mPanes[n - 1]);
+}
+void VideoWallPage::setMuted(bool muted)
+{
+    mMuted = muted;
+    KConfigGroup c(KSharedConfig::openConfig(), QStringLiteral("VideoWall"));
+    c.writeEntry("Muted", muted);
+    mMuteButton->setChecked(muted);
+    if (auto action = mActions.value(QStringLiteral("wall_mute"))) {
+        const QSignalBlocker blocker(action);
+        action->setChecked(muted);
+    }
+    routeAudio();
+}
 void VideoWallPage::pauseAll()
 {
-    for (VideoPane *pane : std::as_const(mPanes)) {
-        pane->pause();
-    }
+    if (mPanes.isEmpty() || mSuspended)
+        return;
+    mSuspended = true;
+    for (auto pane : std::as_const(mPanes))
+        pane->setSuspended(true);
+    updateStatus();
+}
+void VideoWallPage::pauseForHiddenMode()
+{
+    if (mPanes.isEmpty())
+        return;
+    mSuspended = true;
+    for (auto pane : std::as_const(mPanes))
+        pane->setSuspended(true);
+    updateStatus();
+}
+void VideoWallPage::setVolume(qreal linear)
+{
+    const qreal logarithmic = QAudio::convertVolume(qBound(qreal(0), linear, qreal(1)), QAudio::LinearVolumeScale, QAudio::LogarithmicVolumeScale);
+    mVolume->setValue(qRound(logarithmic * 100));
+}
+void VideoWallPage::setSourcePlayback(bool playing)
+{
+    if (!mAudioPane)
+        return;
+    if (playing)
+        mAudioPane->setSuspended(false);
+    mAudioPane->setPlaybackIntent(playing);
 }
 
+void VideoWallPage::togglePauseAll()
+{
+    if (!mSuspended) {
+        pauseAll();
+        return;
+    }
+    mSuspended = false;
+    for (auto pane : std::as_const(mPanes))
+        pane->setSuspended(false);
+    updateStatus();
+}
+VideoWallPage::Snapshot VideoWallPage::snapshot(VideoPane *pane) const
+{
+    return {pane->url(),
+            pane->player()->position(),
+            pane->playbackIntent(),
+            pane->player()->loops(),
+            pane->player()->playbackRate(),
+            int(mPanes.indexOf(pane)),
+            pane == mAudioPane,
+            pane->property("wallFill").toBool()};
+}
 void VideoWallPage::clear()
 {
+    if (mPanes.isEmpty())
+        return;
+    mUndoReplacement = nullptr;
+    mUndo.clear();
+    for (auto pane : std::as_const(mPanes))
+        mUndo.append(snapshot(pane));
+    mUndoAudioRevision = mAudioRevision;
     const auto panes = mPanes;
     mPanes.clear();
     mAudioPane = nullptr;
-    for (VideoPane *pane : panes) {
+    Q_EMIT audioSourceChanged(nullptr);
+    for (auto pane : panes) {
         pane->stop();
         delete pane;
     }
     updateLayout();
+    notice(i18n("Wall cleared. Undo restores the videos."));
+    scheduleSessionSave();
     Q_EMIT paneCountChanged(0);
 }
-
 void VideoWallPage::removePane(VideoPane *pane)
 {
-    const bool wasAudible = pane == mAudioPane;
-    mPanes.removeOne(pane);
-    pane->stop();
-    pane->hide();
-    pane->deleteLater();
-    if (wasAudible) {
-        selectAudio(mPanes.isEmpty() ? nullptr : mPanes.first());
+    int index = mPanes.indexOf(pane);
+    if (index < 0)
+        return;
+    mUndoReplacement = nullptr;
+    mUndo = {snapshot(pane)};
+    mUndoAudioRevision = mAudioRevision;
+    bool selected = pane == mAudioPane;
+    mPanes.removeAt(index);
+    if (selected) {
+        mAudioPane = nullptr;
+        Q_EMIT audioSourceChanged(nullptr);
     }
+    pane->stop();
+    delete pane;
+    if (selected)
+        selectAudio(mPanes.isEmpty() ? nullptr : mPanes[qMin(index, int(mPanes.size()) - 1)], false);
     updateLayout();
-    Q_EMIT paneCountChanged(mPanes.count());
+    notice(i18n("Pane closed. Undo restores it."));
+    scheduleSessionSave();
+    Q_EMIT paneCountChanged(mPanes.size());
 }
-
+void VideoWallPage::undo()
+{
+    if (mUndo.isEmpty())
+        return;
+    if (mPanes.size() + mUndo.size() - (mUndoReplacement ? 1 : 0) > MaxPaneCount) {
+        notice(i18n("Undo needs %1 free spaces. Closing or clearing creates a new Undo snapshot.", mUndo.size()));
+        return;
+    }
+    const auto entries = mUndo;
+    mUndo.clear();
+    VideoPane *source = nullptr;
+    bool replacementWasSelected = false;
+    if (mUndoReplacement) {
+        VideoPane *replacement = mUndoReplacement;
+        replacementWasSelected = replacement == mAudioPane;
+        mPanes.removeOne(replacement);
+        if (replacementWasSelected) {
+            mAudioPane = nullptr;
+            Q_EMIT audioSourceChanged(nullptr);
+        }
+        replacement->stop();
+        delete replacement;
+        mUndoReplacement = nullptr;
+    }
+    for (const auto &entry : entries) {
+        auto pane = createPane(entry.url, false);
+        mPanes.removeOne(pane);
+        mPanes.insert(qBound(0, entry.slot, int(mPanes.size())), pane);
+        pane->restorePlayback(entry.position, entry.playing, entry.loops, entry.rate);
+        setFill(pane, entry.fill);
+        if (entry.selected || replacementWasSelected)
+            source = pane;
+    }
+    if (source && (mAudioRevision == mUndoAudioRevision || replacementWasSelected))
+        selectAudio(source, false);
+    else
+        routeAudio();
+    updateLayout();
+    scheduleSessionSave();
+    notice(i18n("Wall restored."));
+    Q_EMIT paneCountChanged(mPanes.size());
+}
 int VideoWallPage::paneCount() const
 {
-    return mPanes.count();
+    return mPanes.size();
 }
-
 QList<QUrl> VideoWallPage::urls() const
 {
     QList<QUrl> result;
-    for (VideoPane *pane : std::as_const(mPanes)) {
-        result.append(pane->url());
-    }
+    for (auto p : std::as_const(mPanes))
+        result.append(p->url());
     return result;
 }
-
+void VideoWallPage::notice(const QString &text)
+{
+    mMessage->setText(text);
+    mMessage->setToolTip(text);
+    mMessage->setAccessibleName(text);
+    mNoticeTimer->start(8000);
+}
+void VideoWallPage::updateStatus()
+{
+    QString text = i18n("%1/%2 panes", mPanes.size(), MaxPaneCount);
+    if (mAudioPane)
+        text += i18n(" · Source %1: %2 · %3", mPanes.indexOf(mAudioPane) + 1, mAudioPane->url().fileName(), mAudioPane->stateDescription());
+    if (mMuted)
+        text += i18n(" · Wall muted");
+    if (mSuspended)
+        text += i18n(" · Resume available");
+    mStatus->setText(text);
+    mStatus->setToolTip(text);
+    mStatus->setAccessibleName(text);
+    auto pause = mActions.value(QStringLiteral("wall_pause_all"));
+    const QString label = mSuspended ? i18n("Resume wall") : i18n("Pause all");
+    if (pause) {
+        pause->setText(label);
+        pause->setEnabled(mActive && !mPanes.isEmpty());
+        pause->setIcon(QIcon::fromTheme(mSuspended ? QStringLiteral("media-playback-start") : QStringLiteral("media-playback-pause")));
+    } else {
+        mPauseButton->setText(label);
+        mPauseButton->setEnabled(mActive && !mPanes.isEmpty());
+    }
+    mUndoButton->setEnabled(mActive && !mUndo.isEmpty());
+    if (auto a = mActions.value(QStringLiteral("wall_undo")))
+        a->setEnabled(mActive && !mUndo.isEmpty());
+    if (auto a = mActions.value(QStringLiteral("wall_clear")))
+        a->setEnabled(mActive && !mPanes.isEmpty());
+    if (auto a = mActions.value(QStringLiteral("clearFallback")))
+        a->setEnabled(mActive && !mPanes.isEmpty());
+    for (const QString &key : {QStringLiteral("wall_mute"), QStringLiteral("wall_hide_browser")})
+        if (auto a = mActions.value(key))
+            a->setEnabled(mActive);
+    if (auto a = mActions.value(QStringLiteral("wall_restore_session")))
+        a->setEnabled(mActive && !mSavedSession.isEmpty());
+    mMuteButton->setEnabled(mActive);
+    mVolume->setEnabled(mActive);
+    mRestoreSessionButton->setVisible(mPanes.isEmpty() && !mSavedSession.isEmpty());
+    mRestoreSessionButton->setEnabled(mActive);
+    mDetailsAction->setEnabled(mActive);
+    updateHeader();
+}
 void VideoWallPage::updateLayout()
 {
-    while (QLayoutItem *item = mGrid->takeAt(0)) {
+    while (auto item = mGrid->takeAt(0))
         delete item;
-    }
-    const int columns = mPanes.count() <= 1 ? 1 : (mPanes.count() <= 4 ? 2 : 3);
+    const bool enlarged = isEnlarged();
+    const int columns = enlarged ? 1 : (mPanes.size() <= 1 ? 1 : (mPanes.size() <= 4 ? 2 : 3));
+    const bool vacant = !enlarged && (mPanes.isEmpty() || mPanes.size() == 3 || mPanes.size() == 5);
+    const int cells = enlarged ? 1 : int(mPanes.size()) + (vacant ? 1 : 0);
     for (int i = 0; i < MaxPaneCount; ++i) {
         mGrid->setColumnStretch(i, i < columns ? 1 : 0);
-        mGrid->setRowStretch(i, i < (mPanes.count() + columns - 1) / columns ? 1 : 0);
+        mGrid->setRowStretch(i, i < (cells + columns - 1) / columns ? 1 : 0);
     }
-    for (int i = 0; i < mPanes.count(); ++i) {
-        mGrid->addWidget(mPanes[i], i / columns, i % columns);
-        mPanes[i]->show();
+    for (int i = 0; i < mPanes.size(); ++i) {
+        auto pane = mPanes[i];
+        pane->setPaneNumber(i + 1);
+        if (!enlarged || pane == mEnlargedPane) {
+            mGrid->addWidget(pane, enlarged ? 0 : i / columns, enlarged ? 0 : i % columns);
+            pane->show();
+        } else
+            pane->hide();
     }
-    mPauseButton->setEnabled(!mPanes.isEmpty());
-    mClearButton->setEnabled(!mPanes.isEmpty());
-    mMessage->setText(i18n("Select videos in the browser and click Add selected, double-click a video, or drop videos here.\n"
-                         "Each pane plays independently. Click Listen to choose its sound."));
-    mMessage->setVisible(mPanes.isEmpty());
+    mVacant->setVisible(vacant);
+    if (vacant)
+        mGrid->addWidget(mVacant, mPanes.size() / columns, mPanes.size() % columns);
+    mRestoreGridButton->setVisible(enlarged);
+    updateStatus();
+    if (mReportedEnlarged != enlarged) {
+        mReportedEnlarged = enlarged;
+        Q_EMIT enlargedChanged(enlarged);
+    }
 }
-
+int VideoWallPage::enlargedPaneNumber() const
+{
+    return mEnlargedPane ? int(mPanes.indexOf(mEnlargedPane)) + 1 : 0;
+}
+void VideoWallPage::toggleEnlargedPane(int number)
+{
+    VideoPane *pane = number > 0 && number <= mPanes.size()
+        ? mPanes[number - 1]
+        : (number == 0 ? (mAudioPane ? mAudioPane : (mPanes.isEmpty() ? nullptr : mPanes.first())) : nullptr);
+    if (!pane)
+        return;
+    if (mEnlargedPane == pane) {
+        restoreGrid();
+        return;
+    }
+    mEnlargedPane = pane;
+    updateLayout();
+    pane->focusVideo();
+}
+void VideoWallPage::restoreGrid()
+{
+    mEnlargedPane = nullptr;
+    updateLayout();
+}
+void VideoWallPage::setFill(VideoPane *pane, bool fill)
+{
+    if (!pane)
+        return;
+    pane->setProperty("wallFill", fill);
+    if (auto video = pane->findChild<QVideoWidget *>())
+        video->setAspectRatioMode(fill ? Qt::KeepAspectRatioByExpanding : Qt::KeepAspectRatio);
+}
+void VideoWallPage::updateHeader()
+{
+    // Measure the expanded header, independently of its current style, so
+    // fonts, translations and the user's widget theme set the compact point.
+    // Reserve room for pane count/source text before optional button labels.
+    int expandedWidth = 160 + 90 + 16;
+    int spacing = mWall->style()->pixelMetric(QStyle::PM_LayoutHorizontalSpacing);
+    if (spacing < 0)
+        spacing = 6;
+    int visibleControls = 1; // volume
+    for (auto button : mWall->findChildren<QToolButton *>(QString(), Qt::FindDirectChildrenOnly)) {
+        if (button->isHidden())
+            continue;
+        ++visibleControls;
+        if (button != mAddButton && button != mPauseButton && button != mMuteButton && button != mUndoButton && button != mRestoreGridButton
+            && button != mFocusButton) {
+            expandedWidth += button->sizeHint().width();
+            continue;
+        }
+        QStyleOptionToolButton option;
+        option.initFrom(button);
+        option.toolButtonStyle = Qt::ToolButtonTextBesideIcon;
+        option.icon = button->icon();
+        option.iconSize = button->iconSize();
+        option.text = button->text();
+        QString text = option.text;
+        text.remove(QLatin1Char('&'));
+        int width = button->fontMetrics().horizontalAdvance(text);
+        if (!option.icon.isNull())
+            width += option.iconSize.width() + 4;
+        const QSize content(width, qMax(button->fontMetrics().height(), option.iconSize.height()));
+        expandedWidth += button->style()->sizeFromContents(QStyle::CT_ToolButton, &option, content, button).width();
+    }
+    expandedWidth += visibleControls * spacing;
+    const bool compact = mWall->width() < expandedWidth;
+    for (auto button : {mPauseButton, mMuteButton, mUndoButton, mRestoreGridButton})
+        button->setToolButtonStyle(compact && !button->icon().isNull() ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextBesideIcon);
+    // Add stays named even when the user's theme has no corresponding icon.
+    mAddButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    mVolume->setFixedWidth(compact ? 60 : 90);
+    mFocusButton->setToolButtonStyle(mFocusButton->isChecked() || !compact || mFocusButton->icon().isNull() ? Qt::ToolButtonTextBesideIcon
+                                                                                                            : Qt::ToolButtonIconOnly);
+}
 void VideoWallPage::dragEnterEvent(QDragEnterEvent *event)
 {
-    if (event->mimeData()->hasUrls()) {
-        event->acceptProposedAction();
-    }
+    if (mPanes.size() >= MaxPaneCount)
+        return;
+    for (const auto &url : event->mimeData()->urls())
+        if (url.isLocalFile() && MimeTypeUtils::urlKind(url) == MimeTypeUtils::KIND_VIDEO) {
+            event->acceptProposedAction();
+            notice(i18n("Drop to add · %1 spaces left", MaxPaneCount - mPanes.size()));
+            return;
+        }
 }
-
 void VideoWallPage::dropEvent(QDropEvent *event)
 {
-    if (event->mimeData()->hasUrls()) {
+    if (mPanes.size() >= MaxPaneCount)
+        return;
+    QList<QUrl> valid;
+    for (const auto &url : event->mimeData()->urls())
+        if (url.isLocalFile() && MimeTypeUtils::urlKind(url) == MimeTypeUtils::KIND_VIDEO)
+            valid.append(url);
+    if (!valid.isEmpty()) {
         addUrls(event->mimeData()->urls());
         event->acceptProposedAction();
     }
 }
+void VideoWallPage::showPaneMenu(VideoPane *pane, const QPoint &point)
+{
+    QPointer<VideoPane> target(pane);
+    QMenu menu(this);
+    auto folder = menu.addAction(pane->url().adjusted(QUrl::RemoveFilename | QUrl::StripTrailingSlash).toDisplayString());
+    folder->setEnabled(false);
+    menu.addAction(i18n("Show in browser"), this, [this, target] {
+        if (target)
+            Q_EMIT showInBrowserRequested(target->url());
+    });
+    menu.addAction(i18n("Copy location"), this, [target] {
+        if (target)
+            QApplication::clipboard()->setText(target->url().isLocalFile() ? target->url().toLocalFile() : target->url().toString());
+    });
+    menu.addAction(i18n("Open in View (pauses wall)"), this, [this, target] {
+        if (target)
+            Q_EMIT openInViewRequested(target->url());
+    });
+    menu.addSeparator();
+    menu.addAction(mEnlargedPane == pane ? i18n("Restore grid") : i18n("Enlarge this pane"), this, [this, target] {
+        if (target)
+            toggleEnlargedPane(mPanes.indexOf(target) + 1);
+    });
+    auto fill = menu.addAction(i18n("Fill pane (crops edges)"));
+    fill->setCheckable(true);
+    fill->setChecked(pane->property("wallFill").toBool());
+    connect(fill, &QAction::toggled, this, [this, target](bool enabled) {
+        if (target) {
+            setFill(target, enabled);
+            scheduleSessionSave();
+        }
+    });
+    menu.addAction(i18n("Restart"), this, [target] {
+        if (target) {
+            target->player()->setPosition(0);
+            target->setPlaybackIntent(true);
+        }
+    });
+    auto loop = menu.addAction(i18n("Loop"));
+    loop->setCheckable(true);
+    loop->setChecked(pane->player()->loops() == QMediaPlayer::Infinite);
+    connect(loop, &QAction::toggled, this, [this, target](bool enabled) {
+        if (target) {
+            target->player()->setLoops(enabled ? QMediaPlayer::Infinite : 1);
+            scheduleSessionSave();
+        }
+    });
+    auto speed = menu.addMenu(i18n("Playback speed"));
+    for (qreal rate : {0.5, 1.0, 1.5, 2.0}) {
+        auto action = speed->addAction(i18n("%1×", rate));
+        action->setCheckable(true);
+        action->setChecked(qFuzzyCompare(pane->player()->playbackRate(), rate));
+        connect(action, &QAction::triggered, this, [this, target, rate] {
+            if (target) {
+                target->player()->setPlaybackRate(rate);
+                scheduleSessionSave();
+            }
+        });
+    }
+    auto replace = menu.addAction(i18n("Replace with selected browser video"));
+    replace->setEnabled(mSelectedBrowserUrl.isValid() && MimeTypeUtils::urlKind(mSelectedBrowserUrl) == MimeTypeUtils::KIND_VIDEO);
+    connect(replace, &QAction::triggered, this, [this, target] {
+        if (!target || MimeTypeUtils::urlKind(mSelectedBrowserUrl) != MimeTypeUtils::KIND_VIDEO)
+            return;
+        int index = mPanes.indexOf(target);
+        if (index < 0)
+            return;
+        auto old = snapshot(target);
+        mUndoReplacement = nullptr;
+        mUndo = {old};
+        mUndoAudioRevision = mAudioRevision;
+        bool chosen = target == mAudioPane;
+        const bool enlarged = mEnlargedPane == target;
+        mPanes.removeAt(index);
+        if (chosen) {
+            mAudioPane = nullptr;
+            Q_EMIT audioSourceChanged(nullptr);
+        }
+        target->stop();
+        delete target.data();
+        auto replacement = createPane(mSelectedBrowserUrl, old.playing);
+        mPanes.removeOne(replacement);
+        mPanes.insert(index, replacement);
+        mUndoReplacement = replacement;
+        if (enlarged)
+            mEnlargedPane = replacement;
+        if (chosen)
+            selectAudio(replacement, false);
+        else
+            routeAudio();
+        updateLayout();
+        notice(i18n("Pane replaced. Undo restores the previous video."));
+        scheduleSessionSave();
+        Q_EMIT paneCountChanged(mPanes.size());
+    });
+    // Explicit moves preserve widgets, decoder state and chosen-source identity.
+    for (int direction : {-1, 1}) {
+        auto move = menu.addAction(direction < 0 ? i18n("Move left") : i18n("Move right"));
+        int index = mPanes.indexOf(pane);
+        move->setEnabled(index + direction >= 0 && index + direction < mPanes.size());
+        connect(move, &QAction::triggered, this, [this, target, direction] {
+            if (!target)
+                return;
+            int i = mPanes.indexOf(target);
+            if (i < 0 || i + direction < 0 || i + direction >= mPanes.size())
+                return;
+            mPanes.move(i, i + direction);
+            updateLayout();
+            target->focusVideo();
+            scheduleSessionSave();
+            Q_EMIT paneCountChanged(mPanes.size());
+        });
+    }
+    menu.addSeparator();
+    auto closeOthers = menu.addAction(i18n("Close other panes"));
+    closeOthers->setEnabled(mPanes.size() > 1);
+    connect(closeOthers, &QAction::triggered, this, [this, target] {
+        if (!target)
+            return;
+        mUndoReplacement = nullptr;
+        mUndo.clear();
+        const auto panes = mPanes;
+        for (auto p : panes)
+            if (p != target)
+                mUndo.append(snapshot(p));
+        mUndoAudioRevision = mAudioRevision;
+        mPanes = {target.data()};
+        if (mAudioPane != target) {
+            mAudioPane = nullptr;
+            Q_EMIT audioSourceChanged(nullptr);
+        }
+        for (auto p : panes)
+            if (p != target) {
+                p->stop();
+                delete p;
+            }
+        if (!mAudioPane)
+            selectAudio(target, false);
+        updateLayout();
+        scheduleSessionSave();
+        notice(i18n("Other panes closed. Undo restores them."));
+        Q_EMIT paneCountChanged(mPanes.size());
+    });
+    menu.addAction(i18n("Close pane"), this, [this, target] {
+        if (target)
+            removePane(target);
+    });
+    menu.exec(point);
 }
-
+void VideoWallPage::scheduleSessionSave()
+{
+    mSessionActivated = true;
+    mSessionDirty = true;
+    mSaveTimer->start();
+}
+void VideoWallPage::saveSession()
+{
+    if (!mSessionDirty)
+        return;
+    mSessionDirty = false;
+    KConfigGroup config(KSharedConfig::openConfig(), QStringLiteral("VideoWall"));
+    config.writeEntry("SessionCount", mPanes.size());
+    config.writeEntry("SessionSource", mPanes.indexOf(mAudioPane));
+    for (int i = 0; i < mPanes.size(); ++i) {
+        auto entry = snapshot(mPanes[i]);
+        KConfigGroup c(&config, QString::number(i));
+        c.writeEntry("Url", entry.url);
+        c.writeEntry("Position", entry.position);
+        c.writeEntry("Loops", entry.loops);
+        c.writeEntry("Rate", entry.rate);
+        c.writeEntry("Fill", entry.fill);
+    }
+    config.sync();
+}
+void VideoWallPage::restoreSession()
+{
+    if (mSavedSession.isEmpty()) {
+        notice(i18n("No saved wall is available."));
+        return;
+    }
+    if (!mPanes.isEmpty()) {
+        notice(i18n("Clear the current wall before restoring a saved wall."));
+        return;
+    }
+    mSuspended = false;
+    int missing = 0;
+    for (const auto &entry : mSavedSession) {
+        if (entry.url.isLocalFile() && !QFileInfo::exists(entry.url.toLocalFile()))
+            ++missing;
+        auto pane = createPane(entry.url, false);
+        pane->restorePlayback(qMax(qint64(0), entry.position), false, entry.loops, entry.rate);
+        setFill(pane, entry.fill);
+        if (entry.selected)
+            mAudioPane = pane;
+    }
+    if (!mAudioPane && !mPanes.isEmpty())
+        mAudioPane = mPanes.first();
+    routeAudio();
+    Q_EMIT audioSourceChanged(mAudioPane);
+    updateLayout();
+    notice(i18n("Restored paused · %1 missing files", missing));
+    scheduleSessionSave();
+    Q_EMIT paneCountChanged(mPanes.size());
+}
+bool VideoWallPage::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == mWall && event->type() == QEvent::Resize)
+        updateHeader();
+    return QWidget::eventFilter(watched, event);
+}
+void VideoWallPage::resizeEvent(QResizeEvent *event)
+{
+    QWidget::resizeEvent(event);
+    updateStatus();
+    updateHeader();
+}
+}
 #include "moc_videowallpage.cpp"

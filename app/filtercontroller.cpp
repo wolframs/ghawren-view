@@ -25,6 +25,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Cambridge, MA 02110-1301, USA
 #include <QAction>
 #include <QCompleter>
 #include <QIcon>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPainter>
@@ -61,6 +62,10 @@ NameFilterWidget::NameFilterWidget(SortedDirModel *model)
     mModeComboBox->addItem(i18n("Name does not contain"), QVariant(NameFilter::DoesNotContain));
 
     mLineEdit = new QLineEdit;
+    mLineEdit->setObjectName(QStringLiteral("nameFilterEdit"));
+    mLineEdit->setClearButtonEnabled(true);
+    mLineEdit->setAccessibleName(i18n("Filter filenames"));
+    mLineEdit->installEventFilter(this);
 
     auto layout = new QHBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
@@ -83,6 +88,31 @@ NameFilterWidget::NameFilterWidget(SortedDirModel *model)
 NameFilterWidget::~NameFilterWidget()
 {
     delete mFilter;
+}
+
+void NameFilterWidget::focusEditor()
+{
+    mLineEdit->setFocus();
+    mLineEdit->selectAll();
+}
+
+void NameFilterWidget::setKeepFolders(bool keep)
+{
+    mFilter->setKeepFolders(keep);
+}
+
+bool NameFilterWidget::eventFilter(QObject *object, QEvent *event)
+{
+    if (object == mLineEdit && (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress)
+        && static_cast<QKeyEvent *>(event)->key() == Qt::Key_Escape) {
+        if (event->type() == QEvent::KeyPress) {
+            mLineEdit->clear();
+            applyNameFilter();
+        }
+        event->accept();
+        return true;
+    }
+    return QWidget::eventFilter(object, event);
 }
 
 void NameFilterWidget::applyNameFilter()
@@ -346,7 +376,27 @@ QList<QAction *> FilterController::actionList() const
 
 void FilterController::addFilterByName()
 {
-    addFilter(new NameFilterWidget(mDirModel));
+    auto widget = new NameFilterWidget(mDirModel);
+    widget->setKeepFolders(mKeepFolders);
+    addFilter(widget);
+}
+
+void FilterController::focusNameFilter()
+{
+    const auto filters = mFrame->findChildren<NameFilterWidget *>();
+    if (filters.isEmpty()) {
+        addFilterByName();
+    } else {
+        filters.first()->focusEditor();
+    }
+}
+
+void FilterController::setKeepFolders(bool keep)
+{
+    mKeepFolders = keep;
+    for (auto widget : mFrame->findChildren<NameFilterWidget *>()) {
+        widget->setKeepFolders(keep);
+    }
 }
 
 void FilterController::addFilterByDate()
