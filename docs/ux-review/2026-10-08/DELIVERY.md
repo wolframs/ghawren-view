@@ -1,0 +1,26 @@
+# UX delivery ledger
+
+The review is a candidate backlog; this file records delivered behavior separately from proposals. The priority remains browsing folders while two to four videos keep playing.
+
+## Working sequence
+
+1. **Checkpoint the existing launcher.** Commit the reviewed local launcher and establish this ledger.
+2. **Pane foundations.** Readable numbered titles, compact transport, honest media states, safe seeking, accessible controls, and correct pointer routing.
+3. **Wall state and recovery.** Remembered browser width, stable messages, volume/mute, intent-preserving pause/resume, pane menus, and snapshot Undo.
+4. **Browser integration.** Configurable actions, videos-only and quick name filtering, membership markers, and last-folder launch.
+5. **Integration acceptance.** Real decoded-media tests, layout screenshots, native Wayland checks, review of pause/audio/resource invariants, and checkpoint publication.
+6. **Remaining comfort work.** Assess session restoration, keyboard traversal, focus view, desktop media controls, and remaining backlog candidates against the integrated result.
+
+## Ownership and checkpoint policy
+
+- Astra integrates and reviews. Sol agents own pane and wall implementation separately; Luna audits shortcuts and contributes focused regression checks.
+- Checkpoints use named-file staging and Forgejo `origin`, branch `feat/video-wall`. No upstream pushes.
+- Each published implementation checkpoint records verification and known limitations here. Screenshots do not establish absence of the recording-sensitive flicker; that needs an unrecorded desktop observation.
+
+## Checkpoints
+
+### Launcher and delivery baseline
+
+- Existing user-local launcher calls `run.sh`, reaching the most recent compiled binary.
+- Prior validation: desktop entry validator and launch through KDE succeeded. Build-on-launch is not enabled.
+- Implementation slices above are in progress; no completion claim is made for the 52 candidates.

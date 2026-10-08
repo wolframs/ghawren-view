@@ -30,6 +30,14 @@ This first version uses Qt Multimedia, Gwenview's existing playback backend. Har
 
 The executable is `build/bin/ghawren-view`. It uses its own `ghawren-viewrc` settings and runs alongside the installed Gwenview.
 
+Add **Ghawren View** to KDE's app launcher:
+
+```sh
+./scripts/install-launcher.sh
+```
+
+The user-local launcher calls this checkout's `run.sh`, so it always opens the latest binary in `build/bin/ghawren-view` in wall mode. Rebuilding needs no launcher update. Run the installer again if you move the checkout. Without file arguments it opens your Pictures folder, matching `run.sh`.
+
 The wall's gaps and pane borders paint with opaque theme colours, avoiding reliance on translucent parent painting around Qt's native video surfaces. The rest of the interface continues to use the desktop's widget style.
 
 ## Build locally
