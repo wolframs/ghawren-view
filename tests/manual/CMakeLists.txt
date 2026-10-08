@@ -41,3 +41,12 @@ ecm_mark_as_test(thumbnailgen)
 target_link_libraries(thumbnailgen
     Qt::Test
     gwenviewlib)
+
+# Manual rendered-state capture harness. It is run by scripts/capture-video-wall.sh,
+# not by CTest, because it requires fixture and output directory arguments.
+add_executable(videowallcapture videowallcapture.cpp)
+add_dependencies(buildtests videowallcapture)
+ecm_mark_as_test(videowallcapture)
+target_link_libraries(videowallcapture
+    Qt::Test
+    gwenview_app)

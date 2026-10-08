@@ -9,7 +9,9 @@
 - Added exclusive wall mute/volume, intent-preserving bulk pause and explicit Resume, source shortcuts, pane menus, replacement, and single-level Undo for Close/Clear/Replace.
 - Added explicit paused session recovery, error retry, loop/speed/Fit/Fill, pane moves, enlargement, and reversible fullscreen focus view.
 - Added a distinct app icon, configurable wall actions, stable notice space and contextual accessible control names.
-- Started delivery of the [UX review](docs/ux-review/2026-10-08/README.md). Implementation and validation progress is recorded in [DELIVERY.md](docs/ux-review/2026-10-08/DELIVERY.md).
+- Added a separate keyboard-focus outline, shortcut-aware empty-state guidance, concise add feedback, and HTTP video-drop handling.
+- Added repeatable wall/MPRIS checks and a rendered screenshot helper. Final runs: 26 wall checks, 7 MPRIS checks, and 11 selected native Wayland checks passing (including setup/cleanup).
+- Delivered an implementation baseline for the [52-item UX review](docs/ux-review/2026-10-08/IMPLEMENTATION_STATUS.md). [QA evidence and remaining manual acceptance](docs/ux-review/2026-10-08/QA.md) distinguish implemented behavior from fully verified quality gates.
 
 ## 2026-10-08 — independent video wall
 

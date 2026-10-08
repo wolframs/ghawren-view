@@ -1,0 +1,105 @@
+Ghawren View implementation verification — 2026-10-08
+Selected receipts from local logs; Qt totals include setup and cleanup.
+Environment and limitations: QA.md
+
+Default wall suite
+Source: build/video-wall-tests.txt
+PASS   : VideoWallTest::initTestCase()
+PASS   : VideoWallTest::independentPlaybackAndAudio()
+PASS   : VideoWallTest::opaqueWallPaintingDuringPlayback()
+PASS   : VideoWallTest::browserNavigationKeepsPanes()
+PASS   : VideoWallTest::browserSelectionAddsAnIndependentPane()
+PASS   : VideoWallTest::closingAudiblePaneTransfersAudio()
+PASS   : VideoWallTest::seekingOnlyChangesOnePane()
+PASS   : VideoWallTest::paneLimitAndClear()
+PASS   : VideoWallTest::leavingWallPausesPlayersAndPreservesPanes()
+PASS   : VideoWallTest::videoSurfaceOnlySelectsAudioOnLeftClick()
+PASS   : VideoWallTest::mutePersistsAcrossNumberedSourceSelection()
+PASS   : VideoWallTest::bulkPauseResumePreservesIndividualPauseIntent()
+PASS   : VideoWallTest::hiddenModeRequiresExplicitResume()
+PASS   : VideoWallTest::undoCloseAndClearReleasesAndRestoresPlayers()
+PASS   : VideoWallTest::initialControlsSilentMediaAndRetry()
+PASS   : VideoWallTest::splitterWidthSurvivesWallRoundTrip()
+PASS   : VideoWallTest::videosOnlyAndQuickFindKeepFoldersAndPlayback()
+PASS   : VideoWallTest::pausedSessionRecoveryRestoresEntries()
+PASS   : VideoWallTest::undoReplacementPreservesNewSourceAndMute()
+PASS   : VideoWallTest::enlargingKeepsHiddenPanePlaying()
+PASS   : VideoWallTest::focusViewRestoresPriorWallAndWindowState()
+PASS   : VideoWallTest::wallCommandsAreDisabledInBrowseMode()
+PASS   : VideoWallTest::seekInputRequiresFocus()
+PASS   : VideoWallTest::accessibleControlsDistinguishDuplicatePanes()
+PASS   : VideoWallTest::dragFeedbackMatchesCapacityAndMediaTypes()
+PASS   : VideoWallTest::cleanupTestCase()
+Totals: 26 passed, 0 failed, 0 skipped, 0 blacklisted, 16340ms
+
+MPRIS suite
+Source: build/wall-mpris-tests.txt
+PASS   : WallMprisTest::initTestCase()
+PASS   : WallMprisTest::registersOutsideFullscreenAndControlsChosenPane()
+PASS   : WallMprisTest::sourceSwitchAndRemovalRouteSafely()
+PASS   : WallMprisTest::browseAndEmptyWallUnregister()
+PASS   : WallMprisTest::remoteVolumeUsesWallSettingsAndRespectsMute()
+PASS   : WallMprisTest::lockScreenUnregistersAndUnlockRestores()
+PASS   : WallMprisTest::cleanupTestCase()
+Totals: 7 passed, 0 failed, 0 skipped, 0 blacklisted, 3961ms
+
+Kvantum 125% wall suite before final drag case
+Source: build/ux-delivery/kvantum-tests.txt
+PASS   : VideoWallTest::initTestCase()
+PASS   : VideoWallTest::independentPlaybackAndAudio()
+PASS   : VideoWallTest::opaqueWallPaintingDuringPlayback()
+PASS   : VideoWallTest::browserNavigationKeepsPanes()
+PASS   : VideoWallTest::browserSelectionAddsAnIndependentPane()
+PASS   : VideoWallTest::closingAudiblePaneTransfersAudio()
+PASS   : VideoWallTest::seekingOnlyChangesOnePane()
+PASS   : VideoWallTest::paneLimitAndClear()
+PASS   : VideoWallTest::leavingWallPausesPlayersAndPreservesPanes()
+PASS   : VideoWallTest::videoSurfaceOnlySelectsAudioOnLeftClick()
+PASS   : VideoWallTest::mutePersistsAcrossNumberedSourceSelection()
+PASS   : VideoWallTest::bulkPauseResumePreservesIndividualPauseIntent()
+PASS   : VideoWallTest::hiddenModeRequiresExplicitResume()
+PASS   : VideoWallTest::undoCloseAndClearReleasesAndRestoresPlayers()
+PASS   : VideoWallTest::initialControlsSilentMediaAndRetry()
+PASS   : VideoWallTest::splitterWidthSurvivesWallRoundTrip()
+PASS   : VideoWallTest::videosOnlyAndQuickFindKeepFoldersAndPlayback()
+PASS   : VideoWallTest::pausedSessionRecoveryRestoresEntries()
+PASS   : VideoWallTest::undoReplacementPreservesNewSourceAndMute()
+PASS   : VideoWallTest::enlargingKeepsHiddenPanePlaying()
+PASS   : VideoWallTest::focusViewRestoresPriorWallAndWindowState()
+PASS   : VideoWallTest::wallCommandsAreDisabledInBrowseMode()
+PASS   : VideoWallTest::seekInputRequiresFocus()
+PASS   : VideoWallTest::accessibleControlsDistinguishDuplicatePanes()
+PASS   : VideoWallTest::cleanupTestCase()
+Totals: 25 passed, 0 failed, 0 skipped, 0 blacklisted, 16030ms
+
+Final native Wayland subset
+Source: build/ux-delivery/native-wayland-tests.txt
+PASS   : VideoWallTest::initTestCase()
+PASS   : VideoWallTest::opaqueWallPaintingDuringPlayback()
+PASS   : VideoWallTest::videoSurfaceOnlySelectsAudioOnLeftClick()
+PASS   : VideoWallTest::enlargingKeepsHiddenPanePlaying()
+PASS   : VideoWallTest::focusViewRestoresPriorWallAndWindowState()
+PASS   : VideoWallTest::seekInputRequiresFocus()
+PASS   : VideoWallTest::videosOnlyAndQuickFindKeepFoldersAndPlayback()
+PASS   : VideoWallTest::undoReplacementPreservesNewSourceAndMute()
+PASS   : VideoWallTest::accessibleControlsDistinguishDuplicatePanes()
+PASS   : VideoWallTest::dragFeedbackMatchesCapacityAndMediaTypes()
+PASS   : VideoWallTest::cleanupTestCase()
+Totals: 11 passed, 0 failed, 0 skipped, 0 blacklisted, 7083ms
+
+Rendered capture assertions
+Source: docs/ux-review/2026-10-08/implementation-screenshots/capture.log
+PASS   : VideoWallCapture::initTestCase()
+PASS   : VideoWallCapture::captureLayouts()
+PASS   : VideoWallCapture::cleanupTestCase()
+Totals: 3 passed, 0 failed, 0 skipped, 0 blacklisted, 14525ms
+
+Launcher folder checks
+Source: build/ux-delivery/launcher-checks.txt
+remembered: PASS "/tmp/ghawren-launch-0ykylm8a/remembered"
+explicit: PASS "/tmp/ghawren-launch-0ykylm8a/explicit"
+missing: PASS "~/Pictures"
+
+KDE launcher check
+Source: build/ux-delivery/kde-launch-check.txt
+PASS: KDE launcher started the current build and it remained running. PID 989627

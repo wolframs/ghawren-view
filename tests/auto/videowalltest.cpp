@@ -15,12 +15,14 @@
 #include <QApplication>
 #include <QAudioOutput>
 #include <QDir>
+#include <QDragEnterEvent>
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
 #include <QLineEdit>
 #include <QMediaPlayer>
 #include <QMenu>
+#include <QMimeData>
 #include <QProcess>
 #include <QScreen>
 #include <QSignalSpy>
@@ -40,6 +42,7 @@
 
 #include <KAboutData>
 #include <KActionCollection>
+#include <KConfig>
 #include <KConfigGroup>
 #include <KLocalizedString>
 #include <KSharedConfig>
@@ -77,6 +80,7 @@ private Q_SLOTS:
     void wallCommandsAreDisabledInBrowseMode();
     void seekInputRequiresFocus();
     void accessibleControlsDistinguishDuplicatePanes();
+    void dragFeedbackMatchesCapacityAndMediaTypes();
 
 private:
     QTemporaryDir mFixtures;
@@ -92,6 +96,9 @@ private:
 void VideoWallTest::initTestCase()
 {
     QStandardPaths::setTestModeEnabled(true);
+    // Qt test mode otherwise shares ~/.qttest/config across simultaneous runs.
+    QVERIFY(mFixtures.isValid());
+    KConfig::setMainConfigName(mFixtures.filePath(QStringLiteral("test-settingsrc")));
     KAboutData::setApplicationData(KAboutData(QStringLiteral("ghawren-view-tests"), QStringLiteral("Ghawren View tests"), QStringLiteral("0.1")));
     KLocalizedString::setApplicationDomain("gwenview");
     QVERIFY(mFixtures.isValid());
@@ -812,7 +819,10 @@ void VideoWallTest::enlargingKeepsHiddenPanePlaying()
     mWall->restoreGrid();
     QTRY_VERIFY_WITH_TIMEOUT(freshFrames.count() > 2, 5000);
     QVERIFY(!mWall->isEnlarged());
-    QVERIFY(before[0]->isVisible());
+    QVERIFY2(
+        before[0]->isVisible(),
+        qPrintable(
+            QStringLiteral("Pane hidden=%1, wall visible=%2, window visible=%3").arg(before[0]->isHidden()).arg(mWall->isVisible()).arg(mWindow->isVisible())));
     QVERIFY(before[1]->isVisible());
     QCOMPARE(mWall->panes(), before);
     QCOMPARE(mWall->audioPane(), audioSource);
@@ -951,6 +961,25 @@ void VideoWallTest::accessibleControlsDistinguishDuplicatePanes()
     QVERIFY(mWindow->actionCollection()->action(QStringLiteral("wall_mute"))->isChecked());
     mWall->setMuted(false);
     QVERIFY(!mWindow->actionCollection()->action(QStringLiteral("wall_mute"))->isChecked());
+}
+
+void VideoWallTest::dragFeedbackMatchesCapacityAndMediaTypes()
+{
+    const auto accepts = [this](const QUrl &url) {
+        QMimeData data;
+        data.setUrls({url});
+        QDragEnterEvent event(QPoint(10, 10), Qt::CopyAction, &data, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(mWall, &event);
+        return event.isAccepted();
+    };
+    QVERIFY(accepts(mUrls.first()));
+    QVERIFY(!accepts(QUrl::fromLocalFile(mFixtures.path() + QStringLiteral("/image.png"))));
+    // Drag acceptance is metadata-only: this does not make a network request.
+    QVERIFY(accepts(QUrl(QStringLiteral("https://example.invalid/media?id=123"))));
+    QVERIFY(!accepts(QUrl(QStringLiteral("https://example.invalid/image.png"))));
+    mWall->addUrls({mUrls.first(), mUrls.first(), mUrls.first(), mUrls.first()});
+    QCOMPARE(mWall->paneCount(), VideoWallPage::MaxPaneCount);
+    QVERIFY(!accepts(mUrls.first()));
 }
 
 QTEST_MAIN(VideoWallTest)

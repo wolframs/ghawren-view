@@ -22,10 +22,11 @@ Open videos directly into the wall:
 - Each pane has its own play/pause button and timeline. Playback, seek position, loop, speed, and Fit/Fill are per pane.
 - Click **Listen** or left-click a video's surface to choose its sound. Other panes stay muted; the wall can also be muted or have its volume changed.
 - The same file can be added more than once and played at different positions.
-- **Pause all** and **Resume wall** preserve individual pause intent. Closing or clearing panes offers **Undo** and releases the removed players.
+- **Pause all** and **Resume wall** preserve individual pause intent. Closing, clearing, or replacing panes offers single-level **Undo** and releases removed players immediately. Each new removal/replacement replaces the previous Undo snapshot.
 - Browsing another directory keeps playback. Leaving wall mode pauses it; returning offers explicit **Resume wall**.
 - **Videos only** keeps folders available, and **Find filename** focuses Gwenview's existing name filter. Browser membership badges show pane numbers.
 - Use **Enlarge chosen pane** or **Focus view** for temporary viewing space. Focus view restores the previous browser, layout, and fullscreen state when exited.
+- Desktop media keys/MPRIS control the chosen sound source; they do not advance the slideshow while in wall mode.
 - **View** opens images with Gwenview's normal viewing and editing tools. **Ctrl+Shift+W** returns to the wall.
 
 The wall uses Qt Multimedia and Gwenview's playback backend. On restart, the last wall can be restored explicitly in a paused state. Live-stream URL entry and named walls are not part of this interface.
@@ -42,7 +43,7 @@ The user-local launcher calls this checkout's `run.sh`, so it always opens the l
 
 ## Wall shortcuts
 
-These wall commands are configurable in KDE's shortcut settings and are scoped to the wall:
+Configure these commands in the app’s **Settings → Configure Keyboard Shortcuts** dialog. New wall controls are active in wall mode; Add selected also works from Browse.
 
 | Shortcut | Action |
 | --- | --- |
@@ -80,13 +81,20 @@ The local build disables optional image annotations and the Baloo metadata backe
 Run the separate MPRIS integration target when QtDBus is available:
 
 ```sh
-cmake --build build --target wallmpristest -j 6
-dbus-run-session -- xvfb-run -a build/bin/wallmpristest
+./scripts/test-wall-mpris.sh
 ```
 
 The Qt integration tests generate real media with FFmpeg and check decoded frames, simultaneous independent playback, pause intent, seek input, audio routing and mute, filter/navigation behavior, retry, Undo and session recovery, and temporary layout changes. A painting regression checks opaque backgrounds and selected-pane borders using a translucent palette during playback and hover. The MPRIS suite checks remote playback, seek, metadata, volume and service lifecycle. Test audio volume is zero.
 
 The video-wall script runs in an isolated Xvfb display and D-Bus session with its own settings. The rendered window screenshot is saved to `build/acceptance/video-wall.png`; logs are in `build/video-wall-tests.txt` and `build/video-wall-tests-runtime.log`.
+
+Reproduce rendered UI states with synthetic media:
+
+```sh
+./scripts/capture-video-wall.sh
+```
+
+The capture helper uses isolated settings and writes ten screenshots plus its validation log to `build/acceptance/ux`. `QT_STYLE_OVERRIDE` and `QT_SCALE_FACTOR` can select a style and scaling; copy any custom theme configuration into `build/capture-state/config` first. The checked-in [implementation screenshots](docs/ux-review/2026-10-08/implementation-screenshots/) use Layan/Kvantum at 125%.
 
 The original Gwenview documentation and license notices are retained. This fork remains GPL-2.0-or-later.
 

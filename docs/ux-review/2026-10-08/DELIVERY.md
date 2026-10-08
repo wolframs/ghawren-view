@@ -46,3 +46,11 @@ The review is a candidate backlog; this file records delivered behavior separate
 - **25 wall checks passed** on Xvfb, including decoded media, fresh frames after enlargement, accessibility identity, filter continuity, error retry, snapshot resource counts, recovery, focus view and seek input. **10 selected native Wayland checks passed** under Kvantum for painting, native pointer/context-menu delivery, surface hide/show, focus view, seek, filtering, replacement and accessible controls.
 - **7 MPRIS checks passed** on an isolated session bus. Simulated lock notifications test policy; they do not constitute a physical lockscreen test.
 - Next: final 125% Layan captures, theme checks, reproducible capture helper, and final status/limitations documentation. The user-recording-sensitive flicker still needs an unrecorded visual observation; tests cannot certify its absence.
+
+### Final polish and acceptance checkpoint
+
+- Added a distinct keyboard-focus outline, configured-shortcut guidance in the vacant cell, clearer add feedback, and remote-video drag type handling. Known image extensions are rejected; unknown HTTP media can be tried by the backend.
+- Final sequential verification: **26 wall checks, 7 MPRIS checks, and 11 selected native Wayland checks passed**, including setup/cleanup. The earlier 25-case wall suite also passed under Layan/Kvantum at 125%.
+- Added separate MPRIS and screenshot helper scripts. Saved ten inspected Layan captures with hashes and capture assertions, plus durable [verification receipts](verification-results.txt).
+- Verified the actual executable's remembered-folder, explicit-folder and missing-folder launch paths. Reinstalled the desktop entry and launched the current build through KDE; left that instance open for the user.
+- [Implementation status](IMPLEMENTATION_STATUS.md) maps all 52 candidates to present behavior and remaining acceptance. [QA.md](QA.md) records unrecorded flicker, Orca, theme/font, physical drag/drop, backend and long-session limits. This checkpoint completes the implementation pass, without declaring those manual quality gates closed.

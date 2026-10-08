@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "videopane.h"
 #include <KLocalizedString>
+#include <QApplication>
 #include <QAudioOutput>
 #include <QContextMenuEvent>
 #include <QHBoxLayout>
@@ -57,6 +58,10 @@ VideoPane::VideoPane(const QUrl &url, QWidget *parent, bool initialPlaying)
 {
     setObjectName(QStringLiteral("videoPane"));
     setProperty("audible", false);
+    connect(qApp, &QApplication::focusChanged, this, [this](QWidget *before, QWidget *after) {
+        if ((before && isAncestorOf(before)) || (after && isAncestorOf(after)))
+            update();
+    });
     setAttribute(Qt::WA_OpaquePaintEvent);
     setMinimumSize(220, 180);
     setContextMenuPolicy(Qt::CustomContextMenu);
@@ -395,6 +400,13 @@ void VideoPane::paintEvent(QPaintEvent *)
     painter.setPen(QPen(border, 2));
     painter.setBrush(Qt::NoBrush);
     painter.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), 3, 3);
+    // Focus has its own shape cue; moving through controls never chooses sound.
+    if (auto focus = QApplication::focusWidget(); focus && isAncestorOf(focus)) {
+        QColor focusColor = palette().color(QPalette::WindowText);
+        focusColor.setAlpha(255);
+        painter.setPen(QPen(focusColor, 1, Qt::DashLine));
+        painter.drawRect(QRectF(rect()).adjusted(3, 3, -3, -3));
+    }
 }
 void VideoPane::resizeEvent(QResizeEvent *event)
 {

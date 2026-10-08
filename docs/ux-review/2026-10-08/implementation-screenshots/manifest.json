@@ -1,0 +1,63 @@
+{
+  "date": "2026-10-08",
+  "generator": "scripts/capture-video-wall.sh; tests/manual/videowallcapture.cpp",
+  "environment": {
+    "platform": "Xvfb / Qt xcb",
+    "style": "Kvantum / Layan",
+    "QT_SCALE_FACTOR": "1.25",
+    "media": "generated local MPEG-4 landscape and portrait fixtures; invalid MP4 for error state"
+  },
+  "limits": "Screenshots do not establish absence of native Wayland flicker; see ../QA.md.",
+  "files": [
+    {
+      "file": "02-empty-wall.png",
+      "sha256": "f9ef617f37f560325b4777091dd177ccb9504d8321d22e210d59aa798acca2b2",
+      "bytes": 81878
+    },
+    {
+      "file": "03-single-pane.png",
+      "sha256": "3448b1a16ee8d201be959abc051b60df9563d1751449d4ae0f987d095c5f034d",
+      "bytes": 393737
+    },
+    {
+      "file": "04-two-panes.png",
+      "sha256": "f94b7556b42fec1e2240dd19f1e47aa42f5ee221eb14800d90fd58b38ef4867a",
+      "bytes": 297934
+    },
+    {
+      "file": "05-browser-selection.png",
+      "sha256": "5c11a3b58c98972f38a1ef403abb14a726ad330e08f803bcd312021510cbf191",
+      "bytes": 296281
+    },
+    {
+      "file": "06-four-mixed-aspect.png",
+      "sha256": "e1e13c624a53566b56c35631648985e1e8cb2980f1d879ea96c4614a516f4a40",
+      "bytes": 429952
+    },
+    {
+      "file": "07-six-mixed-aspect.png",
+      "sha256": "3480e06ae76f8e059801f88fab7e433961f7ab7439a559b302705432069d657f",
+      "bytes": 398402
+    },
+    {
+      "file": "08-narrow-four-panes.png",
+      "sha256": "93474adae4ea9f8824d73cccdcf0324556377d892e6ba79d76db7a08bc19cb05",
+      "bytes": 204241
+    },
+    {
+      "file": "09-error-pane.png",
+      "sha256": "1adc80b4928ec564bb8a0ba9bb5d79b6757d07cc9e9c7d2c3751d456dd21ff19",
+      "bytes": 232525
+    },
+    {
+      "file": "10-focus-enlarged.png",
+      "sha256": "c14cc972bfc512ccb51627d97758c9a95c07366ae352d5f53a3b34abdada7e13",
+      "bytes": 182802
+    },
+    {
+      "file": "11-muted-paused.png",
+      "sha256": "e6bc006b641d49a8ab95f3992c64894ead2355c7b445bad2c6f8747f59b99980",
+      "bytes": 284839
+    }
+  ]
+}

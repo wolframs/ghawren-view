@@ -24,6 +24,7 @@
 
 #include <KAboutData>
 #include <KActionCollection>
+#include <KConfig>
 #include <KConfigGroup>
 #include <KLocalizedString>
 #include <KSharedConfig>
@@ -92,6 +93,9 @@ private:
 void WallMprisTest::initTestCase()
 {
     QStandardPaths::setTestModeEnabled(true);
+    // Qt test mode otherwise shares ~/.qttest/config across simultaneous runs.
+    QVERIFY(mFixtures.isValid());
+    KConfig::setMainConfigName(mFixtures.filePath(QStringLiteral("test-settingsrc")));
     KAboutData::setApplicationData(KAboutData(QStringLiteral("ghawren-view-mpris-tests"), QStringLiteral("Ghawren View MPRIS tests"), QStringLiteral("0.1")));
     KLocalizedString::setApplicationDomain("gwenview");
     QVERIFY2(QDBusConnection::sessionBus().isConnected(), "Run this target inside dbus-run-session");

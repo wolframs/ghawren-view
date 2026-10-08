@@ -4,7 +4,7 @@ task_project_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$task_project_dir"
 cmake --build build --target videowalltest -j "${GHAWREN_BUILD_JOBS:-6}"
 mkdir -p build/test-state/config build/test-state/data build/test-state/cache build/acceptance
-env QT_QPA_PLATFORM=xcb QT_MEDIA_BACKEND=ffmpeg QT_FFMPEG_DECODING_HW_DEVICE_TYPES= \
+env QTEST_FUNCTION_TIMEOUT=60000 QT_QPA_PLATFORM=xcb QT_MEDIA_BACKEND=ffmpeg QT_FFMPEG_DECODING_HW_DEVICE_TYPES= \
     XDG_CONFIG_HOME="$task_project_dir/build/test-state/config" \
     XDG_DATA_HOME="$task_project_dir/build/test-state/data" \
     XDG_CACHE_HOME="$task_project_dir/build/test-state/cache" \

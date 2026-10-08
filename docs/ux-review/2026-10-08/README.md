@@ -45,3 +45,7 @@ Each prompt records Codex's corrections and the user's constraints, rather than 
 | 3 | Consolidate around browsing with two to four playing videos; settle recovery, audio and integration boundaries | [Prompt](conversation/03-codex-prompt.txt) | [Reply](conversation/03-claude-response.md) |
 
 Raw result JSON files retain CLI model, session, timing, usage, and permission-denial metadata. [Session metadata](conversation/session.json) identifies the invocation and round results. No product feature has been represented as implemented merely because it was recommended here.
+
+## Implementation
+
+The review is preserved above. See the [delivery ledger](DELIVERY.md), [52-item implementation status](IMPLEMENTATION_STATUS.md), [QA notes](QA.md), and [current screenshots](implementation-screenshots/) for the resulting software.

@@ -33,7 +33,7 @@ This is a handoff snapshot of the current implementation against the [52 candida
 | 25 | Status separates source identity, muted state, and media state including no-audio/failure. | Review wording and accessible announcements with translated strings. |
 | 26 | Header reports pane count, chosen source, state, mute, and resume availability. | Check optional labels and clipping across widths/translations. |
 | 27 | Closing the selected pane transfers sound to the nearest surviving visual slot. | Verify failed, silent, and paused successors through all removal paths. |
-| 28 | Left-click selects sound; right/middle clicks do not. | Automated event-path coverage exists; native Wayland delivery remains open. |
+| 28 | Left-click selects sound; right/middle clicks do not. | Native Wayland Qt event-path tests pass; physical device/cross-application input remains a separate check. |
 | 29 | Alt+1…6 choose numbered sound sources without changing pane order. | Complete conflict checks against user-configured KDE and application shortcuts. |
 | 30 | Wall commands are KDE actions with configurable, wall-scoped defaults. | Complete the shortcut/input/dialog/Escape conflict matrix. |
 | 31 | Bulk pause remembers playback intent and does not resume individually paused panes. | Broaden overlapping pause-reason and ended/failed-source acceptance. |
@@ -48,7 +48,7 @@ This is a handoff snapshot of the current implementation against the [52 candida
 | 40 | Close uses a snapshot, releases the player, and restores position and intent through Undo. | Test missing source, capacity conflicts, and broader asynchronous seek tolerances. |
 | 41 | Clear snapshots the wall and Undo restores the entries and ordering. | Stress repeated clear/add/undo cycles and newer user decisions. |
 | 42 | Session entries, positions, order, loop/rate/fill, and audio source are saved; restore is explicit and paused. | Validate corrupt/partial config, missing files, and crash/interrupted writes. |
-| 43 | Explicit enlargement hides other pane widgets while their players continue; grid restoration reuses them. | Native Wayland hidden-surface decode/render continuity remains to be checked. |
+| 43 | Explicit enlargement hides other pane widgets while their players continue; grid restoration reuses them. | Native Wayland tests observe fresh frame signals after restoring hidden surfaces; unrecorded visual repaint acceptance remains. |
 | 44 | Focus view combines fullscreen, hidden browser, and enlargement, then restores prior state. | Verify visible exit path and state restoration with the desktop window manager. |
 | 45 | Per-pane Fit/Fill is explicit and persisted in session state. | Inspect cropping and opaque boundaries for portrait and mixed-aspect sources. |
 | 46 | Per-pane Loop can be disabled; ended panes expose Replay. | Verify interaction with bulk resume and restored ended media. |
@@ -57,32 +57,34 @@ This is a handoff snapshot of the current implementation against the [52 candida
 | 49 | A no-argument wall launch uses the last valid folder; explicit paths take precedence. | Test removed/unavailable folders and argument combinations in an installed launcher. |
 | 50 | MPRIS targets the selected wall source for metadata, play/pause, seek, and volume; it unregisters outside active wall mode and while locked. | Same-process multiple-window service/object-path registration is a known limitation; verify actual desktop media keys and lock-screen behavior. |
 | 51 | Play, seek, source, close, pane, and error controls carry contextual accessible names. | Orca and other assistive-technology review has not been performed. |
-| 52 | Browser status count and thumbnail-size controls remain present, with a narrower wall-mode slider minimum. | Review count clipping and usability at narrow widths; six-pane browser/wall proportions remain open. |
+| 52 | Browser status count and thumbnail-size controls remain present, with a narrower wall-mode slider minimum. | Count readability was inspected at 1000×700 and 125% scaling. Check arbitrary translations and user font sizes. |
 
 ## Verification evidence
 
-- The current automated run reports **24 video-wall tests and 7 MPRIS tests passing**, according to the integration handoff. The suites use generated local media and include decoded-frame/progress checks, opaque-paint regression coverage, audio routing, pause/seek behavior, filter and navigation stability, Undo/session recovery, and MPRIS properties/commands.
-- The implementation screenshot set includes rendered application states at 125% scaling with Kvantum. A header correction is still in progress, so those captures are useful for review but are not final visual acceptance.
+- The current automated run reports **26 video-wall checks and 7 MPRIS checks passing** on the final default-style run. Counts include setup/cleanup. A 25-check earlier wall suite also passed under Layan/Kvantum at 125%. The suites use generated local media and include decoded-frame/progress checks, opaque-paint regression coverage, audio routing, pause/seek behavior, filter and navigation stability, Undo/session recovery, and MPRIS properties/commands.
+- The implementation screenshot set includes rendered application states at 125% scaling with Kvantum. Narrow headers, readable counts, long titles, error recovery, focus view and paused/muted state were inspected after the header correction.
+- The final selected native Wayland run reports **11 checks passing**, including setup/cleanup. The installed KDE launcher started the current build; remembered-folder, explicit-folder and fallback launch checks also passed.
 - Automated tests verify opaque wall and pane backgrounds against a translucent palette. This does not prove flicker-free native Wayland playback or correct repaint after every native-surface hide/show cycle.
+- See [QA notes](QA.md) for exact commands, captured states, and the remaining verification limits.
 - A prior runtime check confirmed the desktop entry's `StartupWMClass` matches the running `org.kde.ghawren-view` window class.
 
 ## Quality gates
 
 | Gate | Status | Evidence and remaining work |
 | --- | --- | --- |
-| G1 — palettes and contrast | **Pending** | Kvantum capture exists at 125% scaling. Light/dark Breeze, Layan, high contrast, and grayscale source/focus distinction are not fully checked; header fix remains in progress. |
-| G2 — accessibility | **Pending** | Contextual names exist in source. No Orca pass or complete assistive-technology workflow has been performed. |
-| G3 — opaque rendering and native surfaces | **Partial** | Automated opaque-paint regression and decoded-media tests pass. Unrecorded native Wayland hidden-surface and flicker acceptance remains. |
+| G1 — palettes and contrast | **Pending** | Layan/Kvantum captures were inspected at 125%. Keyboard focus has an inner dashed outline separate from the chosen-source border. Light/dark Breeze and high-contrast/translated-font acceptance remain open. |
+| G2 — accessibility | **Pending** | Qt accessibility interfaces expose distinct names for duplicate-pane play/source/close controls; the regression checks these directly. No Orca pass or complete assistive-technology workflow has been performed. |
+| G3 — opaque rendering and native surfaces | **Partial** | Automated opaque-paint regression and decoded-media tests pass. Native Wayland tests check fresh frames after hide/show and opaque paint. Unrecorded visual flicker acceptance remains. |
 | G4 — exclusive audio | **Automated baseline** | Video-wall and MPRIS tests cover source selection, mute, volume, and recovery paths. Continue checking one-unmuted-output through all combined transitions. |
 | G5 — shortcuts | **Partial** | Wall-scoped defaults and action availability are tested. Full conflict checks across KDE custom bindings, dialogs, text fields, sliders, fullscreen, and Escape remain. |
 | G6 — browser changes preserve playback | **Partial** | Filter/navigation tests check stable pane/player identity and progress. Sorting, thumbnail-size, and membership repaint combinations remain. |
 | G7 — player resource bound | **Automated baseline** | Close/Clear/Undo tests compare player count with current pane count. Long repeated add/remove/undo stress remains. |
-| G8 — native Wayland input and drag | **Pending** | Xvfb tests do not establish native pointer/context-menu, drag, focus-transfer, or native-surface restore behavior. |
+| G8 — native Wayland input and drag | **Partial** | Native Wayland Qt tests cover pointer-button routing, menu replacement, focus/seek/filtering and fresh frames after surface restoration. Synthetic drag acceptance checks capacity and types; cross-application physical drag/drop still needs a manual pass. |
 
 ## Known limitations
 
 - The service currently uses a single MPRIS well-known name and object path. Multiple `MainWindow` instances in one process can conflict; the single-window app path and isolated-bus tests pass.
-- Translated-font sizing and Orca operation remain unverified. Six-pane minimum widths and the browser's status-count clipping need visual review.
+- Translated-font sizing and Orca operation remain unverified. The six-pane/default and four-pane/narrow Layan layouts were inspected; the browser count clipping is fixed. Arbitrary translations and font sizes remain open.
 - Backend-specific playback-rate, non-seekable restoration, and native Wayland rendering require runtime checks beyond the Xvfb/FFmpeg suite.
 
 The original review dialogue and screenshots are preserved in the review bundle. This status document records the implementation handoff without rewriting that evidence or changing the candidate backlog.

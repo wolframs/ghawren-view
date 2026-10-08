@@ -23,6 +23,7 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
+#include <QMimeDatabase>
 #include <QPainter>
 #include <QPushButton>
 #include <QSignalBlocker>
@@ -45,6 +46,19 @@ namespace Gwenview
 {
 namespace
 {
+bool canTryVideoUrl(const QUrl &url)
+{
+    const auto kind = MimeTypeUtils::urlKind(url);
+    if (kind == MimeTypeUtils::KIND_VIDEO)
+        return true;
+    // Extensionless HTTP media cannot be classified reliably before loading.
+    // Let the media backend report an error instead of guessing from the URL.
+    if (url.scheme() != QLatin1String("https") && url.scheme() != QLatin1String("http"))
+        return false;
+    const auto extensionType = QMimeDatabase().mimeTypeForFile(url.path(), QMimeDatabase::MatchExtension);
+    return extensionType.isDefault() || extensionType.name().startsWith(QLatin1String("video/"));
+}
+
 class WallDropTarget : public QWidget
 {
 public:
@@ -62,7 +76,7 @@ protected:
         if (!room || room() <= 0)
             return;
         for (const auto &url : event->mimeData()->urls())
-            if (url.isLocalFile() && MimeTypeUtils::urlKind(url) == MimeTypeUtils::KIND_VIDEO) {
+            if (canTryVideoUrl(url)) {
                 event->acceptProposedAction();
                 return;
             }
@@ -72,7 +86,7 @@ protected:
         if (!room || room() <= 0)
             return;
         for (const auto &url : event->mimeData()->urls())
-            if (url.isLocalFile() && MimeTypeUtils::urlKind(url) == MimeTypeUtils::KIND_VIDEO) {
+            if (canTryVideoUrl(url)) {
                 add(event->mimeData()->urls());
                 event->acceptProposedAction();
                 return;
@@ -317,6 +331,15 @@ void VideoWallPage::setActive(bool active)
 void VideoWallPage::setAddAction(QAction *action)
 {
     mAddButton->setDefaultAction(action);
+    const auto updateHint = [this, action] {
+        if (auto hint = mVacant->findChild<QLabel *>()) {
+            const QString shortcut = action->shortcut().toString(QKeySequence::NativeText);
+            hint->setText(shortcut.isEmpty() ? i18n("Drop video here\nSelect videos in the browser and choose Add selected.")
+                                             : i18n("Drop video here\nSelect videos and press %1, or choose Add selected.", shortcut));
+        }
+    };
+    connect(action, &QAction::changed, this, updateHint);
+    updateHint();
 }
 void VideoWallPage::setAction(const QString &key, QAction *action)
 {
@@ -392,7 +415,7 @@ void VideoWallPage::addUrls(const QList<QUrl> &urls)
 {
     int added = 0, skipped = 0, overflow = 0;
     for (const auto &url : urls) {
-        if (MimeTypeUtils::urlKind(url) != MimeTypeUtils::KIND_VIDEO) {
+        if (!canTryVideoUrl(url)) {
             ++skipped;
             continue;
         }
@@ -406,7 +429,15 @@ void VideoWallPage::addUrls(const QList<QUrl> &urls)
             selectAudio(pane, false);
     }
     updateLayout();
-    notice(i18n("Added %1 · unsupported %2 · no room %3 · %4 spaces left", added, skipped, overflow, MaxPaneCount - mPanes.size()));
+    QStringList result;
+    if (added)
+        result << i18np("Added %1 video.", "Added %1 videos.", added);
+    if (skipped)
+        result << i18np("Skipped %1 unsupported file.", "Skipped %1 unsupported files.", skipped);
+    if (overflow)
+        result << i18np("No room for %1 video.", "No room for %1 videos.", overflow);
+    result << i18np("%1 space left.", "%1 spaces left.", MaxPaneCount - mPanes.size());
+    notice(result.join(QLatin1Char(' ')));
     if (added)
         scheduleSessionSave();
     Q_EMIT paneCountChanged(mPanes.size());
@@ -762,7 +793,7 @@ void VideoWallPage::dragEnterEvent(QDragEnterEvent *event)
     if (mPanes.size() >= MaxPaneCount)
         return;
     for (const auto &url : event->mimeData()->urls())
-        if (url.isLocalFile() && MimeTypeUtils::urlKind(url) == MimeTypeUtils::KIND_VIDEO) {
+        if (canTryVideoUrl(url)) {
             event->acceptProposedAction();
             notice(i18n("Drop to add · %1 spaces left", MaxPaneCount - mPanes.size()));
             return;
@@ -774,7 +805,7 @@ void VideoWallPage::dropEvent(QDropEvent *event)
         return;
     QList<QUrl> valid;
     for (const auto &url : event->mimeData()->urls())
-        if (url.isLocalFile() && MimeTypeUtils::urlKind(url) == MimeTypeUtils::KIND_VIDEO)
+        if (canTryVideoUrl(url))
             valid.append(url);
     if (!valid.isEmpty()) {
         addUrls(event->mimeData()->urls());
