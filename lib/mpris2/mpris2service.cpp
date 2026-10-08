@@ -77,7 +77,7 @@ void Mpris2Service::registerOnDBus()
 
     // try to register MPRIS presentation service
     if (objectRegistered) {
-        mMpris2ServiceName = QStringLiteral("org.mpris.MediaPlayer2.Gwenview");
+        mMpris2ServiceName = QStringLiteral("org.mpris.MediaPlayer2.GhawrenView");
 
         bool serviceRegistered = QDBusConnection::sessionBus().registerService(mMpris2ServiceName);
 

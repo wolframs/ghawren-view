@@ -64,6 +64,8 @@ public Q_SLOTS:
      */
     void goToUrl(const QUrl &);
 
+    void showVideoWall(const QList<QUrl> &urls = {});
+
 Q_SIGNALS:
     void viewModeChanged();
 
@@ -100,6 +102,7 @@ private Q_SLOTS:
     void slotDirListerCompleted();
 
     void slotSelectionChanged();
+    void addSelectedVideosToWall();
     void slotCurrentDirUrlChanged(const QUrl &url);
 
     void goToPrevious();

@@ -22,7 +22,6 @@ set(gwenview_SRCS
     imagemetainfodialog.cpp
     imageopscontextmanageritem.cpp
     fileopscontextmanageritem.cpp
-    main.cpp
     mainwindow.cpp
     spotlightmode.cpp
     preloader.cpp
@@ -33,6 +32,8 @@ set(gwenview_SRCS
     startmainpage.cpp
     thumbnailviewhelper.cpp
     browsemainpage.cpp
+    videopane.cpp
+    videowallpage.cpp
     gwenview.qrc
 
     abstractcontextmanageritem.h
@@ -59,6 +60,8 @@ set(gwenview_SRCS
     startmainpage.h
     thumbnailviewhelper.h
     browsemainpage.h
+    videopane.h
+    videowallpage.h
     )
 ecm_qt_declare_logging_category(gwenview_SRCS HEADER gwenview_app_debug.h IDENTIFIER GWENVIEW_APP_LOG CATEGORY_NAME org.kde.kdegraphics.gwenview.app DESCRIPTION "gwenview app (kdegraphics)" EXPORT GWENVIEW)
 # need by GV_RETURN_VALUE_IF_FAIL
@@ -96,33 +99,37 @@ endif()
 file(GLOB ICONS_SRCS "${CMAKE_CURRENT_SOURCE_DIR}/../icons/*-apps-gwenview.png")
 ecm_add_app_icon(gwenview_SRCS ICONS ${ICONS_SRCS})
 
-add_executable(gwenview ${gwenview_SRCS})
+add_library(gwenview_app STATIC ${gwenview_SRCS})
+add_executable(gwenview main.cpp)
+set_target_properties(gwenview PROPERTIES OUTPUT_NAME ghawren-view)
+target_link_libraries(gwenview PRIVATE gwenview_app)
 
-target_link_libraries(gwenview
+target_link_libraries(gwenview_app PUBLIC
     KF6::ItemModels
     KF6::WidgetsAddons
     KF6::GuiAddons
     KF6::Crash
     gwenviewlib
+    Qt6::MultimediaWidgets
     )
 
 if (HAVE_KACTIVITIES)
 
     if (QT_MAJOR_VERSION STREQUAL "6")
-        target_link_libraries(gwenview Plasma::Activities)
+        target_link_libraries(gwenview_app PUBLIC Plasma::Activities)
     else()
-        target_link_libraries(gwenview KF5::Activities)
+        target_link_libraries(gwenview_app PUBLIC KF5::Activities)
     endif()
 endif()
 
 if (KF6Purpose_FOUND)
-    target_link_libraries(gwenview KF6::PurposeWidgets)
+    target_link_libraries(gwenview_app PUBLIC KF6::PurposeWidgets)
 endif()
 
-target_link_libraries(gwenview LINK_INTERFACE_LIBRARIES KF6::KIOCore Qt::Core)
+target_link_libraries(gwenview_app PUBLIC KF6::KIOCore Qt::Core)
 
 if (HAVE_TIFF)
-    target_link_libraries(gwenview TIFF::TIFF)
+    target_link_libraries(gwenview_app PUBLIC TIFF::TIFF)
 endif()
 
 if (APPLE)
@@ -165,5 +172,5 @@ target_link_libraries(slideshowfileitemaction
     KF6::Notifications)
 
 if(kImageAnnotator-Qt6_FOUND)
-    target_link_libraries(gwenview kImageAnnotator::kImageAnnotator)
+    target_link_libraries(gwenview_app PUBLIC kImageAnnotator::kImageAnnotator)
 endif()

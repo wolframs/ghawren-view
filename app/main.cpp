@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 // Qt
 #include <QApplication>
 #include <QCommandLineParser>
+#include <QDir>
 #include <QPointer>
 #include <QScopedPointer>
 #include <QStringList>
@@ -45,6 +46,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "mainwindow.h"
 #include <lib/about.h>
 #include <lib/gwenviewconfig.h>
+#include <lib/urlutils.h>
 
 #ifdef HAVE_FITS
 // This hack is needed to include the fitsplugin moc file in main.cpp
@@ -207,10 +209,10 @@ int main(int argc, char *argv[])
 #endif
 
     KLocalizedString::setApplicationDomain("gwenview");
-    QScopedPointer<KAboutData> aboutData(Gwenview::createAboutData(QStringLiteral("gwenview"), /* component name */
-                                                                   i18n("Gwenview") /* display name */
+    QScopedPointer<KAboutData> aboutData(Gwenview::createAboutData(QStringLiteral("ghawren-view"), /* component name */
+                                                                   i18n("Ghawren View") /* display name */
                                                                    ));
-    aboutData->setShortDescription(i18n("An Image Viewer"));
+    aboutData->setShortDescription(i18n("An image browser with independent video panes"));
 
     aboutData->setOrganizationDomain(QByteArray("kde.org"));
     KAboutData::setApplicationData(*aboutData);
@@ -223,19 +225,42 @@ int main(int argc, char *argv[])
     parser.addOption(QCommandLineOption(QStringList() << QStringLiteral("f") << QStringLiteral("fullscreen"), i18n("Start in fullscreen mode")));
     parser.addOption(QCommandLineOption(QStringList() << QStringLiteral("s") << QStringLiteral("slideshow"), i18n("Start in slideshow mode")));
     parser.addOption(QCommandLineOption(QStringList() << QStringLiteral("m") << QStringLiteral("spotlight"), i18n("Start in spotlight mode")));
+    parser.addOption(QCommandLineOption(QStringLiteral("wall"), i18n("Start with the folder browser and video wall")));
     parser.addPositionalArgument("url", i18n("A starting file or folders"));
     parser.process(app);
     aboutData.data()->processCommandLine(&parser);
 
     // startHelper must live for the whole life of the application
-    StartHelper startHelper(parser.positionalArguments(),
-                            parser.isSet(QStringLiteral("f")) ? true : Gwenview::GwenviewConfig::fullScreenModeActive(),
-                            parser.isSet(QStringLiteral("s")),
-                            parser.isSet(QStringLiteral("m")) ? true : Gwenview::GwenviewConfig::spotlightMode());
-    if (app.isSessionRestored()) {
+    QScopedPointer<StartHelper> startHelper;
+    if (!parser.isSet(QStringLiteral("wall"))) {
+        startHelper.reset(new StartHelper(parser.positionalArguments(),
+                                          parser.isSet(QStringLiteral("f")) ? true : Gwenview::GwenviewConfig::fullScreenModeActive(),
+                                          parser.isSet(QStringLiteral("s")),
+                                          parser.isSet(QStringLiteral("m")) ? true : Gwenview::GwenviewConfig::spotlightMode()));
+    }
+    if (parser.isSet(QStringLiteral("wall"))) {
+        auto window = new Gwenview::MainWindow;
+        const QStringList arguments = parser.positionalArguments();
+        QList<QUrl> urls;
+        QUrl browserUrl = QUrl::fromLocalFile(QDir::homePath());
+        for (const QString &argument : arguments) {
+            const QUrl url = QUrl::fromUserInput(argument, QDir::currentPath(), QUrl::AssumeLocalFile);
+            if (Gwenview::UrlUtils::urlIsDirectory(url)) {
+                browserUrl = url;
+            } else {
+                urls.append(url);
+                if (urls.count() == 1) {
+                    browserUrl = url.adjusted(QUrl::RemoveFilename);
+                }
+            }
+        }
+        window->setInitialUrl(browserUrl);
+        window->showVideoWall(urls);
+        window->show();
+    } else if (app.isSessionRestored()) {
         kRestoreMainWindows<Gwenview::MainWindow>();
     } else {
-        startHelper.createMainWindow();
+        startHelper->createMainWindow();
     }
 
     // Workaround for QTBUG-38613

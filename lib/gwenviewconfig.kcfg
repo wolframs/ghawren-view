@@ -15,7 +15,7 @@
     <include>lib/print/printoptionspage.h</include>
     <include>lib/renderingintent.h</include>
     <include>lib/documentview/documentview.h</include>
-    <kcfgfile name="gwenviewrc"/>
+    <kcfgfile name="ghawren-viewrc"/>
     <group name="SideBar">
         <entry name="PreferredMetaInfoKeyList" type="StringList">
         <default>General.Name,General.ImageSize,Exif.Photo.ExposureTime,Exif.Photo.Flash</default>

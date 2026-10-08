@@ -53,3 +53,9 @@ gv_add_unit_test(imagemetainfomodeltest testutils.cpp)
 gv_add_unit_test(cmsprofiletest testutils.cpp)
 gv_add_unit_test(recursivedirmodeltest testutils.cpp)
 gv_add_unit_test(contextmanagertest testutils.cpp)
+
+ecm_add_test(videowalltest.cpp
+    TEST_NAME videowalltest
+    LINK_LIBRARIES Qt::Test gwenview_app
+)
+add_dependencies(buildtests videowalltest)

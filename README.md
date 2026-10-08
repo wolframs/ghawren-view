@@ -1,42 +1,59 @@
-# <img src="logo.png" width="48"/>Gwenview 
+# Ghawren View
 
-Gwenview is a fast and easy to use image viewer by KDE, ideal for browsing and displaying a collection of images.
+A native Gwenview fork with a persistent video wall beside its folder browser.
+Based on KDE Gwenview 25.12.3, upstream commit `8ba679805fc516ccfb3363db83e973092e632fdd`.
 
-<a href='https://flathub.org/apps/details/org.kde.gwenview'><img width='190px' alt='Download on Flathub' src='https://flathub.org/assets/badges/flathub-badge-i-en.png'/></a>
+## Try it
 
-[![Snap Store Link](https://snapcraft.io/en/dark/install.svg)](https://snapcraft.io/gwenview)
+The local build is ready to run:
 
+```sh
+./run.sh ~/Pictures
+```
 
-![Gwenview window](https://cdn.kde.org/screenshots/gwenview/gwenview.png)
+Open videos directly into the wall:
 
-## Features
+```sh
+./run.sh /path/to/first.mp4 /path/to/second.webm
+```
 
-* Simple image editing: rotate, crop, resize, mirror, flip, reduce red eye, and adjust brightness, contrast, or gamma.
-* Annotate and mark up images with arrows, shapes, text boxes, image stamps, and more
-* Basic file management actions such as copy, move, delete, and others.
+- Browse folders on the left while up to six video panes play on the right.
+- Select videos and click **Add selected**, press **Ctrl+Enter**, double-click a video, or drag videos onto the wall.
+- Each pane has its own play/pause button, timeline, and looping playback.
+- Click **Listen** or click a video's surface to select its sound. All other panes stay muted.
+- The same file can be added more than once and played at different positions.
+- **Pause all** pauses every pane. The close button removes one pane; **Clear** removes them all.
+- Browsing another directory keeps the playing panes. Switching to **Browse**, **View**, or Home pauses the wall and retains its panes for your return.
+- **View** opens images with Gwenview's normal viewing and editing tools. **Ctrl+Shift+W** returns to the wall.
 
-## Get It
+This first version uses Qt Multimedia, Gwenview's existing playback backend. Haruna/libmpv controls and live-stream URL entry have not been integrated. The wall is retained within the current window, not saved across application restarts.
 
-Details on where to find stable releases of Gwenview can be found on its
-[homepage](https://apps.kde.org/gwenview).
+The executable is `build/bin/ghawren-view`. It uses its own `ghawren-viewrc` settings and runs alongside the installed Gwenview.
 
-## Support
+The wall's gaps and pane borders paint with opaque theme colours, avoiding reliance on translucent parent painting around Qt's native video surfaces. The rest of the interface continues to use the desktop's widget style.
 
-If you have an issue with Gwenview, please [open a support thread on KDE Discuss](https://discuss.kde.org/tags/c/help/6/gwenview).
+## Build locally
 
-## Building
+```sh
+./scripts/build-local.sh
+```
 
-The easiest way to make changes and test Gwenview during development is to [build it with kdesrc-build](https://community.kde.org/Get_Involved/development/Build_software_with_kdesrc-build).
+The helper uses the installed Qt/KDE runtime libraries. On this Ubuntu checkout it downloads missing development packages into the ignored `build-deps/` directory, without installing packages or requiring root. CMake needs the regular Gwenview development dependencies; see [the upstream README](README.upstream.md).
 
-## Contributing
+The local build disables optional image annotations and the Baloo metadata backend because their development packages are absent. Those options can be enabled with the corresponding dependencies installed.
 
-Like other projects in the KDE ecosystem, contributions are welcome from all. This repository is managed in [KDE Invent](https://invent.kde.org/graphics/gwenview), our GitLab instance.
+## Verification
 
-* Want to contribute code? See the [GitLab wiki page](https://community.kde.org/Infrastructure/GitLab) for a tutorial on how to send a merge request.
-* Reporting a bug? Please submit it on the [KDE Bugtracking System](https://bugs.kde.org/enter_bug.cgi?format=guided&product=gwenview). Please do not use the Issues
-  tab to report bugs.
-* Is there a part of Gwenview that's not translated? See the [Getting Involved in Translation wiki page](https://community.kde.org/Get_Involved/translation) to see how
-  you can help translate!
+```sh
+./scripts/test-video-wall.sh
+```
 
-If you get stuck or need help with anything at all, head over to the [KDE New Contributors room](https://go.kde.org/matrix/#/#kde-welcome:kde.org) on Matrix. For questions about Gwenview, please ask in the [KDE Development room](https://go.kde.org/matrix/#/#kde-devel:kde.org). See [Matrix](https://community.kde.org/Matrix) for more details.
+The Qt integration tests generate two actual MPEG-4/AAC clips with FFmpeg and check decoded video frames, simultaneous progress, independent pause and seek, exclusive audio routing, browser navigation, pane closure, the six-pane limit, clearing, and returning from Browse mode. A painting regression checks opaque backgrounds and selected-pane border colours with a translucent palette during playback and mouse hover. Test audio volume is zero; mute state is checked without emitting tones on the speakers.
 
+Tests run in an isolated Xvfb display and D-Bus session with their own settings. The rendered window screenshot is saved to `build/acceptance/video-wall.png`; logs are in `build/video-wall-tests.txt` and `build/video-wall-tests-runtime.log`.
+
+The original Gwenview documentation and license notices are retained. This fork remains GPL-2.0-or-later.
+
+## UX improvement backlog
+
+The [2026-10-08 UX review](docs/ux-review/2026-10-08/README.md) contains a prioritized [52-item backlog](docs/ux-review/2026-10-08/UX_BACKLOG.md), screenshot evidence, and three critique rounds with `claude-opus-5-5`. It prioritizes browsing files while two to four videos keep playing, with effort estimates, dependencies, and acceptance checks.

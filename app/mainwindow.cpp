@@ -91,6 +91,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "imageopscontextmanageritem.h"
 #include "infocontextmanageritem.h"
 #include "viewmainpage.h"
+#include "videowallpage.h"
 #ifndef GWENVIEW_SEMANTICINFO_BACKEND_NONE
 #include "semanticinfocontextmanageritem.h"
 #endif
@@ -125,6 +126,11 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include <lib/thumbnailview/thumbnailview.h>
 #include <lib/urlutils.h>
 
+static void initGhawrenViewResources()
+{
+    Q_INIT_RESOURCE(gwenview);
+}
+
 namespace Gwenview
 {
 #undef ENABLE_LOG
@@ -146,6 +152,7 @@ enum MainPageId {
     StartMainPageId,
     BrowseMainPageId,
     ViewMainPageId,
+    VideoWallPageId,
 };
 
 struct MainWindowState {
@@ -177,6 +184,7 @@ struct MainWindow::Private {
     QSplitter *mCentralSplitter = nullptr;
     QWidget *mContentWidget = nullptr;
     ViewMainPage *mViewMainPage = nullptr;
+    VideoWallPage *mVideoWallPage = nullptr;
     KUrlNavigator *mUrlNavigator = nullptr;
     ThumbnailView *mThumbnailView = nullptr;
     ThumbnailView *mActiveThumbnailView = nullptr;
@@ -202,6 +210,8 @@ struct MainWindow::Private {
     KRecentFilesAction *mFileOpenRecentAction = nullptr;
     QAction *mBrowseAction = nullptr;
     QAction *mViewAction = nullptr;
+    QAction *mWallAction = nullptr;
+    QAction *mWallAddAction = nullptr;
     QAction *mGoUpAction = nullptr;
     QAction *mGoToPreviousAction = nullptr;
     QAction *mGoToNextAction = nullptr;
@@ -280,6 +290,8 @@ struct MainWindow::Private {
         mViewStackedWidget->addWidget(mBrowseMainPage);
         mViewStackedWidget->addWidget(mViewMainPage);
         mViewStackedWidget->addWidget(mStartMainPage);
+        mVideoWallPage = new VideoWallPage(mViewStackedWidget);
+        mViewStackedWidget->addWidget(mVideoWallPage);
         mViewStackedWidget->setCurrentWidget(mBrowseMainPage);
 
         mCentralSplitter->setStretchFactor(0, 0);
@@ -415,9 +427,24 @@ struct MainWindow::Private {
         mViewAction->setIcon(QIcon::fromTheme(QStringLiteral("view-preview")));
         mViewAction->setCheckable(true);
 
+        mWallAction = view->addAction(QStringLiteral("video_wall"));
+        mWallAction->setText(i18n("Video Wall"));
+        mWallAction->setToolTip(i18n("Play several videos alongside the folder browser"));
+        mWallAction->setIcon(QIcon::fromTheme(QStringLiteral("view-grid")));
+        mWallAction->setCheckable(true);
+        actionCollection->setDefaultShortcut(mWallAction, Qt::CTRL | Qt::SHIFT | Qt::Key_W);
+
+        mWallAddAction = view->addAction(QStringLiteral("wall_add_selected"), q, SLOT(addSelectedVideosToWall()));
+        mWallAddAction->setText(i18n("Add selected"));
+        mWallAddAction->setToolTip(i18n("Add the selected videos to the wall"));
+        mWallAddAction->setIcon(QIcon::fromTheme(QStringLiteral("list-add")));
+        actionCollection->setDefaultShortcut(mWallAddAction, Qt::CTRL | Qt::Key_Return);
+        mVideoWallPage->setAddAction(mWallAddAction);
+
         mViewModeActionGroup = new QActionGroup(q);
         mViewModeActionGroup->addAction(mBrowseAction);
         mViewModeActionGroup->addAction(mViewAction);
+        mViewModeActionGroup->addAction(mWallAction);
 
         connect(mViewModeActionGroup, &QActionGroup::triggered, q, &MainWindow::setActiveViewModeAction);
 
@@ -786,6 +813,10 @@ struct MainWindow::Private {
     {
         mBrowseAction->setEnabled(enabled);
         mViewAction->setEnabled(enabled);
+        mWallAction->setEnabled(enabled);
+        if (!enabled) {
+            mWallAddAction->setEnabled(false);
+        }
         mToggleSideBarAction->setEnabled(enabled);
         mToggleOperationsSideBarAction->setEnabled(enabled);
         mShowStatusBarAction->setEnabled(enabled);
@@ -821,6 +852,16 @@ struct MainWindow::Private {
         actionCollection->action(QStringLiteral("file_print"))->setEnabled(isRasterImage);
         actionCollection->action(QStringLiteral("file_print_preview"))->setEnabled(isRasterImage);
 
+        bool hasVideoSelection = false;
+        const auto wallSelection = mContextManager->selectedFileItemList();
+        for (const KFileItem &item : wallSelection) {
+            if (MimeTypeUtils::fileItemKind(item) == MimeTypeUtils::KIND_VIDEO) {
+                hasVideoSelection = true;
+                break;
+            }
+        }
+        mWallAddAction->setEnabled(hasVideoSelection && mCurrentMainPageId != StartMainPageId);
+
 #if HAVE_PURPOSE
         const KFileItemList selectedFiles = mContextManager->selectedFileItemList();
 
@@ -848,6 +889,7 @@ struct MainWindow::Private {
             GV_WARN_AND_RETURN_VALUE(false, "Sidebar not implemented on start page");
             break;
         case BrowseMainPageId:
+        case VideoWallPageId:
             return GwenviewConfig::sideBarVisible();
         case ViewMainPageId:
             return q->isFullScreen()              ? GwenviewConfig::sideBarVisibleViewModeFullScreen()
@@ -864,6 +906,7 @@ struct MainWindow::Private {
             GV_WARN_AND_RETURN("Sidebar not implemented on start page");
             break;
         case BrowseMainPageId:
+        case VideoWallPageId:
             GwenviewConfig::setSideBarVisible(visible);
             break;
         case ViewMainPageId:
@@ -881,6 +924,7 @@ struct MainWindow::Private {
             GV_WARN_AND_RETURN_VALUE(false, "Statusbar not implemented on start page");
             break;
         case BrowseMainPageId:
+        case VideoWallPageId:
             return GwenviewConfig::statusBarVisibleBrowseMode();
         case ViewMainPageId:
             return q->isFullScreen()              ? GwenviewConfig::statusBarVisibleViewModeFullScreen()
@@ -897,6 +941,7 @@ struct MainWindow::Private {
             GV_WARN_AND_RETURN("Statusbar not implemented on start page");
             break;
         case BrowseMainPageId:
+        case VideoWallPageId:
             GwenviewConfig::setStatusBarVisibleBrowseMode(visible);
             break;
         case ViewMainPageId:
@@ -996,7 +1041,7 @@ struct MainWindow::Private {
             } else {
                 assignThumbnailProviderToThumbnailView(mViewMainPage->thumbnailBar());
             }
-        } else if (mCurrentMainPageId == BrowseMainPageId) {
+        } else if (mCurrentMainPageId == BrowseMainPageId || mCurrentMainPageId == VideoWallPageId) {
             assignThumbnailProviderToThumbnailView(mThumbnailView);
         } else if (mCurrentMainPageId == StartMainPageId) {
             assignThumbnailProviderToThumbnailView(mStartMainPage->recentFoldersView());
@@ -1069,6 +1114,7 @@ MainWindow::MainWindow()
     : KXmlGuiWindow()
     , d(new MainWindow::Private)
 {
+    initGhawrenViewResources();
     d->q = this;
     d->mCurrentMainPageId = StartMainPageId;
     d->mDirModel = new SortedDirModel(this);
@@ -1088,7 +1134,7 @@ MainWindow::MainWindow()
     d->updateActions();
     updatePreviousNextActions();
 
-    createGUI();
+    createGUI(QStringLiteral(":/kxmlgui5/ghawren-view/gwenviewui.rc"));
     loadConfig();
 
     QImageReader::setAllocationLimit(2000);
@@ -1183,7 +1229,22 @@ void MainWindow::startSlideShow()
 
 void MainWindow::setActiveViewModeAction(QAction *action)
 {
-    if (action == d->mViewAction) {
+    if (action != d->mWallAction && d->mBrowseMainPage->parentWidget() != d->mViewStackedWidget) {
+        d->mVideoWallPage->pauseAll();
+        d->mBrowseMainPage->setParent(d->mViewStackedWidget);
+        d->mViewStackedWidget->addWidget(d->mBrowseMainPage);
+    }
+    if (action == d->mWallAction) {
+        d->mCurrentMainPageId = VideoWallPageId;
+        d->mViewMainPage->reset();
+        d->mSlideShow->pause();
+        if (d->mBrowseMainPage->parentWidget() == d->mViewStackedWidget) {
+            d->mViewStackedWidget->removeWidget(d->mBrowseMainPage);
+            d->mVideoWallPage->attachBrowser(d->mBrowseMainPage);
+        }
+        d->mViewStackedWidget->setCurrentWidget(d->mVideoWallPage);
+        setCaption(d->mUrlNavigator->locationUrl().toDisplayString(QUrl::PreferLocalFile));
+    } else if (action == d->mViewAction) {
         d->mCurrentMainPageId = ViewMainPageId;
         // Switching to view mode
         d->mViewStackedWidget->setCurrentWidget(d->mViewMainPage);
@@ -1207,8 +1268,31 @@ void MainWindow::setActiveViewModeAction(QAction *action)
     d->autoAssignThumbnailProvider();
     toggleSideBar(d->sideBarVisibility());
     toggleStatusBar(d->statusBarVisibility());
+    d->updateActions();
 
     Q_EMIT viewModeChanged();
+}
+
+void MainWindow::showVideoWall(const QList<QUrl> &urls)
+{
+    if (d->mCurrentMainPageId != VideoWallPageId) {
+        d->mWallAction->trigger();
+    }
+    if (!urls.isEmpty()) {
+        d->mVideoWallPage->addUrls(urls);
+    }
+}
+
+void MainWindow::addSelectedVideosToWall()
+{
+    QList<QUrl> urls;
+    const auto selection = d->mContextManager->selectedFileItemList();
+    for (const KFileItem &item : selection) {
+        if (MimeTypeUtils::fileItemKind(item) == MimeTypeUtils::KIND_VIDEO) {
+            urls.append(item.url());
+        }
+    }
+    showVideoWall(urls);
 }
 
 void MainWindow::slotThumbnailViewIndexActivated(const QModelIndex &index)
@@ -1219,6 +1303,10 @@ void MainWindow::slotThumbnailViewIndexActivated(const QModelIndex &index)
 
     KFileItem item = d->mDirModel->itemForIndex(index);
     syncSortOrder(item.url());
+    if (d->mCurrentMainPageId == VideoWallPageId && MimeTypeUtils::fileItemKind(item) == MimeTypeUtils::KIND_VIDEO) {
+        d->mVideoWallPage->addUrls({item.url()});
+        return;
+    }
     if (item.isDir()) {
         // Item is a dir, open it
         openDirUrl(item.url());
@@ -1276,7 +1364,7 @@ void MainWindow::openSelectedDocuments()
 
 void MainWindow::goUp()
 {
-    if (d->mCurrentMainPageId == BrowseMainPageId) {
+    if (d->mCurrentMainPageId == BrowseMainPageId || d->mCurrentMainPageId == VideoWallPageId) {
         QUrl url = d->mContextManager->currentDirUrl();
         url = KIO::upUrl(url);
         openDirUrl(url);
@@ -1287,6 +1375,11 @@ void MainWindow::goUp()
 
 void MainWindow::showStartMainPage()
 {
+    d->mVideoWallPage->pauseAll();
+    if (d->mBrowseMainPage->parentWidget() != d->mViewStackedWidget) {
+        d->mBrowseMainPage->setParent(d->mViewStackedWidget);
+        d->mViewStackedWidget->addWidget(d->mBrowseMainPage);
+    }
     d->mCurrentMainPageId = StartMainPageId;
     d->setActionsDisabledOnStartMainPageEnabled(false);
 
@@ -1360,6 +1453,7 @@ void MainWindow::folderViewUrlChanged(const QUrl &url)
             d->mViewAction->trigger();
             break;
         case StartMainPageId:
+        case VideoWallPageId:
             break;
         }
     } else {
@@ -1517,7 +1611,7 @@ void MainWindow::slotCurrentDirUrlChanged(const QUrl &url)
     if (url.isValid()) {
         d->mUrlNavigator->setLocationUrl(url);
         d->mGoUpAction->setEnabled(url.path() != "/");
-        if (d->mCurrentMainPageId == BrowseMainPageId) {
+        if (d->mCurrentMainPageId == BrowseMainPageId || d->mCurrentMainPageId == VideoWallPageId) {
             setCaption(d->mUrlNavigator->locationUrl().toDisplayString(QUrl::PreferLocalFile));
         }
     } else {
@@ -2122,6 +2216,8 @@ void MainWindow::readProperties(const KConfigGroup &group)
         showStartMainPage();
     } else if (pageId == BrowseMainPageId) {
         d->mBrowseAction->trigger();
+    } else if (pageId == VideoWallPageId) {
+        d->mWallAction->trigger();
     } else {
         d->mViewAction->trigger();
     }
