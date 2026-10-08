@@ -63,3 +63,11 @@ The review is a candidate backlog; this file records delivered behavior separate
 - Integration checks caught and fixed replacement URL reentrancy, loss of Ended state when pausing at end-of-media, and modified arrows falling through to a different pane's seek slider. The final chosen-pane play/pause key is registered and tested.
 - Final validation: **37 wall checks, 8 MPRIS checks, and 13 native Wayland playlist checks passed**, including setup/cleanup. Rendered capture assertions passed for thirteen states; three new playlist states are retained with hashes.
 - See [playlist behavior, shortcuts and acceptance](PLAYLISTS.md). Physical cross-application drag/drop and unrecorded flicker acceptance remain distinct from synthetic/native Qt event tests.
+
+
+### Large playlist correction
+
+- User's 100-video example exposed the action-per-track menu as unsuitable. Replaced it with a bounded, resizable, modeless playlist window and a uniform-row scrolling list.
+- Added live filtering, Show current, explicit activation, batch removal and stable open-panel updates. Removed the destructive Keep only current shortcut from this interface.
+- Checked actual 120-entry and filtered captures. Search starts at the first result; ordinary playback/queue updates retain browsing position. Escape is scoped to the panel, keeping the wall active.
+- Validation: **38 wall, 8 MPRIS, 5 native Wayland checks passed**, including setup/cleanup; capture assertions passed. [Panel guide and evidence](PLAYLIST_PANEL.md).

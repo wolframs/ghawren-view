@@ -10,10 +10,13 @@
 #include <QApplication>
 #include <QAudioOutput>
 #include <QByteArray>
+#include <QDialog>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QLineEdit>
+#include <QListWidget>
 #include <QMediaPlayer>
-#include <QMenu>
 #include <QPixmap>
 #include <QScreen>
 #include <QTest>
@@ -161,12 +164,35 @@ void VideoWallCapture::captureLayouts()
     wall->pauseAll();
     wall->panes().first()->showPlaylist();
     QTest::qWait(250);
-    auto popup = window.findChild<QMenu *>(QStringLiteral("panePlaylistMenu"));
+    auto popup = window.findChild<QDialog *>(QStringLiteral("panePlaylistPanel"));
     QVERIFY(popup && popup->isVisible());
     const QPixmap menuScreenshot = window.screen()->grabWindow(0);
     QVERIFY(!menuScreenshot.isNull());
-    QVERIFY(menuScreenshot.save(mOutput + QStringLiteral("/13-playlist-menu.png")));
+    QVERIFY(menuScreenshot.save(mOutput + QStringLiteral("/13-playlist-panel.png")));
     popup->close();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    auto queuePane = wall->panes().first();
+    queuePane->setPlaybackIntent(false);
+    QList<QUrl> largeQueue;
+    for (int i = 0; i < 120; ++i) {
+        const QString filename = QStringLiteral("review-%1-%2-a-long-descriptive-video-filename.mp4")
+                                     .arg(i + 1, 3, 10, QLatin1Char('0'))
+                                     .arg(i % 10 == 0 ? QStringLiteral("favourite") : QStringLiteral("take"));
+        const QString link = mFixtures + QLatin1Char('/') + filename;
+        if (!QFileInfo::exists(link))
+            QVERIFY(QFile::link(landscape.toLocalFile(), link));
+        largeQueue.append(QUrl::fromLocalFile(link));
+    }
+    queuePane->setPlaylist(largeQueue, 73);
+    queuePane->showPlaylist();
+    auto largePanel = queuePane->findChild<QDialog *>(QStringLiteral("panePlaylistPanel"));
+    QVERIFY(largePanel && QTest::qWaitForWindowExposed(largePanel));
+    QTest::qWait(250);
+    QVERIFY(window.screen()->grabWindow(0).save(mOutput + QStringLiteral("/15-large-playlist.png")));
+    largePanel->findChild<QLineEdit *>(QStringLiteral("playlistFilter"))->setText(QStringLiteral("favourite"));
+    QTest::qWait(250);
+    QVERIFY(window.screen()->grabWindow(0).save(mOutput + QStringLiteral("/16-filtered-playlist.png")));
+    largePanel->close();
     window.resize(1000, 700);
     wall->addPlaylist({landscape, longName});
     wall->addPlaylist({portrait, landscape});

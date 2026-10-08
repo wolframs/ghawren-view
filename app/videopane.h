@@ -3,8 +3,10 @@
 #define VIDEOPANE_H
 #include <QFrame>
 #include <QList>
+#include <QPointer>
 #include <QUrl>
 class QAudioOutput;
+class QDialog;
 class QLabel;
 class QMediaPlayer;
 class QSlider;
@@ -83,6 +85,7 @@ private:
     void retry();
     void applyRestore(bool allowNonSeekable = false);
     void seek();
+    QPointer<QDialog> mPlaylistPanel;
     QUrl mUrl;
     QList<QUrl> mPlaylist;
     int mCurrentIndex = 0;

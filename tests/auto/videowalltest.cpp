@@ -14,6 +14,8 @@
 #include <QAction>
 #include <QApplication>
 #include <QAudioOutput>
+#include <QComboBox>
+#include <QDialog>
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QDropEvent>
@@ -21,11 +23,14 @@
 #include <QFileInfo>
 #include <QImage>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMediaPlayer>
 #include <QMenu>
 #include <QMimeData>
 #include <QProcess>
+#include <QPushButton>
 #include <QScreen>
+#include <QScrollBar>
 #include <QSignalSpy>
 #include <QSlider>
 #include <QSplitter>
@@ -90,7 +95,8 @@ private Q_SLOTS:
     void playlistUndoRestoresQueueAndPosition();
     void playlistSessionRecoveryPreservesQueuePaused();
     void playlistShortcutsTargetChosenSource();
-    void playlistMenuEditsPreservePausedIntentAndCloseUndo();
+    void playlistPanelEditsPreservePausedIntentAndCloseUndo();
+    void largePlaylistPanelStaysBoundedAndSearchable();
 
 private:
     QTemporaryDir mFixtures;
@@ -1227,41 +1233,40 @@ void VideoWallTest::playlistShortcutsTargetChosenSource()
     QCOMPARE(mWall->audioPane(), players[1]);
 }
 
-void VideoWallTest::playlistMenuEditsPreservePausedIntentAndCloseUndo()
+void VideoWallTest::playlistPanelEditsPreservePausedIntentAndCloseUndo()
 {
     VideoPane *pane = mWall->panes().first();
     pane->setPlaybackIntent(false);
     pane->setPlaylist({mUrls[0], mUrls[1], mUrls[0]});
     pane->setRepeatMode(VideoPane::RepeatPlaylist);
     QTRY_COMPARE(pane->player()->playbackState(), QMediaPlayer::PausedState);
-    const auto triggerMenuAction = [pane](const QString &text) {
-        pane->showPlaylist();
-        auto menu = qobject_cast<QMenu *>(QApplication::activePopupWidget());
-        if (!menu || menu->objectName() != QStringLiteral("panePlaylistMenu"))
-            return false;
-        for (auto action : menu->actions()) {
-            if (action->text() == text) {
-                action->trigger();
-                // Real menu activation closes the popup. Programmatic QAction
-                // activation also needs dismissal if the action made no change.
-                if (QApplication::activePopupWidget() == menu)
-                    menu->close();
-                return true;
-            }
-        }
-        menu->close();
-        return false;
-    };
-    QVERIFY(triggerMenuAction(QStringLiteral("2. feed-2.mp4")));
+    pane->showPlaylist();
+    auto panel = pane->findChild<QDialog *>(QStringLiteral("panePlaylistPanel"));
+    QVERIFY(panel);
+    QVERIFY(QTest::qWaitForWindowExposed(panel));
+    auto tracks = panel->findChild<QListWidget *>(QStringLiteral("playlistTracks"));
+    auto activate = panel->findChild<QPushButton *>(QStringLiteral("playlistActivate"));
+    auto remove = panel->findChild<QPushButton *>(QStringLiteral("playlistRemove"));
+    QVERIFY(tracks && activate && remove);
+    QCOMPARE(tracks->count(), 3);
+
+    // Browsing the queue must not switch playback; activation is explicit.
+    QSignalSpy sources(pane->player(), &QMediaPlayer::sourceChanged);
+    QTest::mouseClick(tracks->viewport(), Qt::LeftButton, Qt::NoModifier, tracks->visualItemRect(tracks->item(1)).center());
+    QCOMPARE(tracks->currentRow(), 1);
+    QCOMPARE(pane->currentIndex(), 0);
+    QCOMPARE(sources.count(), 0);
+    QTest::mouseClick(activate, Qt::LeftButton);
     QCOMPARE(pane->currentIndex(), 1);
     QCOMPARE(pane->url(), mUrls[1]);
     QTRY_COMPARE(pane->player()->playbackState(), QMediaPlayer::PausedState);
     QVERIFY(!pane->playbackIntent());
+    QVERIFY(panel->isVisible());
 
-    QVERIFY(triggerMenuAction(QStringLiteral("Remove current video")));
+    tracks->setCurrentRow(1, QItemSelectionModel::ClearAndSelect);
+    QTest::mouseClick(remove, Qt::LeftButton);
     QCOMPARE(pane->playlist(), (QList<QUrl>{mUrls[0], mUrls[0]}));
     QCOMPARE(pane->currentIndex(), 1);
-    QCOMPARE(pane->url(), mUrls[0]);
     QCOMPARE(pane->repeatMode(), VideoPane::RepeatPlaylist);
     QTRY_COMPARE(pane->player()->playbackState(), QMediaPlayer::PausedState);
     QVERIFY(!pane->playbackIntent());
@@ -1269,12 +1274,15 @@ void VideoWallTest::playlistMenuEditsPreservePausedIntentAndCloseUndo()
     pane->player()->setPosition(2400);
     QTRY_VERIFY(qAbs(pane->player()->position() - 2400) < 200);
     const qint64 position = pane->player()->position();
-    QVERIFY(triggerMenuAction(QStringLiteral("Keep only current video")));
+    // Removing an earlier duplicate must retain the actual current visit.
+    tracks->setCurrentRow(0, QItemSelectionModel::ClearAndSelect);
+    QTest::mouseClick(remove, Qt::LeftButton);
     QCOMPARE(pane->playlist(), (QList<QUrl>{mUrls[0]}));
     QCOMPARE(pane->currentIndex(), 0);
     QCOMPARE(pane->player()->position(), position);
     QVERIFY(!pane->playbackIntent());
-    QVERIFY(triggerMenuAction(QStringLiteral("Remove current video")));
+    tracks->setCurrentRow(0, QItemSelectionModel::ClearAndSelect);
+    QTest::mouseClick(remove, Qt::LeftButton);
     QCOMPARE(mWall->paneCount(), 1);
     mWall->undo();
     QCOMPARE(mWall->paneCount(), 2);
@@ -1283,6 +1291,135 @@ void VideoWallTest::playlistMenuEditsPreservePausedIntentAndCloseUndo()
     QCOMPARE(restored->repeatMode(), VideoPane::RepeatPlaylist);
     QTRY_COMPARE(restored->player()->playbackState(), QMediaPlayer::PausedState);
     QTRY_VERIFY(qAbs(restored->player()->position() - position) < 500);
+}
+
+void VideoWallTest::largePlaylistPanelStaysBoundedAndSearchable()
+{
+    VideoPane *pane = mWall->panes().first();
+    pane->setPlaybackIntent(false);
+    QList<QUrl> queue;
+    for (int index = 0; index < 120; ++index) {
+        const QString filename = QStringLiteral("queue-%1-%2-a-very-long-descriptive-video-filename-that-must-not-force-the-panel-beyond-the-screen.mp4")
+                                     .arg(index, 3, 10, QLatin1Char('0'))
+                                     .arg(index % 10 == 0 ? QStringLiteral("needle") : QStringLiteral("ordinary"));
+        const QString path = mFixtures.filePath(filename);
+        QVERIFY(QFile::link(mUrls[index % mUrls.size()].toLocalFile(), path));
+        queue.append(QUrl::fromLocalFile(path));
+    }
+    pane->setPlaylist(queue, 73);
+    QTRY_COMPARE(pane->player()->playbackState(), QMediaPlayer::PausedState);
+    pane->showPlaylist();
+    auto panel = pane->findChild<QDialog *>(QStringLiteral("panePlaylistPanel"));
+    QVERIFY(panel);
+    QVERIFY(QTest::qWaitForWindowExposed(panel));
+    auto filter = panel->findChild<QLineEdit *>(QStringLiteral("playlistFilter"));
+    auto tracks = panel->findChild<QListWidget *>(QStringLiteral("playlistTracks"));
+    auto locate = panel->findChild<QPushButton *>(QStringLiteral("playlistLocateCurrent"));
+    auto activate = panel->findChild<QPushButton *>(QStringLiteral("playlistActivate"));
+    auto remove = panel->findChild<QPushButton *>(QStringLiteral("playlistRemove"));
+    auto next = panel->findChild<QPushButton *>(QStringLiteral("playlistNext"));
+    auto previous = panel->findChild<QPushButton *>(QStringLiteral("playlistPrevious"));
+    auto repeat = panel->findChild<QComboBox *>(QStringLiteral("playlistRepeat"));
+    QVERIFY(filter && tracks && locate && activate && remove && next && previous && repeat);
+    QVERIFY(!panel->isModal());
+    QCOMPARE(tracks->count(), 120);
+    const QSize available = panel->screen()->availableGeometry().size();
+    QVERIFY(panel->width() <= available.width());
+    QVERIFY(panel->height() <= available.height());
+    QVERIFY(panel->height() <= 700);
+    QVERIFY(panel->width() <= 800);
+    QTRY_VERIFY(tracks->verticalScrollBar()->maximum() > 0);
+    QCOMPARE(tracks->horizontalScrollBarPolicy(), Qt::ScrollBarAlwaysOff);
+    const QSize initialSize = panel->size();
+    const auto visibleCount = [tracks] {
+        int count = 0;
+        for (int row = 0; row < tracks->count(); ++row)
+            count += !tracks->item(row)->isHidden();
+        return count;
+    };
+    filter->setText(QStringLiteral("needle"));
+    QTRY_COMPARE(visibleCount(), 12);
+    QCOMPARE(tracks->verticalScrollBar()->value(), 0);
+    QCOMPARE(pane->currentIndex(), 73);
+    filter->setText(QStringLiteral("no-matching-video-in-this-queue"));
+    QTRY_COMPARE(visibleCount(), 0);
+    QVERIFY(!activate->isEnabled());
+    QVERIFY(!remove->isEnabled());
+    QTest::mouseClick(locate, Qt::LeftButton);
+    QCOMPARE(filter->text(), QString());
+    QCOMPARE(visibleCount(), 120);
+    QVERIFY(tracks->currentItem());
+    QCOMPARE(tracks->currentItem()->data(Qt::UserRole).toInt(), 73);
+    QTRY_VERIFY(tracks->viewport()->rect().intersects(tracks->visualItemRect(tracks->currentItem())));
+
+    tracks->verticalScrollBar()->setValue(tracks->verticalScrollBar()->maximum());
+    const int browsingPosition = tracks->verticalScrollBar()->value();
+    pane->setRepeatMode(VideoPane::RepeatOne);
+    QTRY_COMPARE(tracks->verticalScrollBar()->value(), browsingPosition);
+    pane->setRepeatMode(VideoPane::NoRepeat);
+    QTRY_COMPARE(tracks->verticalScrollBar()->value(), browsingPosition);
+
+    // Live queue updates must not close the panel, discard a search or grow it.
+    filter->setText(QStringLiteral("needle"));
+    pane->appendUrls({queue.first()});
+    QCOMPARE(tracks->count(), 121);
+    QCOMPARE(filter->text(), QStringLiteral("needle"));
+    QCOMPARE(visibleCount(), 13);
+    QTest::mouseClick(next, Qt::LeftButton);
+    QCOMPARE(pane->currentIndex(), 74);
+    QVERIFY(panel->isVisible());
+    QCOMPARE(filter->text(), QStringLiteral("needle"));
+    QCOMPARE(panel->size(), initialSize);
+    QTRY_COMPARE(pane->player()->playbackState(), QMediaPlayer::PausedState);
+    QTest::mouseClick(previous, Qt::LeftButton);
+    QCOMPARE(pane->currentIndex(), 73);
+    repeat->setFocus();
+    repeat->showPopup();
+    QTest::keyClick(repeat->view(), Qt::Key_End);
+    QTest::keyClick(repeat->view(), Qt::Key_Return);
+    QCOMPARE(pane->repeatMode(), VideoPane::RepeatPlaylist);
+    pane->setRepeatMode(VideoPane::RepeatOne);
+    QCOMPARE(repeat->currentData().toInt(), int(VideoPane::RepeatOne));
+    QCOMPARE(filter->text(), QStringLiteral("needle"));
+
+    pane->showPlaylist();
+    QCOMPARE(pane->findChildren<QDialog *>(QStringLiteral("panePlaylistPanel")).count(), 1);
+    QCOMPARE(pane->findChild<QDialog *>(QStringLiteral("panePlaylistPanel")), panel);
+    QTest::mouseClick(locate, Qt::LeftButton);
+    tracks->setCurrentRow(119, QItemSelectionModel::ClearAndSelect);
+    tracks->scrollToItem(tracks->currentItem());
+    tracks->setFocus();
+    QTest::keyClick(tracks, Qt::Key_Return);
+    QCOMPARE(pane->currentIndex(), 119);
+    QTRY_COMPARE(pane->player()->playbackState(), QMediaPlayer::PausedState);
+    QVERIFY(!pane->playbackIntent());
+    QVERIFY(panel->isVisible());
+
+    // Filtered multiselection removes the intended original rows, not shifted
+    // indices, and leaves the current video untouched.
+    filter->setText(QStringLiteral("needle"));
+    tracks->clearSelection();
+    tracks->item(0)->setSelected(true);
+    tracks->item(10)->setSelected(true);
+    const QUrl current = pane->url();
+    QTest::mouseClick(remove, Qt::LeftButton);
+    QList<QUrl> expected = queue;
+    expected.append(queue.first());
+    expected.removeAt(10);
+    expected.removeAt(0);
+    QCOMPARE(pane->playlist(), expected);
+    QCOMPARE(pane->currentIndex(), 117);
+    QCOMPARE(pane->url(), current);
+    QCOMPARE(filter->text(), QStringLiteral("needle"));
+    QCOMPARE(visibleCount(), 11);
+    QVERIFY(!pane->playbackIntent());
+    tracks->setFocus();
+    QTest::keyClick(tracks, Qt::Key_F, Qt::ControlModifier);
+    QTRY_VERIFY(filter->hasFocus());
+    QPointer<QDialog> closingPanel(panel);
+    QTest::keyClick(filter, Qt::Key_Escape);
+    QTRY_VERIFY(!closingPanel || !closingPanel->isVisible());
+    QVERIFY(mWall->isVisible());
 }
 
 QTEST_MAIN(VideoWallTest)

@@ -1,5 +1,7 @@
 # Per-pane playlists — 2026-10-08
 
+The original menu described here was subsequently replaced after testing real-sized queues: see [large playlist panel delivery](PLAYLIST_PANEL.md). The original acceptance evidence remains below.
+
 Each video pane now owns an ordered queue, backed by one player and one audio output. The wall still has a maximum of six panes; queued items do not allocate additional players.
 
 ## Interaction

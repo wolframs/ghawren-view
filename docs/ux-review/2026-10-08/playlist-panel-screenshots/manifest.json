@@ -1,0 +1,19 @@
+{
+  "date": "2026-10-08",
+  "generator": "scripts/capture-video-wall.sh / videowallcapture",
+  "environment": "Xvfb, Layan/Kvantum, 125% scaling; synthetic decoded video and 120 long-name fixture links",
+  "screenshots": [
+    {
+      "file": "13-playlist-panel.png",
+      "sha256": "d972c95172f6d92edc9da47e7822caeab43d0807ac9a856d8098f4f86a0aff34"
+    },
+    {
+      "file": "15-large-playlist.png",
+      "sha256": "5c8867313e860a45543ece7ca54497790d18b1aa7371eb71947892b51079094a"
+    },
+    {
+      "file": "16-filtered-playlist.png",
+      "sha256": "9ce01537e54e39d5c999f530cce7733148295a1a743ac6f661ea710258a5c603"
+    }
+  ]
+}

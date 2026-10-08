@@ -20,7 +20,8 @@ Open videos directly into the wall:
 - Browse folders on the left while up to six video panes play on the right.
 - Select videos and click **Add selected**, press **Ctrl+Enter**, or double-click a video to create separate panes.
 - Drag a selection into empty wall space to create **one playlist pane**. Drop onto an existing pane to **append** without interrupting it, even when all six panes are occupied.
-- Each pane’s **1/N playlist button** lists its tracks, previous/next, removal, and three repeat modes: **Don’t loop**, **Loop current video**, and **Loop playlist**. New playlists play through once by default. Track selection and navigation preserve paused state; a failed track stays visible for Retry or Next.
+- Each pane’s **1/N playlist button** opens a resizable, searchable playlist window with a scrolling list, previous/next, batch removal, and three repeat modes: **Don’t loop**, **Loop current video**, and **Loop playlist**. New playlists play through once by default. Track selection and navigation preserve paused state; a failed track stays visible for Retry or Next.
+- Single-click selects queue entries; double-click, Enter or **Switch to selected** changes tracks. **Show current** clears the filter and reveals the current entry. The playlist stays open across track changes; **Ctrl+F** focuses its search and **Escape** closes it.
 - Playlist order, current track, repeat mode and position survive Undo and paused session recovery. Browser badges include queued videos, not just the current track.
 - Each pane has its own play/pause button and timeline. Playback, seek position, loop, speed, and Fit/Fill are per pane.
 - Click **Listen** or left-click a video's surface to choose its sound. Other panes stay muted; the wall can also be muted or have its volume changed.
@@ -105,7 +106,7 @@ Reproduce rendered UI states with synthetic media:
 ./scripts/capture-video-wall.sh
 ```
 
-The capture helper uses isolated settings and writes thirteen screenshots plus its validation log to `build/acceptance/ux`. `QT_STYLE_OVERRIDE` and `QT_SCALE_FACTOR` can select a style and scaling; copy any custom theme configuration into `build/capture-state/config` first. The checked-in [implementation screenshots](docs/ux-review/2026-10-08/implementation-screenshots/) use Layan/Kvantum at 125%.
+The capture helper uses isolated settings and writes fifteen screenshots plus its validation log to `build/acceptance/ux`. `QT_STYLE_OVERRIDE` and `QT_SCALE_FACTOR` can select a style and scaling; copy any custom theme configuration into `build/capture-state/config` first. The checked-in [implementation screenshots](docs/ux-review/2026-10-08/implementation-screenshots/) use Layan/Kvantum at 125%.
 
 The original Gwenview documentation and license notices are retained. This fork remains GPL-2.0-or-later.
 

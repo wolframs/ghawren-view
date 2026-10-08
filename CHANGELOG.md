@@ -1,5 +1,13 @@
 # Ghawren View changelog
 
+## 2026-10-08 — playlists that scale beyond a few videos
+
+- Replaced the track-per-menu-action popup with a bounded, resizable, nonmodal playlist window. Large queues scroll in a list instead of expanding the menu across the screen.
+- Added live filtering, a current-track marker and Show current, explicit track activation, and multi-selection removal. Track changes preserve the open window, search and browsing position.
+- Kept repeat and previous/next controls visible above the list. Ctrl+F focuses search; Escape closes the playlist without switching the wall to Browse.
+- Removing all selected entries closes the pane in one operation so wall Undo retains the complete queue.
+- Verified with a 120-entry queue: 38 wall checks, 8 MPRIS checks and 5 selected native Wayland checks passed (including setup/cleanup). [Rendered states and acceptance](docs/ux-review/2026-10-08/PLAYLIST_PANEL.md).
+
 ## 2026-10-08 — a playlist in every pane
 
 - Multi-video drops into wall space create one ordered playlist; drops onto a pane append without restarting it. Explicit Add selected still creates separate panes.

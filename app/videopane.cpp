@@ -1,10 +1,13 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "videopane.h"
 #include <KLocalizedString>
-#include <QActionGroup>
+#include <KSqueezedTextLabel>
 #include <QApplication>
 #include <QAudioOutput>
+#include <QComboBox>
 #include <QContextMenuEvent>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QDragEnterEvent>
 #include <QDragMoveEvent>
 #include <QDropEvent>
@@ -12,14 +15,19 @@
 #include <QIcon>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
 #include <QMediaMetaData>
 #include <QMediaPlayer>
-#include <QMenu>
 #include <QMimeData>
 #include <QMimeDatabase>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPushButton>
 #include <QResizeEvent>
+#include <QScreen>
+#include <QScrollBar>
+#include <QShortcut>
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QStackedWidget>
@@ -31,11 +39,34 @@
 #include <QVBoxLayout>
 #include <QVideoWidget>
 #include <QWheelEvent>
+#include <algorithm>
 #include <lib/mimetypeutils.h>
 namespace Gwenview
 {
 namespace
 {
+class PlaylistDialog : public QDialog
+{
+public:
+    explicit PlaylistDialog(QWidget *parent)
+        : QDialog(parent, Qt::Tool)
+    {
+    }
+
+protected:
+    bool event(QEvent *event) override
+    {
+        // Escape belongs to this window, not the main window's Browse action.
+        if (event->type() == QEvent::ShortcutOverride) {
+            const auto key = static_cast<QKeyEvent *>(event);
+            if (key->key() == Qt::Key_Escape && key->modifiers() == Qt::NoModifier) {
+                event->accept();
+                return true;
+            }
+        }
+        return QDialog::event(event);
+    }
+};
 bool hasVideoUrls(const QMimeData *data)
 {
     for (const auto &url : data->urls()) {
@@ -349,58 +380,219 @@ void VideoPane::removeTrack(int index)
 }
 void VideoPane::showPlaylist()
 {
-    // A parent-owned popup avoids a nested event loop and is released on close.
-    auto menu = new QMenu(this);
-    menu->setAttribute(Qt::WA_DeleteOnClose);
-    menu->setObjectName(QStringLiteral("panePlaylistMenu"));
-    menu->addSection(i18n("Pane %1 playlist", mPaneNumber));
-    auto previous = menu->addAction(QIcon::fromTheme(QStringLiteral("media-skip-backward")), i18n("Previous video"), this, &VideoPane::previousTrack);
-    previous->setEnabled(canGoPrevious());
-    auto next = menu->addAction(QIcon::fromTheme(QStringLiteral("media-skip-forward")), i18n("Next video"), this, &VideoPane::nextTrack);
-    next->setEnabled(canGoNext());
-    auto repeatMenu = menu->addMenu(i18n("Repeat"));
-    auto group = new QActionGroup(repeatMenu);
-    for (const auto mode : {NoRepeat, RepeatOne, RepeatPlaylist}) {
-        auto action = repeatMenu->addAction(mode == NoRepeat ? i18n("Don't loop") : mode == RepeatOne ? i18n("Loop current video") : i18n("Loop playlist"));
-        action->setCheckable(true);
-        action->setChecked(mRepeatMode == mode);
-        group->addAction(action);
-        connect(action, &QAction::triggered, this, [this, mode] {
-            setRepeatMode(mode);
-        });
+    if (mPlaylistPanel) {
+        mPlaylistPanel->show();
+        mPlaylistPanel->raise();
+        mPlaylistPanel->activateWindow();
+        return;
     }
-    menu->addSeparator();
-    // Close a stale menu before a backend transition changes the current entry.
-    connect(this, &VideoPane::currentTrackChanged, menu, &QMenu::close);
-    connect(this, &VideoPane::playlistChanged, menu, &QMenu::close);
-    for (int index = 0; index < mPlaylist.size(); ++index) {
-        const auto &url = mPlaylist.at(index);
-        const QString name = url.fileName().isEmpty() ? url.toDisplayString() : url.fileName();
-        const QString displayName = menu->fontMetrics().elidedText(name, Qt::ElideMiddle, qBound(220, width(), 560));
-        auto action = menu->addAction(QStringLiteral("%1. %2").arg(index + 1).arg(QString(displayName).replace(QLatin1Char('&'), QStringLiteral("&&"))));
-        action->setCheckable(true);
-        action->setChecked(index == mCurrentIndex);
-        action->setToolTip(url.toDisplayString());
-        connect(action, &QAction::triggered, this, [this, index] {
-            selectTrack(index);
+    auto panel = new PlaylistDialog(this);
+    mPlaylistPanel = panel;
+    panel->setObjectName(QStringLiteral("panePlaylistPanel"));
+    panel->setAttribute(Qt::WA_DeleteOnClose);
+    panel->setWindowTitle(i18n("Pane %1 playlist", mPaneNumber));
+    panel->setSizeGripEnabled(true);
+    const QSize available = screen()->availableGeometry().size();
+    panel->setMinimumSize(qMin(360, available.width()), qMin(300, available.height()));
+    panel->resize(qMin(620, available.width()), qMin(560, available.height()));
+    auto layout = new QVBoxLayout(panel);
+    auto current = new KSqueezedTextLabel(panel);
+    current->setTextFormat(Qt::PlainText);
+    current->setTextElideMode(Qt::ElideMiddle);
+    current->setMinimumWidth(0);
+    current->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    layout->addWidget(current);
+    auto transport = new QHBoxLayout;
+    auto previous = new QPushButton(QIcon::fromTheme(QStringLiteral("media-skip-backward")), i18n("Previous"), panel);
+    previous->setObjectName(QStringLiteral("playlistPrevious"));
+    auto next = new QPushButton(QIcon::fromTheme(QStringLiteral("media-skip-forward")), i18n("Next"), panel);
+    next->setObjectName(QStringLiteral("playlistNext"));
+    auto repeat = new QComboBox(panel);
+    repeat->setObjectName(QStringLiteral("playlistRepeat"));
+    repeat->setAccessibleName(i18n("Repeat mode"));
+    repeat->addItem(i18n("Don't loop"), int(NoRepeat));
+    repeat->addItem(i18n("Loop current video"), int(RepeatOne));
+    repeat->addItem(i18n("Loop playlist"), int(RepeatPlaylist));
+    transport->addWidget(previous);
+    transport->addWidget(next);
+    transport->addWidget(repeat, 1);
+    layout->addLayout(transport);
+    auto filter = new QLineEdit(panel);
+    filter->setObjectName(QStringLiteral("playlistFilter"));
+    filter->setPlaceholderText(i18n("Find in playlist…"));
+    filter->setAccessibleName(i18n("Find in playlist"));
+    filter->setClearButtonEnabled(true);
+    layout->addWidget(filter);
+    auto list = new QListWidget(panel);
+    list->setObjectName(QStringLiteral("playlistTracks"));
+    list->setAccessibleName(i18n("Playlist videos"));
+    list->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    list->setUniformItemSizes(true);
+    list->setTextElideMode(Qt::ElideMiddle);
+    list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    list->setMinimumSize(0, 0);
+    layout->addWidget(list, 1);
+    auto count = new QLabel(panel);
+    count->setTextFormat(Qt::PlainText);
+    layout->addWidget(count);
+    auto commands = new QHBoxLayout;
+    auto activate = new QPushButton(i18n("Switch to selected"), panel);
+    activate->setObjectName(QStringLiteral("playlistActivate"));
+    activate->setToolTip(i18n("Switch tracks, keeping this pane's playing or paused state. Double-click or press Enter in the list."));
+    auto locate = new QPushButton(i18n("Show current"), panel);
+    locate->setObjectName(QStringLiteral("playlistLocateCurrent"));
+    commands->addWidget(activate);
+    commands->addWidget(locate);
+    commands->addStretch();
+    layout->addLayout(commands);
+    auto footer = new QHBoxLayout;
+    auto remove = new QPushButton(QIcon::fromTheme(QStringLiteral("list-remove")), i18n("Remove selected"), panel);
+    remove->setObjectName(QStringLiteral("playlistRemove"));
+    remove->setToolTip(i18n("Remove selected queue entries. Files stay on disk. Removing the final entry closes this pane; wall Undo restores it."));
+    footer->addWidget(remove);
+    footer->addStretch();
+    auto close = new QDialogButtonBox(QDialogButtonBox::Close, panel);
+    footer->addWidget(close);
+    layout->addLayout(footer);
+    for (auto button : panel->findChildren<QPushButton *>())
+        button->setAutoDefault(false);
+    const auto updateSelection = [list, activate, remove] {
+        int selected = 0;
+        for (auto item : list->selectedItems())
+            if (!item->isHidden())
+                ++selected;
+        activate->setEnabled(selected == 1);
+        remove->setEnabled(selected > 0);
+    };
+    const auto applyFilter = [list, filter, count, updateSelection] {
+        int visible = 0;
+        for (int row = 0; row < list->count(); ++row) {
+            auto item = list->item(row);
+            const bool matches = item->toolTip().contains(filter->text(), Qt::CaseInsensitive);
+            item->setHidden(!matches);
+            if (!matches)
+                item->setSelected(false);
+            visible += matches;
+        }
+        count->setText(visible == 0 ? i18n("No matching videos") : i18n("%1 of %2 videos", visible, list->count()));
+        updateSelection();
+    };
+    const auto refresh = [this, panel, list, current, previous, next, repeat, applyFilter] {
+        const int scroll = list->verticalScrollBar()->value();
+        const int focusedRow = list->currentRow();
+        QList<int> selected;
+        for (auto item : list->selectedItems())
+            selected.append(item->data(Qt::UserRole).toInt());
+        const QSignalBlocker blockList(list);
+        list->clear();
+        for (int index = 0; index < mPlaylist.size(); ++index) {
+            const QUrl &url = mPlaylist[index];
+            const QString name = url.fileName().isEmpty() ? url.toDisplayString() : url.fileName();
+            auto item = new QListWidgetItem(i18n("%1. %2", index + 1, name), list);
+            item->setData(Qt::UserRole, index);
+            item->setToolTip(url.toDisplayString());
+            if (index == mCurrentIndex) {
+                item->setIcon(QIcon::fromTheme(QStringLiteral("media-playback-start")));
+                auto font = item->font();
+                font.setBold(true);
+                item->setFont(font);
+                item->setData(Qt::AccessibleTextRole, i18n("Current video: %1", item->text()));
+            }
+        }
+        if (focusedRow >= 0)
+            list->setCurrentRow(qMin(focusedRow, list->count() - 1), QItemSelectionModel::NoUpdate);
+        for (int row : selected)
+            if (row < list->count())
+                list->item(row)->setSelected(true);
+        applyFilter();
+        list->verticalScrollBar()->setValue(scroll);
+        panel->setWindowTitle(i18n("Pane %1 playlist", mPaneNumber));
+        const QString description = i18n("Current: %1 of %2 — %3", mCurrentIndex + 1, mPlaylist.size(), mUrl.fileName());
+        current->setText(description);
+        current->setToolTip(mUrl.toDisplayString());
+        current->setAccessibleName(description);
+        previous->setEnabled(canGoPrevious());
+        next->setEnabled(canGoNext());
+        const QSignalBlocker blockRepeat(repeat);
+        repeat->setCurrentIndex(repeat->findData(int(mRepeatMode)));
+    };
+    const auto locateCurrent = [this, list, filter] {
+        filter->clear();
+        list->setCurrentRow(mCurrentIndex, QItemSelectionModel::ClearAndSelect);
+        list->scrollToItem(list->currentItem(), QAbstractItemView::PositionAtCenter);
+        list->setFocus();
+    };
+    const auto activateSelected = [this, list] {
+        auto selected = list->selectedItems();
+        selected.removeIf([](QListWidgetItem *item) {
+            return item->isHidden();
         });
+        if (selected.size() == 1)
+            selectTrack(selected.first()->data(Qt::UserRole).toInt());
+    };
+    connect(filter, &QLineEdit::textChanged, panel, [applyFilter, list] {
+        applyFilter();
+        list->scrollToTop();
+    });
+    connect(filter, &QLineEdit::returnPressed, list, [list] {
+        for (int row = 0; row < list->count(); ++row)
+            if (!list->item(row)->isHidden()) {
+                list->setCurrentRow(row);
+                list->setFocus();
+                return;
+            }
+    });
+    connect(list, &QListWidget::itemSelectionChanged, panel, updateSelection);
+    connect(list, &QListWidget::itemDoubleClicked, panel, [this](QListWidgetItem *item) {
+        selectTrack(item->data(Qt::UserRole).toInt());
+    });
+    for (const auto key : {Qt::Key_Return, Qt::Key_Enter}) {
+        auto activateKey = new QShortcut(QKeySequence(key), list);
+        activateKey->setContext(Qt::WidgetShortcut);
+        connect(activateKey, &QShortcut::activated, panel, activateSelected);
     }
-    menu->addSeparator();
-    menu->addAction(i18n("Remove current video"), this, [this] {
-        removeTrack(mCurrentIndex);
+    connect(activate, &QPushButton::clicked, panel, activateSelected);
+    connect(locate, &QPushButton::clicked, panel, locateCurrent);
+    connect(previous, &QPushButton::clicked, this, &VideoPane::previousTrack);
+    connect(next, &QPushButton::clicked, this, &VideoPane::nextTrack);
+    connect(repeat, &QComboBox::activated, panel, [this, repeat](int index) {
+        setRepeatMode(static_cast<RepeatMode>(repeat->itemData(index).toInt()));
     });
-    auto clear = menu->addAction(i18n("Keep only current video"), this, [this] {
-        mPlaylist = {mUrl};
-        mCurrentIndex = 0;
-        updateState();
-        Q_EMIT playlistChanged();
+    connect(remove, &QPushButton::clicked, panel, [this, list] {
+        QList<int> selected;
+        for (auto item : list->selectedItems())
+            if (!item->isHidden())
+                selected.append(item->data(Qt::UserRole).toInt());
+        if (selected.size() == mPlaylist.size()) {
+            // Preserve the whole queue in the wall's close/Undo snapshot.
+            Q_EMIT closeRequested();
+            return;
+        }
+        std::sort(selected.begin(), selected.end(), std::greater<int>());
+        QPointer<VideoPane> alive(this);
+        for (int index : selected) {
+            if (!alive)
+                break;
+            alive->removeTrack(index);
+        }
     });
-    clear->setEnabled(mPlaylist.size() > 1);
-    menu->popup(mPlaylistButton->mapToGlobal(QPoint(0, mPlaylistButton->height())));
+    connect(close, &QDialogButtonBox::rejected, panel, &QDialog::close);
+    connect(this, &VideoPane::playlistChanged, panel, refresh);
+    connect(this, &VideoPane::currentTrackChanged, panel, refresh);
+    auto find = new QShortcut(QKeySequence::Find, panel);
+    connect(find, &QShortcut::activated, filter, qOverload<>(&QWidget::setFocus));
+    refresh();
+    locateCurrent();
+    panel->show();
+    panel->raise();
+    panel->activateWindow();
+    filter->setFocus();
 }
 void VideoPane::setPaneNumber(int number)
 {
     mPaneNumber = number;
+    if (mPlaylistPanel)
+        mPlaylistPanel->setWindowTitle(i18n("Pane %1 playlist", mPaneNumber));
     updateState();
 }
 void VideoPane::setAudible(bool audible)
