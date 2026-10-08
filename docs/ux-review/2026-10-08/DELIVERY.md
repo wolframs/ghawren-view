@@ -24,3 +24,10 @@ The review is a candidate backlog; this file records delivered behavior separate
 - Existing user-local launcher calls `run.sh`, reaching the most recent compiled binary.
 - Prior validation: desktop entry validator and launch through KDE succeeded. Build-on-launch is not enabled.
 - Implementation slices above are in progress; no completion claim is made for the 52 candidates.
+
+### Pane controls
+
+- Implemented numbered titles, middle elision, compact transport, contextual accessible labels, reliable initial controls, silent-media details and error retry.
+- Added coalesced drag seeks, time-based keyboard seeking and unfocused-wheel protection. Native-surface right/middle clicks no longer select sound.
+- Added playback-intent/suspension and asynchronous restoration APIs for the wall controller. Pending restoration respects seek readiness.
+- Validation: app and test targets compile; the first seven real-playback regression cases passed before an outdated Clear-button test stopped the initial run. The updated full suite and native acceptance are still in progress.
