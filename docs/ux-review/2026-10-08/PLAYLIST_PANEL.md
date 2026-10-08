@@ -19,6 +19,6 @@ The rendered captures use Layan/Kvantum at 125% on Xvfb. Native Wayland checks u
 
 Final runs: **38 wall checks, 8 MPRIS checks, and 5 selected native Wayland checks passed** (including setup/cleanup). The capture helper's 3 checks passed and produced fifteen rendered states. [Verification receipts](playlist-panel-verification.txt).
 
-[120-entry playlist](playlist-panel-screenshots/15-large-playlist.png) · [Filtered results](playlist-panel-screenshots/16-filtered-playlist.png) · [Small playlist](playlist-panel-screenshotshots/13-playlist-panel.png)
+[120-entry playlist](playlist-panel-screenshots/15-large-playlist.png) · [Filtered results](playlist-panel-screenshots/16-filtered-playlist.png) · [Small playlist](playlist-panel-screenshots/13-playlist-panel.png)
 
 The app was rebuilt and is available through the existing launcher on the next start. Running instances retain their previous build.
