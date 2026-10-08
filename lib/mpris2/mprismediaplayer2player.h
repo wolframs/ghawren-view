@@ -22,10 +22,14 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 #include "dbusabstractadaptor.h"
 // lib
+#include <QElapsedTimer>
+#include <QPointer>
 #include <document/document.h>
 
 class QDBusObjectPath;
 class QAction;
+class QMediaPlayer;
+class QAudioOutput;
 
 namespace Gwenview
 {
@@ -43,8 +47,8 @@ class MprisMediaPlayer2Player : public DBusAbstractAdaptor
     Q_PROPERTY(QVariantMap Metadata READ metadata)
     Q_PROPERTY(double Volume READ volume WRITE setVolume)
     Q_PROPERTY(qlonglong Position READ position)
-    Q_PROPERTY(double MinimumRate READ minimumRate CONSTANT)
-    Q_PROPERTY(double MaximumRate READ maximumRate CONSTANT)
+    Q_PROPERTY(double MinimumRate READ minimumRate)
+    Q_PROPERTY(double MaximumRate READ maximumRate)
     Q_PROPERTY(bool Shuffle READ isShuffle WRITE setShuffle)
 
     Q_PROPERTY(bool CanControl READ canControl CONSTANT)
@@ -52,7 +56,7 @@ class MprisMediaPlayer2Player : public DBusAbstractAdaptor
     Q_PROPERTY(bool CanPause READ canPause)
     Q_PROPERTY(bool CanGoNext READ canGoNext)
     Q_PROPERTY(bool CanGoPrevious READ canGoPrevious)
-    Q_PROPERTY(bool CanSeek READ canSeek CONSTANT)
+    Q_PROPERTY(bool CanSeek READ canSeek)
 
 public:
     MprisMediaPlayer2Player(const QString &objectDBusPath,
@@ -64,6 +68,8 @@ public:
                             QAction *nextAction,
                             QObject *parent);
     ~MprisMediaPlayer2Player() override;
+    void setWallPlayer(QMediaPlayer *player, QAudioOutput *audio);
+    void setWallActive(bool active);
 
 public Q_SLOTS: // D-Bus API
     void Next();
@@ -78,6 +84,9 @@ public Q_SLOTS: // D-Bus API
 
 Q_SIGNALS: // D-Bus API
     void Seeked(qlonglong Position) const;
+    void playRequested();
+    void pauseRequested();
+    void volumeRequested(qreal linear);
 
 private:
     QString playbackStatus() const;
@@ -101,6 +110,9 @@ private:
     void setShuffle(bool isShuffle);
 
     bool updatePlaybackStatus();
+    void updateWallProperties();
+    void wallPositionChanged(qint64 position);
+    QString wallTrackPath() const;
 
     void onSlideShowStateChanged();
     void onCurrentUrlChanged(const QUrl &url);
@@ -111,6 +123,16 @@ private:
     void onMetaInfoUpdated();
 
 private:
+    bool mExplicitSeek = false;
+    bool mWallActive = false;
+    QPointer<QMediaPlayer> mWallPlayer;
+    QPointer<QAudioOutput> mWallAudio;
+    QList<QMetaObject::Connection> mWallConnections;
+    quint64 mWallTrackSerial = 0;
+    qint64 mLastWallPosition = 0;
+    QElapsedTimer mPositionClock;
+    bool mPositionWasPlaying = false;
+    qreal mPositionRate = 1;
     SlideShow *mSlideShow;
     ContextManager *mContextManager;
     QAction *mToggleSlideShowAction;

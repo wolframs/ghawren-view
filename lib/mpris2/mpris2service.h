@@ -24,14 +24,19 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 // Qt
 #include <QAction>
 #include <QObject>
+#include <QPointer>
 #include <QString>
 
 class QAction;
+class QMediaPlayer;
+class QAudioOutput;
 
 namespace Gwenview
 {
 class SlideShow;
 class ContextManager;
+class MprisMediaPlayer2Player;
+class MprisMediaPlayer2;
 
 class GWENVIEWLIB_EXPORT Mpris2Service : public QObject
 {
@@ -46,8 +51,15 @@ public:
                   QAction *nextAction,
                   QObject *parent);
     ~Mpris2Service() override;
+    void setWallPlayer(QMediaPlayer *player, QAudioOutput *audio);
+    void setWallActive(bool active);
+Q_SIGNALS:
+    void playRequested();
+    void pauseRequested();
+    void volumeRequested(qreal linear);
 
 private:
+    void updateRegistration();
     void registerOnDBus();
     void unregisterOnDBus();
 
@@ -57,6 +69,13 @@ private:
     QString mMpris2ServiceName;
     void onFullScreenActionToggled();
     QAction *m_fullscreenAction;
+    MprisMediaPlayer2Player *mPlayerAdaptor;
+    MprisMediaPlayer2 *mRootAdaptor;
+    QPointer<QMediaPlayer> mWallPlayer;
+    QPointer<QAudioOutput> mWallAudio;
+    QMetaObject::Connection mWallDestroyedConnection;
+    bool mWallActive = false;
+    bool mLocked = false;
 };
 
 }

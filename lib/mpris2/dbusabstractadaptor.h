@@ -52,6 +52,7 @@ public:
      * @param parent memory management parent or nullptr
      */
     explicit DBusAbstractAdaptor(const QString &objectDBusPath, QObject *parent);
+    void setSignalEmissionEnabled(bool enabled);
 
 protected:
     /**
@@ -66,6 +67,7 @@ private Q_SLOTS:
 private:
     QVariantMap mChangedProperties;
     const QString mObjectPath;
+    bool mSignalEmissionEnabled = true;
 };
 
 }

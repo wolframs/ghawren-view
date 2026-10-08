@@ -35,7 +35,12 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include <KLocalizedString>
 // Qt
 #include <QAction>
+#include <QAudioOutput>
 #include <QDBusObjectPath>
+#include <QMediaMetaData>
+#include <QMediaPlayer>
+#include <cmath>
+#include <utility>
 
 namespace Gwenview
 {
@@ -61,6 +66,7 @@ MprisMediaPlayer2Player::MprisMediaPlayer2Player(const QString &objectDBusPath,
     , mPreviousEnabled(mPreviousAction->isEnabled())
     , mNextEnabled(mNextAction->isEnabled())
 {
+    setAutoRelaySignals(false);
     updatePlaybackStatus();
 
     connect(mSlideShow, &SlideShow::stateChanged, this, &MprisMediaPlayer2Player::onSlideShowStateChanged);
@@ -74,9 +80,132 @@ MprisMediaPlayer2Player::MprisMediaPlayer2Player(const QString &objectDBusPath,
 
 MprisMediaPlayer2Player::~MprisMediaPlayer2Player() = default;
 
+void MprisMediaPlayer2Player::setWallPlayer(QMediaPlayer *player, QAudioOutput *audio)
+{
+    if (mWallPlayer == player && mWallAudio == audio)
+        return;
+    for (const auto &connection : std::as_const(mWallConnections))
+        disconnect(connection);
+    mWallConnections.clear();
+    mWallPlayer = player;
+    mWallAudio = audio;
+    ++mWallTrackSerial;
+    mLastWallPosition = player ? player->position() : 0;
+    mPositionClock.start();
+    mPositionWasPlaying = player && player->playbackState() == QMediaPlayer::PlayingState;
+    mPositionRate = player ? player->playbackRate() : 1;
+    if (player) {
+        mWallConnections.append(connect(player, &QMediaPlayer::playbackStateChanged, this, [this] {
+            updateWallProperties();
+        }));
+        mWallConnections.append(connect(player, &QMediaPlayer::mediaStatusChanged, this, [this] {
+            updateWallProperties();
+        }));
+        mWallConnections.append(connect(player, &QMediaPlayer::metaDataChanged, this, &MprisMediaPlayer2Player::updateWallProperties));
+        mWallConnections.append(connect(player, &QMediaPlayer::durationChanged, this, [this] {
+            updateWallProperties();
+        }));
+        mWallConnections.append(connect(player, &QMediaPlayer::seekableChanged, this, [this] {
+            updateWallProperties();
+        }));
+        mWallConnections.append(connect(player, &QMediaPlayer::playbackRateChanged, this, [this] {
+            updateWallProperties();
+        }));
+        mWallConnections.append(connect(player, &QMediaPlayer::errorOccurred, this, [this] {
+            updateWallProperties();
+        }));
+        mWallConnections.append(connect(player, &QMediaPlayer::positionChanged, this, &MprisMediaPlayer2Player::wallPositionChanged));
+        mWallConnections.append(connect(player, &QObject::destroyed, this, [this] {
+            mWallPlayer = nullptr;
+            updateWallProperties();
+        }));
+    }
+    if (audio) {
+        mWallConnections.append(connect(audio, &QAudioOutput::volumeChanged, this, [this] {
+            updateWallProperties();
+        }));
+        mWallConnections.append(connect(audio, &QAudioOutput::mutedChanged, this, [this] {
+            updateWallProperties();
+        }));
+        mWallConnections.append(connect(audio, &QObject::destroyed, this, [this] {
+            mWallAudio = nullptr;
+            updateWallProperties();
+        }));
+    }
+    updateWallProperties();
+}
+void MprisMediaPlayer2Player::setWallActive(bool active)
+{
+    if (mWallActive == active)
+        return;
+    mWallActive = active;
+    if (!active)
+        onCurrentUrlChanged(mContextManager->currentUrl());
+    else if (mCurrentDocument) {
+        disconnect(mCurrentDocument.data(), nullptr, this, nullptr);
+        mCurrentDocument = Document::Ptr();
+    }
+    updatePlaybackStatus();
+    signalPropertyChange(QStringLiteral("PlaybackStatus"), playbackStatus());
+    signalPropertyChange(QStringLiteral("Metadata"), metadata());
+    signalPropertyChange(QStringLiteral("CanPlay"), canPlay());
+    signalPropertyChange(QStringLiteral("CanPause"), canPause());
+    signalPropertyChange(QStringLiteral("CanGoNext"), canGoNext());
+    signalPropertyChange(QStringLiteral("CanGoPrevious"), canGoPrevious());
+    signalPropertyChange(QStringLiteral("CanSeek"), canSeek());
+    signalPropertyChange(QStringLiteral("Rate"), rate());
+    signalPropertyChange(QStringLiteral("MinimumRate"), minimumRate());
+    signalPropertyChange(QStringLiteral("MaximumRate"), maximumRate());
+    signalPropertyChange(QStringLiteral("Volume"), volume());
+    signalPropertyChange(QStringLiteral("Shuffle"), isShuffle());
+}
+QString MprisMediaPlayer2Player::wallTrackPath() const
+{
+    return QStringLiteral("/org/ghawren_view/wall/track%1").arg(mWallTrackSerial);
+}
+void MprisMediaPlayer2Player::updateWallProperties()
+{
+    if (!mWallActive)
+        return;
+    if (mWallPlayer) {
+        const bool playing = mWallPlayer->playbackState() == QMediaPlayer::PlayingState;
+        const qreal currentRate = mWallPlayer->playbackRate();
+        if (playing != mPositionWasPlaying || !qFuzzyCompare(currentRate, mPositionRate)) {
+            mLastWallPosition = mWallPlayer->position();
+            mPositionClock.restart();
+            mPositionWasPlaying = playing;
+            mPositionRate = currentRate;
+        }
+    }
+    updatePlaybackStatus();
+    signalPropertyChange(QStringLiteral("PlaybackStatus"), playbackStatus());
+    signalPropertyChange(QStringLiteral("Metadata"), metadata());
+    signalPropertyChange(QStringLiteral("CanPlay"), canPlay());
+    signalPropertyChange(QStringLiteral("CanPause"), canPause());
+    signalPropertyChange(QStringLiteral("CanSeek"), canSeek());
+    signalPropertyChange(QStringLiteral("Rate"), rate());
+    signalPropertyChange(QStringLiteral("Volume"), volume());
+}
+void MprisMediaPlayer2Player::wallPositionChanged(qint64 current)
+{
+    if (!mWallPlayer)
+        return;
+    const qint64 expected = mLastWallPosition + (mPositionWasPlaying ? qRound64(mPositionClock.elapsed() * mPositionRate) : 0);
+    if (mWallActive && !mExplicitSeek && qAbs(current - expected) > 500)
+        Q_EMIT Seeked(current * 1000);
+    mLastWallPosition = current;
+    mPositionClock.restart();
+    mPositionWasPlaying = mWallPlayer->playbackState() == QMediaPlayer::PlayingState;
+    mPositionRate = mWallPlayer->playbackRate();
+}
+
 bool MprisMediaPlayer2Player::updatePlaybackStatus()
 {
-    const QString newStatus = mSlideShow->isRunning() ? QStringLiteral("Playing") : QStringLiteral("Stopped");
+    const QString newStatus = mWallActive ? (!mWallPlayer || mWallPlayer->playbackState() == QMediaPlayer::StoppedState ? QStringLiteral("Stopped")
+                                                 : mWallPlayer->playbackState() == QMediaPlayer::PlayingState           ? QStringLiteral("Playing")
+                                                                                                                        : QStringLiteral("Paused"))
+        : mSlideShow->isRunning()         ? QStringLiteral("Playing")
+                                          : QStringLiteral("Stopped");
 
     const bool changed = (newStatus != mPlaybackStatus);
     if (changed) {
@@ -93,41 +222,65 @@ QString MprisMediaPlayer2Player::playbackStatus() const
 
 bool MprisMediaPlayer2Player::canGoNext() const
 {
-    return mNextEnabled;
+    return !mWallActive && mNextEnabled;
 }
 
 void MprisMediaPlayer2Player::Next()
 {
-    mNextAction->trigger();
+    if (!mWallActive)
+        mNextAction->trigger();
 }
 
 bool MprisMediaPlayer2Player::canGoPrevious() const
 {
-    return mPreviousEnabled;
+    return !mWallActive && mPreviousEnabled;
 }
 
 void MprisMediaPlayer2Player::Previous()
 {
-    mPreviousAction->trigger();
+    if (!mWallActive)
+        mPreviousAction->trigger();
 }
 
 bool MprisMediaPlayer2Player::canPause() const
 {
-    return mSlideShowEnabled;
+    return mWallActive ? mWallPlayer && mWallPlayer->error() == QMediaPlayer::NoError && !mWallPlayer->source().isEmpty() : mSlideShowEnabled;
 }
 
 void MprisMediaPlayer2Player::Pause()
 {
+    if (mWallActive) {
+        if (canPause())
+            Q_EMIT pauseRequested();
+        return;
+    }
     mSlideShow->pause();
 }
 
 void MprisMediaPlayer2Player::PlayPause()
 {
+    if (mWallActive) {
+        if (!canPlay())
+            return;
+        if (mWallPlayer->playbackState() == QMediaPlayer::PlayingState)
+            Q_EMIT pauseRequested();
+        else
+            Q_EMIT playRequested();
+        return;
+    }
     mToggleSlideShowAction->trigger();
 }
 
 void MprisMediaPlayer2Player::Stop()
 {
+    if (mWallActive) {
+        if (mWallPlayer) {
+            Q_EMIT pauseRequested();
+            if (mWallPlayer)
+                mWallPlayer->stop();
+        }
+        return;
+    }
     if (mFullScreenAction->isChecked()) {
         mFullScreenAction->trigger();
     }
@@ -135,11 +288,16 @@ void MprisMediaPlayer2Player::Stop()
 
 bool MprisMediaPlayer2Player::canPlay() const
 {
-    return mSlideShowEnabled;
+    return mWallActive ? mWallPlayer && mWallPlayer->error() == QMediaPlayer::NoError && !mWallPlayer->source().isEmpty() : mSlideShowEnabled;
 }
 
 void MprisMediaPlayer2Player::Play()
 {
+    if (mWallActive) {
+        if (canPlay())
+            Q_EMIT playRequested();
+        return;
+    }
     if (mSlideShow->isRunning()) {
         return;
     }
@@ -148,58 +306,80 @@ void MprisMediaPlayer2Player::Play()
 
 double MprisMediaPlayer2Player::volume() const
 {
-    return 0;
+    return mWallActive && mWallAudio && !mWallAudio->isMuted() ? mWallAudio->volume() : 0;
 }
 
 void MprisMediaPlayer2Player::setVolume(double volume)
 {
-    Q_UNUSED(volume);
+    if (mWallActive && mWallAudio && std::isfinite(volume))
+        Q_EMIT volumeRequested(qBound(0.0, volume, 1.0));
 }
 
 void MprisMediaPlayer2Player::setShuffle(bool isShuffle)
 {
-    mSlideShow->randomAction()->setChecked(isShuffle);
+    if (!mWallActive)
+        mSlideShow->randomAction()->setChecked(isShuffle);
 }
 
 QVariantMap MprisMediaPlayer2Player::metadata() const
 {
+    if (mWallActive) {
+        QVariantMap data;
+        if (mWallPlayer) {
+            const QUrl url = mWallPlayer->source();
+            data.insert(QStringLiteral("mpris:trackid"), QVariant::fromValue(QDBusObjectPath(wallTrackPath())));
+            data.insert(QStringLiteral("xesam:url"), url.toString());
+            const QString title = mWallPlayer->metaData().stringValue(QMediaMetaData::Title);
+            data.insert(QStringLiteral("xesam:title"), title.isEmpty() ? url.fileName() : title);
+            if (mWallPlayer->duration() > 0)
+                data.insert(QStringLiteral("mpris:length"), mWallPlayer->duration() * 1000);
+        }
+        return data;
+    }
     return mMetaData;
 }
 
 qlonglong MprisMediaPlayer2Player::position() const
 {
     // milliseconds -> microseconds
-    return mSlideShow->position() * 1000;
+    return mWallActive ? (mWallPlayer ? mWallPlayer->position() * 1000 : 0) : mSlideShow->position() * 1000;
 }
 
 double MprisMediaPlayer2Player::rate() const
 {
-    return 1.0;
+    return mWallActive && mWallPlayer ? mWallPlayer->playbackRate() : 1.0;
 }
 
 void MprisMediaPlayer2Player::setRate(double newRate)
 {
-    Q_UNUSED(newRate);
+    if (!mWallActive || !mWallPlayer || !std::isfinite(newRate))
+        return;
+    if (newRate == 0) {
+        Pause();
+        return;
+    }
+    if (newRate >= minimumRate() && newRate <= maximumRate())
+        mWallPlayer->setPlaybackRate(newRate);
 }
 
 double MprisMediaPlayer2Player::minimumRate() const
 {
-    return MIN_RATE;
+    return mWallActive ? 0.5 : MIN_RATE;
 }
 
 double MprisMediaPlayer2Player::maximumRate() const
 {
-    return MAX_RATE;
+    return mWallActive ? 2.0 : MAX_RATE;
 }
 
 bool MprisMediaPlayer2Player::isShuffle() const
 {
-    return mSlideShow->randomAction()->isChecked();
+    return !mWallActive && mSlideShow->randomAction()->isChecked();
 }
 
 bool MprisMediaPlayer2Player::canSeek() const
 {
-    return false;
+    return mWallActive && mWallPlayer && mWallPlayer->error() == QMediaPlayer::NoError && mWallPlayer->isSeekable() && mWallPlayer->duration() > 0;
 }
 
 bool MprisMediaPlayer2Player::canControl() const
@@ -209,13 +389,27 @@ bool MprisMediaPlayer2Player::canControl() const
 
 void MprisMediaPlayer2Player::Seek(qlonglong offset)
 {
-    Q_UNUSED(offset);
+    if (!canSeek())
+        return;
+    const qint64 delta = offset / 1000;
+    const qint64 current = mWallPlayer->position();
+    // MPRIS says seeks past the end act as Next; this wall has no next track.
+    if (delta > mWallPlayer->duration() - current)
+        return;
+    mExplicitSeek = true;
+    mWallPlayer->setPosition(delta < -current ? 0 : current + delta);
+    mExplicitSeek = false;
+    Q_EMIT Seeked(position());
 }
 
 void MprisMediaPlayer2Player::SetPosition(const QDBusObjectPath &trackId, qlonglong pos)
 {
-    Q_UNUSED(trackId);
-    Q_UNUSED(pos);
+    if (!canSeek() || trackId.path() != wallTrackPath() || pos < 0 || pos > mWallPlayer->duration() * 1000)
+        return;
+    mExplicitSeek = true;
+    mWallPlayer->setPosition(pos / 1000);
+    mExplicitSeek = false;
+    Q_EMIT Seeked(position());
 }
 
 void MprisMediaPlayer2Player::OpenUri(const QString &uri)
@@ -225,6 +419,8 @@ void MprisMediaPlayer2Player::OpenUri(const QString &uri)
 
 void MprisMediaPlayer2Player::onSlideShowStateChanged()
 {
+    if (mWallActive)
+        return;
     if (!updatePlaybackStatus()) {
         return;
     }
@@ -235,6 +431,12 @@ void MprisMediaPlayer2Player::onSlideShowStateChanged()
 
 void MprisMediaPlayer2Player::onCurrentUrlChanged(const QUrl &url)
 {
+    if (mCurrentDocument)
+        disconnect(mCurrentDocument.data(), nullptr, this, nullptr);
+    if (mWallActive) {
+        mCurrentDocument = Document::Ptr();
+        return;
+    }
     if (url.isEmpty()) {
         mCurrentDocument = Document::Ptr();
     } else {
@@ -248,6 +450,8 @@ void MprisMediaPlayer2Player::onCurrentUrlChanged(const QUrl &url)
 
 void MprisMediaPlayer2Player::onMetaInfoUpdated()
 {
+    if (mWallActive)
+        return;
     QVariantMap updatedMetaData;
 
     if (mCurrentDocument) {
@@ -303,7 +507,8 @@ void MprisMediaPlayer2Player::onMetaInfoUpdated()
 
 void MprisMediaPlayer2Player::onRandomActionToggled(bool checked)
 {
-    signalPropertyChange(QStringLiteral("Shuffle"), checked);
+    if (!mWallActive)
+        signalPropertyChange(QStringLiteral("Shuffle"), checked);
 }
 
 void MprisMediaPlayer2Player::onToggleSlideShowActionChanged()
@@ -315,6 +520,8 @@ void MprisMediaPlayer2Player::onToggleSlideShowActionChanged()
 
     mSlideShowEnabled = isEnabled;
 
+    if (mWallActive)
+        return;
     const bool playbackStatusChanged = updatePlaybackStatus();
 
     signalPropertyChange(QStringLiteral("CanPlay"), mSlideShowEnabled);
@@ -334,7 +541,8 @@ void MprisMediaPlayer2Player::onNextActionChanged()
 
     mNextEnabled = isEnabled;
 
-    signalPropertyChange(QStringLiteral("CanGoNext"), mNextEnabled);
+    if (!mWallActive)
+        signalPropertyChange(QStringLiteral("CanGoNext"), mNextEnabled);
 }
 
 void MprisMediaPlayer2Player::onPreviousActionChanged()
@@ -346,7 +554,8 @@ void MprisMediaPlayer2Player::onPreviousActionChanged()
 
     mPreviousEnabled = isEnabled;
 
-    signalPropertyChange(QStringLiteral("CanGoPrevious"), mPreviousEnabled);
+    if (!mWallActive)
+        signalPropertyChange(QStringLiteral("CanGoPrevious"), mPreviousEnabled);
 }
 
 }

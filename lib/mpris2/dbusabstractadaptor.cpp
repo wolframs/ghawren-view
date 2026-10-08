@@ -33,8 +33,17 @@ DBusAbstractAdaptor::DBusAbstractAdaptor(const QString &objectDBusPath, QObject 
     Q_ASSERT(!mObjectPath.isEmpty());
 }
 
+void DBusAbstractAdaptor::setSignalEmissionEnabled(bool enabled)
+{
+    mSignalEmissionEnabled = enabled;
+    if (!enabled)
+        mChangedProperties.clear();
+}
+
 void DBusAbstractAdaptor::signalPropertyChange(const QString &propertyName, const QVariant &value)
 {
+    if (!mSignalEmissionEnabled)
+        return;
     const bool firstChange = mChangedProperties.isEmpty();
 
     mChangedProperties.insert(propertyName, value);
@@ -47,7 +56,7 @@ void DBusAbstractAdaptor::signalPropertyChange(const QString &propertyName, cons
 
 void DBusAbstractAdaptor::emitPropertiesChangeDBusSignal()
 {
-    if (mChangedProperties.isEmpty()) {
+    if (!mSignalEmissionEnabled || mChangedProperties.isEmpty()) {
         return;
     }
 

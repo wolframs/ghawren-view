@@ -4,6 +4,7 @@
 
 - Added a KDE launcher installer that follows the current checkout's latest build.
 - Added numbered, middle-elided pane titles, a single transport row, explicit loading/paused/error states, Retry, media details, and safer seek controls. Audio selection now responds only to the left mouse button.
+- Routed MPRIS/media keys to the chosen wall source, including state, metadata, seeking, speed, and shared volume. Hidden/locked desktop states retain the existing service privacy policy.
 - Started delivery of the [UX review](docs/ux-review/2026-10-08/README.md). Implementation and validation progress is recorded in [DELIVERY.md](docs/ux-review/2026-10-08/DELIVERY.md).
 
 ## 2026-10-08 — independent video wall

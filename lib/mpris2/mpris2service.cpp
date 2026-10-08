@@ -25,7 +25,9 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "mprismediaplayer2player.h"
 #include <slideshow.h>
 // Qt
+#include <QAudioOutput>
 #include <QDBusConnection>
+#include <QMediaPlayer>
 // std
 #include <unistd.h>
 
@@ -46,8 +48,20 @@ Mpris2Service::Mpris2Service(SlideShow *slideShow,
     : QObject(parent)
     , m_fullscreenAction(fullScreenAction)
 {
-    new MprisMediaPlayer2(mediaPlayer2ObjectPath(), fullScreenAction, this);
-    new MprisMediaPlayer2Player(mediaPlayer2ObjectPath(), slideShow, contextManager, toggleSlideShowAction, fullScreenAction, previousAction, nextAction, this);
+    mRootAdaptor = new MprisMediaPlayer2(mediaPlayer2ObjectPath(), fullScreenAction, this);
+    mPlayerAdaptor = new MprisMediaPlayer2Player(mediaPlayer2ObjectPath(),
+                                                 slideShow,
+                                                 contextManager,
+                                                 toggleSlideShowAction,
+                                                 fullScreenAction,
+                                                 previousAction,
+                                                 nextAction,
+                                                 this);
+    mRootAdaptor->setSignalEmissionEnabled(false);
+    mPlayerAdaptor->setSignalEmissionEnabled(false);
+    connect(mPlayerAdaptor, &MprisMediaPlayer2Player::playRequested, this, &Mpris2Service::playRequested);
+    connect(mPlayerAdaptor, &MprisMediaPlayer2Player::pauseRequested, this, &Mpris2Service::pauseRequested);
+    connect(mPlayerAdaptor, &MprisMediaPlayer2Player::volumeRequested, this, &Mpris2Service::volumeRequested);
 
     // To avoid appearing in the media controller on the lock screen,
     // which might be not expected or wanted for Gwenview,
@@ -56,9 +70,8 @@ Mpris2Service::Mpris2Service(SlideShow *slideShow,
     connect(lockScreenWatcher, &LockScreenWatcher::isLockedChanged, this, &Mpris2Service::onLockScreenLockedChanged);
     connect(fullScreenAction, &QAction::toggled, this, &Mpris2Service::onFullScreenActionToggled);
 
-    if (!lockScreenWatcher->isLocked() && fullScreenAction->isChecked()) {
-        registerOnDBus();
-    }
+    mLocked = lockScreenWatcher->isLocked();
+    updateRegistration();
 }
 
 Mpris2Service::~Mpris2Service()
@@ -68,6 +81,8 @@ Mpris2Service::~Mpris2Service()
 
 void Mpris2Service::registerOnDBus()
 {
+    if (!mMpris2ServiceName.isEmpty())
+        return;
     QDBusConnection sessionBus = QDBusConnection::sessionBus();
 
     // try to register MPRIS presentation object
@@ -89,37 +104,64 @@ void Mpris2Service::registerOnDBus()
         if (!serviceRegistered) {
             mMpris2ServiceName.clear();
             sessionBus.unregisterObject(mediaPlayer2ObjectPath());
+        } else {
+            mRootAdaptor->setSignalEmissionEnabled(true);
+            mPlayerAdaptor->setSignalEmissionEnabled(true);
         }
     }
 }
 
 void Mpris2Service::unregisterOnDBus()
 {
-    if (mMpris2ServiceName.isEmpty()) {
+    mRootAdaptor->setSignalEmissionEnabled(false);
+    mPlayerAdaptor->setSignalEmissionEnabled(false);
+    if (mMpris2ServiceName.isEmpty())
         return;
-    }
-
     QDBusConnection sessionBus = QDBusConnection::sessionBus();
     sessionBus.unregisterService(mMpris2ServiceName);
     sessionBus.unregisterObject(mediaPlayer2ObjectPath());
+    mMpris2ServiceName.clear();
 }
 
+void Mpris2Service::setWallPlayer(QMediaPlayer *player, QAudioOutput *audio)
+{
+    if (mWallPlayer == player && mWallAudio == audio)
+        return;
+    disconnect(mWallDestroyedConnection);
+    mWallPlayer = player;
+    mWallAudio = audio;
+    mPlayerAdaptor->setWallPlayer(player, audio);
+    if (player)
+        mWallDestroyedConnection = connect(player, &QObject::destroyed, this, [this] {
+            mWallPlayer = nullptr;
+            updateRegistration();
+        });
+    updateRegistration();
+}
+void Mpris2Service::setWallActive(bool active)
+{
+    if (mWallActive == active)
+        return;
+    mWallActive = active;
+    mPlayerAdaptor->setWallActive(active);
+    updateRegistration();
+}
+void Mpris2Service::updateRegistration()
+{
+    const bool wanted = !mLocked && (mWallActive ? !mWallPlayer.isNull() : m_fullscreenAction->isChecked());
+    if (wanted)
+        registerOnDBus();
+    else
+        unregisterOnDBus();
+}
 void Mpris2Service::onLockScreenLockedChanged(bool isLocked)
 {
-    if (isLocked) {
-        unregisterOnDBus();
-    } else {
-        registerOnDBus();
-    }
+    mLocked = isLocked;
+    updateRegistration();
 }
-
 void Mpris2Service::onFullScreenActionToggled()
 {
-    if (m_fullscreenAction->isChecked()) {
-        registerOnDBus();
-    } else {
-        unregisterOnDBus();
-    }
+    updateRegistration();
 }
 }
 

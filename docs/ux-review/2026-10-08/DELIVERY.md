@@ -31,3 +31,10 @@ The review is a candidate backlog; this file records delivered behavior separate
 - Added coalesced drag seeks, time-based keyboard seeking and unfocused-wheel protection. Native-surface right/middle clicks no longer select sound.
 - Added playback-intent/suspension and asynchronous restoration APIs for the wall controller. Pending restoration respects seek readiness.
 - Validation: app and test targets compile; the first seven real-playback regression cases passed before an outdated Clear-button test stopped the initial run. The updated full suite and native acceptance are still in progress.
+
+### Desktop media control foundation
+
+- Added a library API for selecting the wall's media player and intent-aware commands. The main-window integration follows in the next checkpoint.
+- MPRIS exposes chosen-source metadata, transport, seeking, rate and volume; video navigation does not invoke the slideshow. Source deletion disconnects the old target.
+- Validation on the integrated working tree: **7 MPRIS checks passed** using actual D-Bus requests and generated media in an isolated session. These include source switching, stale track IDs, remote Play during bulk pause, hidden/empty service lifetime, volume/mute and simulated lockscreen notifications.
+- The inherited single-process/multiple-main-window D-Bus object-path limitation remains: the first registered window owns the service.
