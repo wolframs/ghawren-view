@@ -103,6 +103,8 @@ private Q_SLOTS:
     void fullScreenWallHidesBrowserAndIdleControls();
     void doubleClickMaximizesPaneAndEscapeRestoresGrid();
     void playingOnePaneLeavesPausedWallWaiting();
+    void secondEscapeLeavesTheWall();
+    void newSingleVideoPanesLoopByDefault();
 
 private:
     QTemporaryDir mFixtures;
@@ -202,6 +204,8 @@ void VideoWallTest::init()
     KConfigGroup wallConfig(config, QStringLiteral("VideoWall"));
     wallConfig.deleteGroup();
     wallConfig.writeEntry("Volume", 0);
+    // Most cases start from the plain play-once state.
+    wallConfig.writeEntry("LoopNewVideos", false);
     config->sync();
     mWindow = new MainWindow;
     mWindow->resize(1500, 900);
@@ -1720,6 +1724,65 @@ void VideoWallTest::playingOnePaneLeavesPausedWallWaiting()
     QTRY_COMPARE(players[1]->player()->playbackState(), QMediaPlayer::PlayingState);
     QCOMPARE(players[0]->player()->playbackState(), QMediaPlayer::PlayingState);
     QCOMPARE(pause->text(), QStringLiteral("Pause all"));
+}
+
+void VideoWallTest::secondEscapeLeavesTheWall()
+{
+    const auto players = mWall->panes();
+    auto status = mWall->findChild<QWidget *>(QStringLiteral("wallStatus"));
+    auto escapeTimer = mWall->findChild<QTimer *>(QStringLiteral("wallEscapeTimer"));
+    auto video = players[0]->findChild<QVideoWidget *>();
+    QVERIFY(status && escapeTimer && video);
+    const QString hint = QStringLiteral("Press Esc again to return to browsing");
+    escapeTimer->setInterval(200);
+    video->setFocus();
+    QTRY_VERIFY(video->hasFocus());
+
+    // One Escape asks; left alone, the question goes away.
+    QTest::keyClick(video, Qt::Key_Escape);
+    QVERIFY(mWall->isVisible());
+    QCOMPARE(status->property("text").toString(), hint);
+    QCOMPARE(players[0]->player()->playbackState(), QMediaPlayer::PlayingState);
+    QTRY_VERIFY(status->property("text").toString() != hint);
+    QTest::keyClick(video, Qt::Key_Escape);
+    QVERIFY(mWall->isVisible());
+    QCOMPARE(status->property("text").toString(), hint);
+
+    // A second Escape while it shows returns to Browse.
+    QTest::keyClick(video, Qt::Key_Escape);
+    QTRY_VERIFY(!mWall->isVisible());
+    QVERIFY(mWindow->findChild<BrowseMainPage *>()->isVisible());
+    QCOMPARE(mWall->panes(), players);
+}
+
+void VideoWallTest::newSingleVideoPanesLoopByDefault()
+{
+    // A fresh configuration loops; init() switched it off for the other cases.
+    QVERIFY(KConfigGroup(KSharedConfig::openConfig(), QStringLiteral("VideoWall")).readEntry("LoopNewVideos", true) == false);
+    auto loopNew = mWall->findChild<QAction *>(QStringLiteral("wallLoopNewVideosAction"));
+    QVERIFY(loopNew && loopNew->isCheckable() && !loopNew->isChecked());
+    QCOMPARE(mWall->panes().first()->repeatMode(), VideoPane::NoRepeat);
+    loopNew->setChecked(true);
+    QVERIFY(KConfigGroup(KSharedConfig::openConfig(), QStringLiteral("VideoWall")).readEntry("LoopNewVideos", false));
+    mWall->addUrls({mUrls[0]});
+    VideoPane *looping = mWall->panes().last();
+    looping->audioOutput()->setVolume(0);
+    QCOMPARE(looping->repeatMode(), VideoPane::RepeatOne);
+    QVERIFY(looping->findChild<QToolButton *>(QStringLiteral("loopButton"))->isChecked());
+    // Existing panes keep what they had; playlists still play through once.
+    QCOMPARE(mWall->panes().first()->repeatMode(), VideoPane::NoRepeat);
+    mWall->addPlaylist(mUrls);
+    QCOMPARE(mWall->panes().last()->repeatMode(), VideoPane::NoRepeat);
+    mWall->panes().last()->audioOutput()->setVolume(0);
+    // Queueing behind a looping video turns the loop into a repeating list.
+    QSignalSpy sources(looping->player(), &QMediaPlayer::sourceChanged);
+    looping->appendUrls({mUrls[1]});
+    QCOMPARE(looping->repeatMode(), VideoPane::RepeatPlaylist);
+    QVERIFY(looping->canGoNext());
+    QCOMPARE(sources.count(), 0);
+    loopNew->setChecked(false);
+    mWall->addUrls({mUrls[1]});
+    QCOMPARE(mWall->panes().last()->repeatMode(), VideoPane::NoRepeat);
 }
 
 QTEST_MAIN(VideoWallTest)

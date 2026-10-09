@@ -494,6 +494,12 @@ void VideoPane::insertUrls(int position, const QList<QUrl> &urls)
         return;
     position = qBound(0, position, int(mPlaylist.size()));
     const int added = urls.size();
+    // A looping single video would never reach what is queued behind it:
+    // carry the wish to keep playing over to the playlist.
+    if (mPlaylist.size() == 1 && mRepeatMode == RepeatOne) {
+        mRepeatMode = RepeatPlaylist;
+        mPlayer->setLoops(1);
+    }
     for (int offset = 0; offset < added; ++offset)
         mPlaylist.insert(position + offset, urls.at(offset));
     // The playing entry keeps playing; only its number can change.

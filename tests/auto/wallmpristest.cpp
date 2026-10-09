@@ -143,6 +143,8 @@ void WallMprisTest::init()
     KConfigGroup wall(config, QStringLiteral("VideoWall"));
     wall.deleteGroup();
     wall.writeEntry("Volume", 0);
+    // Most cases start from the plain play-once state.
+    wall.writeEntry("LoopNewVideos", false);
     config->sync();
     mWindow = new MainWindow;
     mWindow->resize(1100, 750);

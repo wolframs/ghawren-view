@@ -21,7 +21,7 @@ Open videos directly into the wall:
 - Select videos and click **Add selected**, press **Ctrl+Enter**, or double-click a video to create separate panes.
 - Drag a selection into empty wall space to create **one playlist pane**. Drop onto an existing pane to **append** without interrupting it, even when all six panes are occupied.
 - **Add selected ▾** in the wall header also offers **New playlist from selected videos** and **Append selected videos to chosen pane**.
-- Every pane carries its own transport bar: previous / play / next, timeline, and three toggles — **Loop** this video, **Repeat** the playlist, **Shuffle** the playlist. Loop and Repeat exclude each other; Shuffle combines with either, plays each video once per round and keeps the video that is playing. New playlists play through once by default.
+- Every pane carries its own transport bar: previous / play / next, timeline, and three toggles — **Loop** this video, **Repeat** the playlist, **Shuffle** the playlist. Loop and Repeat exclude each other; Shuffle combines with either, plays each video once per round and keeps the video that is playing. New playlists play through once by default. A video added as its own pane starts with **Loop** on; switch that off under **More ⋮ → Loop videos added as their own pane**. Queueing more videos behind a looping one turns the loop into **Repeat**.
 - The **playlist button** (list icon, `1/N` once a pane has several videos) opens a resizable, searchable playlist window with the same toggles. **Drag rows to reorder**, or use the arrow buttons / **Alt+Up** / **Alt+Down**; **drop videos from the browser** at the position you want; **Delete** removes the selection. Track selection and navigation preserve paused state; a failed track stays visible for Retry or Next.
 - Single-click selects queue entries; double-click, Enter or **Switch to selected** changes tracks. **Show current** clears the filter and reveals the current entry. The playlist stays open across track changes; **Ctrl+F** focuses its search and **Escape** closes it.
 - Playlist order, current track, repeat mode, shuffle and position survive Undo and paused session recovery. Browser badges include queued videos, not just the current track.
@@ -31,7 +31,7 @@ Open videos directly into the wall:
 - **Double-click** a video, press **F**, or use the pane's maximize button to show that pane alone; repeat or press **Escape** for the grid.
 - The same file can be added more than once and played at different positions.
 - **Pause all** and **Resume wall** preserve individual pause intent. Pressing play on one pane of a paused wall starts just that pane. Closing, clearing, or replacing panes offers single-level **Undo** and releases removed players immediately. Each new removal/replacement replaces the previous Undo snapshot.
-- Browsing another directory keeps playback. Leaving wall mode pauses it; returning offers explicit **Resume wall**.
+- Browsing another directory keeps playback. Leaving wall mode pauses it; returning offers explicit **Resume wall**. **Escape** leaves the wall only when pressed twice within three seconds; the first press shows the hint in the header.
 - **Videos only** keeps folders available, and **Find filename** focuses Gwenview's existing name filter. Browser membership badges show pane numbers.
 - **Focus view** maximizes the chosen pane and goes fullscreen in one step. It restores the previous browser, layout, and fullscreen state when exited.
 - Desktop media keys/MPRIS control the chosen sound source; they do not advance the slideshow while in wall mode.
@@ -90,7 +90,7 @@ Click a video (or press `Ctrl+Alt+N`) to give that pane the keyboard. These plai
 | `Q` | Open the playlist |
 | `M` | Listen to this pane |
 | `F` / `Enter` / double-click | Maximize the pane, or return to the grid |
-| `Escape` | Leave fullscreen, then leave a maximized pane |
+| `Escape` | Leave fullscreen, then leave a maximized pane; twice to return to Browse |
 
 The button tooltips name the same keys. The chord commands above target the chosen **audio source**, independent of keyboard focus. Use `Alt+1` … `Alt+6` to choose it first. Desktop media Next/Previous and repeat controls use that same pane. Queue buttons and menus act on their own pane without changing the sound source.
 

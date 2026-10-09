@@ -138,6 +138,7 @@ VideoWallPage::VideoWallPage(QWidget *parent)
     , mNoticeTimer(new QTimer(this))
     , mSaveTimer(new QTimer(this))
     , mChromeTimer(new QTimer(this))
+    , mEscapeTimer(new QTimer(this))
 {
     setObjectName(QStringLiteral("videoWallPage"));
     setAcceptDrops(true);
@@ -180,6 +181,7 @@ VideoWallPage::VideoWallPage(QWidget *parent)
     mMuted = config.readEntry("Muted", false);
     mBrowserVisible = config.readEntry("BrowserVisible", true);
     mAutoHide = config.readEntry("AutoHideControls", false);
+    mLoopNewVideos = config.readEntry("LoopNewVideos", true);
     auto layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->addWidget(mSplitter);
@@ -263,6 +265,17 @@ VideoWallPage::VideoWallPage(QWidget *parent)
     autoHideAction->setCheckable(true);
     autoHideAction->setChecked(mAutoHide);
     connect(autoHideAction, &QAction::toggled, this, &VideoWallPage::setAutoHideControls);
+    auto loopNewAction = menu->addAction(i18n("Loop videos added as their own pane"));
+    loopNewAction->setObjectName(QStringLiteral("wallLoopNewVideosAction"));
+    loopNewAction->setToolTip(i18n("New single-video panes start with Loop on. Playlists still play through once."));
+    loopNewAction->setCheckable(true);
+    loopNewAction->setChecked(mLoopNewVideos);
+    connect(loopNewAction, &QAction::toggled, this, [this](bool loop) {
+        mLoopNewVideos = loop;
+        KConfigGroup c(KSharedConfig::openConfig(), QStringLiteral("VideoWall"));
+        c.writeEntry("LoopNewVideos", loop);
+    });
+    menu->setToolTipsVisible(true);
     more->setMenu(menu);
     more->setPopupMode(QToolButton::InstantPopup);
     header->addWidget(more);
@@ -277,6 +290,15 @@ VideoWallPage::VideoWallPage(QWidget *parent)
     mChromeTimer->setSingleShot(true);
     mChromeTimer->setInterval(2500);
     connect(mChromeTimer, &QTimer::timeout, this, &VideoWallPage::hideChromeIfIdle);
+    // The window in which a second Escape leaves the wall.
+    mEscapeTimer->setObjectName(QStringLiteral("wallEscapeTimer"));
+    mEscapeTimer->setSingleShot(true);
+    mEscapeTimer->setInterval(3000);
+    connect(mEscapeTimer, &QTimer::timeout, this, [this] {
+        mNoticeTimer->stop();
+        mNoticeText.clear();
+        updateStatus();
+    });
     auto vacantLayout = new QVBoxLayout(mVacant);
     auto hint = new QLabel(i18n("Drop videos here to play them as one playlist\nDrop onto a pane to add to its playlist. Add selected gives each video its own pane."), mVacant);
     hint->setAlignment(Qt::AlignCenter);
@@ -550,6 +572,8 @@ void VideoWallPage::addUrls(const QList<QUrl> &urls)
             continue;
         }
         auto pane = createPane(url, true);
+        if (mLoopNewVideos)
+            pane->setRepeatMode(VideoPane::RepeatOne);
         ++added;
         if (!mAudioPane)
             selectAudio(pane, false);
@@ -1060,6 +1084,8 @@ void VideoWallPage::showPaneMenu(VideoPane *pane, const QPoint &point)
         target->stop();
         delete target.data();
         auto replacement = createPane(replacementUrl, old.playing);
+        if (mLoopNewVideos)
+            replacement->setRepeatMode(VideoPane::RepeatOne);
         mPanes.removeOne(replacement);
         mPanes.insert(index, replacement);
         mUndoReplacement = replacement;
@@ -1312,7 +1338,22 @@ bool VideoWallPage::eventFilter(QObject *watched, QEvent *event)
             event->accept();
             return true;
         }
-        break;
+        // Leaving the wall pauses it, so one stray Escape only asks.
+        // An unaccepted override climbs the parent chain; decide once, at the
+        // focused widget, and let the rest of that climb pass.
+        if (!mActive || (QApplication::focusWidget() && widget != QApplication::focusWidget()))
+            break;
+        if (mEscapeTimer->isActive() && !key->isAutoRepeat()) {
+            mEscapeTimer->stop();
+            mNoticeText.clear();
+            break;
+        }
+        if (!key->isAutoRepeat()) {
+            notice(i18n("Press Esc again to return to browsing"));
+            mEscapeTimer->start();
+        }
+        event->accept();
+        return true;
     }
     default:
         break;

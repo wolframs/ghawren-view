@@ -11,7 +11,9 @@
 - Play on one pane of a paused wall starts that pane instead of only changing what Resume will do.
 - Wall icons are tinted with the palette's text colour; they were near-invisible with a dark widget theme over a light icon theme.
 - Fixed: Delete pressed in a playlist window or on a pane could reach the browser's delete-file command, because tool windows share their parent's shortcuts.
-- Verified: 44 wall checks, 8 MPRIS checks and 9 selected native Wayland checks passed (including setup/cleanup). [Screenshots](docs/ux-review/2026-10-09/).
+- Escape no longer drops out of the wall on one press: the first shows "Press Esc again to return to browsing" for three seconds.
+- Videos added as their own pane loop by default, with a switch in the wall's More menu. Queueing behind a looping video turns the loop into Repeat so the queue is reached.
+- Verified: 46 wall checks, 8 MPRIS checks and 9 selected native Wayland checks passed (including setup/cleanup). [Screenshots](docs/ux-review/2026-10-09/).
 
 ## 2026-10-08 — playlists that scale beyond a few videos
 

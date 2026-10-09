@@ -157,6 +157,7 @@ private:
     QTimer *mNoticeTimer;
     QTimer *mSaveTimer;
     QTimer *mChromeTimer;
+    QTimer *mEscapeTimer;
     QString mStatusText;
     QString mNoticeText;
     QPoint mLastPointer;
@@ -180,6 +181,7 @@ private:
     bool mImmersive = false;
     bool mAutoHide = false;
     bool mChromeHidden = false;
+    bool mLoopNewVideos = true;
     quint64 mAudioRevision = 0;
     quint64 mUndoAudioRevision = 0;
 };
