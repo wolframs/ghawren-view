@@ -140,8 +140,13 @@ void MprisMediaPlayer2Player::setWallPlayer(QMediaPlayer *player, QAudioOutput *
     }
     updateWallProperties();
 }
-void MprisMediaPlayer2Player::setWallPlaylistState(bool next, bool previous, const QString &mode)
+void MprisMediaPlayer2Player::setWallPlaylistState(bool next, bool previous, const QString &mode, bool shuffle)
 {
+    if (mWallShuffle != shuffle) {
+        mWallShuffle = shuffle;
+        if (mWallActive)
+            signalPropertyChange(QStringLiteral("Shuffle"), isShuffle());
+    }
     if (mWallNext == next && mWallPrevious == previous && mWallLoopStatus == mode)
         return;
     mWallNext = next;
@@ -354,6 +359,8 @@ void MprisMediaPlayer2Player::setShuffle(bool isShuffle)
 {
     if (!mWallActive)
         mSlideShow->randomAction()->setChecked(isShuffle);
+    else if (mWallPlayer)
+        Q_EMIT shuffleRequested(isShuffle);
 }
 
 QVariantMap MprisMediaPlayer2Player::metadata() const
@@ -409,7 +416,7 @@ double MprisMediaPlayer2Player::maximumRate() const
 
 bool MprisMediaPlayer2Player::isShuffle() const
 {
-    return !mWallActive && mSlideShow->randomAction()->isChecked();
+    return mWallActive ? mWallShuffle : mSlideShow->randomAction()->isChecked();
 }
 
 bool MprisMediaPlayer2Player::canSeek() const

@@ -222,6 +222,7 @@ struct MainWindow::Private {
     QAction *mWallFocusAction = nullptr;
     bool mFocusPreviousFullScreen = false;
     bool mFocusPreviousBrowser = true;
+    bool mWallFullScreenHidBrowser = false;
     QPointer<VideoPane> mFocusPreviousPane;
     QAction *mGoUpAction = nullptr;
     QAction *mGoToPreviousAction = nullptr;
@@ -530,6 +531,7 @@ struct MainWindow::Private {
         connect(playlistAdd, &QAction::triggered, q, [this, selectedPlaylistUrls] {
             mVideoWallPage->addPlaylist(selectedPlaylistUrls());
         });
+        mVideoWallPage->setAction(QStringLiteral("wall_playlist_add"), playlistAdd);
         auto playlistAppend = wallCommand(QStringLiteral("wall_playlist_append"),
                                           i18n("Append selected videos to chosen pane"),
                                           QStringLiteral("list-add"),
@@ -537,6 +539,7 @@ struct MainWindow::Private {
         connect(playlistAppend, &QAction::triggered, q, [this, selectedPlaylistUrls] {
             mVideoWallPage->appendToPane(mVideoWallPage->audioPane(), selectedPlaylistUrls());
         });
+        mVideoWallPage->setAction(QStringLiteral("wall_playlist_append"), playlistAppend);
         for (const auto &definition : QList<QStringList>{{QStringLiteral("wall_playlist_play_pause"),
                                                           i18n("Play or pause chosen pane"),
                                                           QStringLiteral("media-playback-start"),
@@ -553,6 +556,10 @@ struct MainWindow::Private {
                                                           i18n("Cycle repeat mode in chosen pane"),
                                                           QStringLiteral("media-playlist-repeat"),
                                                           QStringLiteral("Ctrl+Alt+R")},
+                                                         {QStringLiteral("wall_playlist_shuffle"),
+                                                          i18n("Shuffle chosen pane's playlist"),
+                                                          QStringLiteral("media-playlist-shuffle"),
+                                                          QStringLiteral("Ctrl+Alt+S")},
                                                          {QStringLiteral("wall_playlist_show"),
                                                           i18n("Show chosen pane playlist"),
                                                           QStringLiteral("view-media-playlist"),
@@ -571,6 +578,8 @@ struct MainWindow::Private {
                     pane->nextTrack();
                 else if (key == QStringLiteral("wall_playlist_repeat"))
                     pane->cycleRepeatMode();
+                else if (key == QStringLiteral("wall_playlist_shuffle"))
+                    pane->setShuffle(!pane->shuffle());
                 else
                     pane->showPlaylist();
             });
@@ -686,6 +695,9 @@ struct MainWindow::Private {
         actionCollection->setDefaultShortcuts(mFullScreenAction, shortcuts);
 
         connect(mViewMainPage, &ViewMainPage::toggleFullScreenRequested, mFullScreenAction, &QAction::trigger);
+        // The wall's header carries the same fullscreen switch as the window.
+        mVideoWallPage->setAction(QStringLiteral("fullscreen"), mFullScreenAction);
+        connect(mVideoWallPage, &VideoWallPage::exitFullScreenRequested, q, &MainWindow::leaveFullScreen);
 
         QAction *leaveFullScreenAction = view->addAction("leave_fullscreen", q, SLOT(leaveFullScreen()));
         leaveFullScreenAction->setIcon(QIcon::fromTheme(QStringLiteral("view-restore")));
@@ -1061,6 +1073,23 @@ struct MainWindow::Private {
         setActionEnabled("view_toggle_spotlightmode", enabled);
     }
 
+    // A fullscreen wall is for watching: the browser steps aside and the
+    // wall hides its controls until the pointer moves.
+    void applyWallFullScreen(bool fullScreen)
+    {
+        const bool wall = mCurrentMainPageId == VideoWallPageId;
+        if (fullScreen && wall) {
+            if (mVideoWallPage->browserVisible() && !mWallFullScreenHidBrowser) {
+                mWallFullScreenHidBrowser = true;
+                mVideoWallPage->setBrowserVisible(false);
+            }
+        } else if (mWallFullScreenHidBrowser) {
+            mWallFullScreenHidBrowser = false;
+            mVideoWallPage->setBrowserVisible(true);
+        }
+        mVideoWallPage->setImmersive(fullScreen && wall);
+    }
+
     void updateWallMedia()
     {
 #ifdef HAVE_QTDBUS
@@ -1072,7 +1101,8 @@ struct MainWindow::Private {
                                              pane && pane->canGoPrevious(),
                                              !pane || pane->repeatMode() == VideoPane::NoRepeat ? QStringLiteral("None")
                                                  : pane->repeatMode() == VideoPane::RepeatOne   ? QStringLiteral("Track")
-                                                                                                : QStringLiteral("Playlist"));
+                                                                                                : QStringLiteral("Playlist"),
+                                             pane && pane->shuffle());
         mMpris2Service->setWallActive(mCurrentMainPageId == VideoWallPageId);
 #endif
     }
@@ -1143,6 +1173,7 @@ struct MainWindow::Private {
                                    QStringLiteral("wall_playlist_previous"),
                                    QStringLiteral("wall_playlist_next"),
                                    QStringLiteral("wall_playlist_repeat"),
+                                   QStringLiteral("wall_playlist_shuffle"),
                                    QStringLiteral("wall_playlist_show")}) {
             if (auto command = actionCollection->action(key)) {
                 bool available = sourcePane != nullptr;
@@ -1470,6 +1501,10 @@ MainWindow::MainWindow()
                                     : mode == QStringLiteral("Playlist") ? VideoPane::RepeatPlaylist
                                                                          : VideoPane::NoRepeat);
     });
+    connect(d->mMpris2Service, &Mpris2Service::shuffleRequested, d->mVideoWallPage, [this](bool shuffle) {
+        if (auto pane = d->mVideoWallPage->audioPane())
+            pane->setShuffle(shuffle);
+    });
     d->updateWallMedia();
 #endif
 
@@ -1563,6 +1598,9 @@ void MainWindow::setActiveViewModeAction(QAction *action)
     if (action != d->mWallAction && d->mWallFocusAction->isChecked())
         d->mWallFocusAction->setChecked(false);
     if (action != d->mWallAction && d->mBrowseMainPage->parentWidget() != d->mViewStackedWidget) {
+        // Give the browser back before it returns to its own page.
+        d->mCurrentMainPageId = action == d->mViewAction ? ViewMainPageId : BrowseMainPageId;
+        d->applyWallFullScreen(isFullScreen());
         d->mVideoWallPage->pauseForHiddenMode();
         d->mVideoWallPage->detachBrowser();
         d->mBrowseMainPage->setParent(d->mViewStackedWidget);
@@ -1577,6 +1615,7 @@ void MainWindow::setActiveViewModeAction(QAction *action)
             d->mVideoWallPage->attachBrowser(d->mBrowseMainPage);
         }
         d->mViewStackedWidget->setCurrentWidget(d->mVideoWallPage);
+        d->mVideoWallPage->setImmersive(isFullScreen());
         setCaption(d->mUrlNavigator->locationUrl().toDisplayString(QUrl::PreferLocalFile));
     } else if (action == d->mViewAction) {
         d->mCurrentMainPageId = ViewMainPageId;
@@ -2163,6 +2202,8 @@ void MainWindow::toggleFullScreen(bool checked)
 
     toggleSideBar(d->sideBarVisibility());
     toggleStatusBar(d->statusBarVisibility());
+
+    d->applyWallFullScreen(checked);
 
     setUpdatesEnabled(true);
     d->autoAssignThumbnailProvider();

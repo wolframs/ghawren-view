@@ -53,7 +53,7 @@ public:
     ~Mpris2Service() override;
     void setWallPlayer(QMediaPlayer *player, QAudioOutput *audio);
     void setWallActive(bool active);
-    void setWallPlaylistState(bool next, bool previous, const QString &loopStatus);
+    void setWallPlaylistState(bool next, bool previous, const QString &loopStatus, bool shuffle = false);
 Q_SIGNALS:
     void playRequested();
     void pauseRequested();
@@ -61,6 +61,7 @@ Q_SIGNALS:
     void nextRequested();
     void previousRequested();
     void loopStatusRequested(const QString &mode);
+    void shuffleRequested(bool shuffle);
 
 private:
     void updateRegistration();

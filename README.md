@@ -20,16 +20,20 @@ Open videos directly into the wall:
 - Browse folders on the left while up to six video panes play on the right.
 - Select videos and click **Add selected**, press **Ctrl+Enter**, or double-click a video to create separate panes.
 - Drag a selection into empty wall space to create **one playlist pane**. Drop onto an existing pane to **append** without interrupting it, even when all six panes are occupied.
-- Each pane’s **1/N playlist button** opens a resizable, searchable playlist window with a scrolling list, previous/next, batch removal, and three repeat modes: **Don’t loop**, **Loop current video**, and **Loop playlist**. New playlists play through once by default. Track selection and navigation preserve paused state; a failed track stays visible for Retry or Next.
+- **Add selected ▾** in the wall header also offers **New playlist from selected videos** and **Append selected videos to chosen pane**.
+- Every pane carries its own transport bar: previous / play / next, timeline, and three toggles — **Loop** this video, **Repeat** the playlist, **Shuffle** the playlist. Loop and Repeat exclude each other; Shuffle combines with either, plays each video once per round and keeps the video that is playing. New playlists play through once by default.
+- The **playlist button** (list icon, `1/N` once a pane has several videos) opens a resizable, searchable playlist window with the same toggles. **Drag rows to reorder**, or use the arrow buttons / **Alt+Up** / **Alt+Down**; **drop videos from the browser** at the position you want; **Delete** removes the selection. Track selection and navigation preserve paused state; a failed track stays visible for Retry or Next.
 - Single-click selects queue entries; double-click, Enter or **Switch to selected** changes tracks. **Show current** clears the filter and reveals the current entry. The playlist stays open across track changes; **Ctrl+F** focuses its search and **Escape** closes it.
-- Playlist order, current track, repeat mode and position survive Undo and paused session recovery. Browser badges include queued videos, not just the current track.
-- Each pane has its own play/pause button and timeline. Playback, seek position, loop, speed, and Fit/Fill are per pane.
-- Click **Listen** or left-click a video's surface to choose its sound. Other panes stay muted; the wall can also be muted or have its volume changed.
+- Playlist order, current track, repeat mode, shuffle and position survive Undo and paused session recovery. Browser badges include queued videos, not just the current track.
+- Playback, seek position, loop/repeat/shuffle, speed, and Fit/Fill are per pane. The pane's **⋮** button opens the same menu as a right-click: speed, fill, move, replace, show in browser.
+- Click the **speaker** button or left-click a video's surface to choose its sound. Other panes stay muted; the wall can also be muted or have its volume changed.
+- Panes sit edge to edge, separated only by their 2-pixel borders. **Fullscreen** (header button or **F11**) hides the browser and gives the screen to the wall; the header and pane controls appear while the mouse moves and leave after a few seconds. **Escape** returns. **More ⋮ → Hide pane controls until the mouse moves** applies the same behaviour to the windowed wall.
+- **Double-click** a video, press **F**, or use the pane's maximize button to show that pane alone; repeat or press **Escape** for the grid.
 - The same file can be added more than once and played at different positions.
-- **Pause all** and **Resume wall** preserve individual pause intent. Closing, clearing, or replacing panes offers single-level **Undo** and releases removed players immediately. Each new removal/replacement replaces the previous Undo snapshot.
+- **Pause all** and **Resume wall** preserve individual pause intent. Pressing play on one pane of a paused wall starts just that pane. Closing, clearing, or replacing panes offers single-level **Undo** and releases removed players immediately. Each new removal/replacement replaces the previous Undo snapshot.
 - Browsing another directory keeps playback. Leaving wall mode pauses it; returning offers explicit **Resume wall**.
 - **Videos only** keeps folders available, and **Find filename** focuses Gwenview's existing name filter. Browser membership badges show pane numbers.
-- Use **Enlarge chosen pane** or **Focus view** for temporary viewing space. Focus view restores the previous browser, layout, and fullscreen state when exited.
+- **Focus view** maximizes the chosen pane and goes fullscreen in one step. It restores the previous browser, layout, and fullscreen state when exited.
 - Desktop media keys/MPRIS control the chosen sound source; they do not advance the slideshow while in wall mode.
 - **View** opens images with Gwenview's normal viewing and editing tools. **Ctrl+Shift+W** returns to the wall.
 
@@ -67,12 +71,32 @@ Configure these commands in the app’s **Settings → Configure Keyboard Shortc
 | `Ctrl+Alt+L` | Append selected videos to the chosen audio pane |
 | `Ctrl+Alt+Space` | Play or pause the chosen audio pane |
 | `Ctrl+Alt+Left` / `Ctrl+Alt+Right` | Previous / next track in the chosen audio pane |
-| `Ctrl+Alt+R` | Cycle Don’t loop → Loop current video → Loop playlist |
+| `Ctrl+Alt+R` | Cycle Don’t loop → Loop current video → Repeat playlist |
+| `Ctrl+Alt+S` | Shuffle the chosen audio pane’s playlist on or off |
+| `F11` | Fullscreen wall with auto-hiding controls |
 | `Ctrl+Alt+Q` | Open the chosen audio pane’s playlist |
 
-Playlist commands target the chosen **audio source**, independent of keyboard focus. Use `Alt+1` … `Alt+6` to choose it first. Desktop media Next/Previous and repeat controls use that same pane. Queue buttons and menus act on their own pane without changing the sound source.
+Click a video (or press `Ctrl+Alt+N`) to give that pane the keyboard. These plain keys then act on it alone and are fixed:
 
-The wall's gaps and pane borders paint with opaque theme colours, avoiding reliance on translucent parent painting around Qt's native video surfaces. The rest of the interface continues to use the desktop's widget style.
+| Key | Action on the focused pane |
+| --- | --- |
+| `Space` / `K` | Play or pause |
+| `Left` / `Right` | Seek 5 seconds |
+| `Home` | Back to the start |
+| `L` | Loop this video |
+| `R` | Repeat the playlist |
+| `S` | Shuffle the playlist |
+| `N` / `P` | Next / previous video |
+| `Q` | Open the playlist |
+| `M` | Listen to this pane |
+| `F` / `Enter` / double-click | Maximize the pane, or return to the grid |
+| `Escape` | Leave fullscreen, then leave a maximized pane |
+
+The button tooltips name the same keys. The chord commands above target the chosen **audio source**, independent of keyboard focus. Use `Alt+1` … `Alt+6` to choose it first. Desktop media Next/Previous and repeat controls use that same pane. Queue buttons and menus act on their own pane without changing the sound source.
+
+The wall's pane borders paint with opaque theme colours, avoiding reliance on translucent parent painting around Qt's native video surfaces. Wall icons are drawn in the palette's text colour, so they stay legible when the icon theme and the widget theme disagree about light and dark. The rest of the interface continues to use the desktop's widget style.
+
+`Delete` typed on a pane or in a playlist window never reaches the browser's file-deletion command.
 
 ## Build locally
 
@@ -96,7 +120,7 @@ Run the separate MPRIS integration target when QtDBus is available:
 ./scripts/test-wall-mpris.sh
 ```
 
-The Qt integration tests generate real media with FFmpeg and check decoded frames, simultaneous independent playback, pause intent, seek input, audio routing and mute, filter/navigation behavior, retry, Undo and session recovery, and temporary layout changes. A painting regression checks opaque backgrounds and selected-pane borders using a translucent palette during playback and hover. Playlist checks cover real track endings in all repeat modes, duplicate entries, grouped drops and full-wall append, paused navigation, shortcuts, Undo and recovery. The MPRIS suite checks remote playback, playlist navigation/repeat, stale track IDs, seek, metadata, volume and service lifecycle. Test audio volume is zero.
+The Qt integration tests generate real media with FFmpeg and check decoded frames, simultaneous independent playback, pause intent, seek input, audio routing and mute, filter/navigation behavior, retry, Undo and session recovery, temporary layout changes, the fullscreen wall's idle-hidden controls and Escape handling. A painting regression checks opaque backgrounds and selected-pane borders using a translucent palette during playback and hover. Playlist checks cover real track endings in all repeat modes, shuffle rounds, reordering and insertion, duplicate entries, grouped drops and full-wall append, paused navigation, shortcuts, Undo and recovery. The MPRIS suite checks remote playback, playlist navigation/repeat, stale track IDs, seek, metadata, volume and service lifecycle. Test audio volume is zero.
 
 The video-wall script runs in an isolated Xvfb display and D-Bus session with its own settings. The rendered window screenshot is saved to `build/acceptance/video-wall.png`; logs are in `build/video-wall-tests.txt` and `build/video-wall-tests-runtime.log`.
 
@@ -106,7 +130,7 @@ Reproduce rendered UI states with synthetic media:
 ./scripts/capture-video-wall.sh
 ```
 
-The capture helper uses isolated settings and writes fifteen screenshots plus its validation log to `build/acceptance/ux`. `QT_STYLE_OVERRIDE` and `QT_SCALE_FACTOR` can select a style and scaling; copy any custom theme configuration into `build/capture-state/config` first. The checked-in [implementation screenshots](docs/ux-review/2026-10-08/implementation-screenshots/) use Layan/Kvantum at 125%.
+The capture helper uses isolated settings and writes seventeen screenshots plus its validation log to `build/acceptance/ux`. `QT_STYLE_OVERRIDE` and `QT_SCALE_FACTOR` can select a style and scaling; copy any custom theme configuration into `build/capture-state/config` first. The checked-in [implementation screenshots](docs/ux-review/2026-10-08/implementation-screenshots/) use Layan/Kvantum at 125%.
 
 The original Gwenview documentation and license notices are retained. This fork remains GPL-2.0-or-later.
 

@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <!DOCTYPE gui SYSTEM "kpartgui.dtd">
-<gui name="ghawren-view" version="74">
+<gui name="ghawren-view" version="75">
 
 <MenuBar>
     <Menu name="file" >
@@ -31,6 +31,7 @@
             <Action name="wall_playlist_previous" />
             <Action name="wall_playlist_next" />
             <Action name="wall_playlist_repeat" />
+            <Action name="wall_playlist_shuffle" />
             <Action name="wall_playlist_show" />
             <Separator/>
             <Action name="wall_pause_all" />

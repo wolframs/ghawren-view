@@ -71,7 +71,7 @@ public:
     ~MprisMediaPlayer2Player() override;
     void setWallPlayer(QMediaPlayer *player, QAudioOutput *audio);
     void setWallActive(bool active);
-    void setWallPlaylistState(bool next, bool previous, const QString &loopStatus);
+    void setWallPlaylistState(bool next, bool previous, const QString &loopStatus, bool shuffle = false);
 
 public Q_SLOTS: // D-Bus API
     void Next();
@@ -92,6 +92,7 @@ Q_SIGNALS: // D-Bus API
     void nextRequested();
     void previousRequested();
     void loopStatusRequested(const QString &mode);
+    void shuffleRequested(bool shuffle);
 
 private:
     QString playbackStatus() const;
@@ -134,6 +135,7 @@ private:
     bool mWallActive = false;
     bool mWallNext = false, mWallPrevious = false;
     QString mWallLoopStatus = QStringLiteral("None");
+    bool mWallShuffle = false;
     QPointer<QMediaPlayer> mWallPlayer;
     QPointer<QAudioOutput> mWallAudio;
     QList<QMetaObject::Connection> mWallConnections;

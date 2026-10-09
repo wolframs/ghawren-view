@@ -1,5 +1,18 @@
 # Ghawren View changelog
 
+## 2026-10-09 — visible pane controls, shuffle, edge-to-edge fullscreen
+
+- Every pane now shows Loop, Repeat and Shuffle as three toggle buttons beside its timeline, with previous/next, a maximize button and a menu button for what used to be right-click only. Tooltips name the keys.
+- Added shuffle per pane: each video once per round, the playing video kept, new videos joining the rest of the round, a fresh order when Repeat wraps. It survives Undo and session recovery and is exposed to desktop media controls.
+- A focused pane takes plain keys: Space, arrows, L, R, S, N, P, Q, M, F. `Ctrl+Alt+S` shuffles the chosen audio pane.
+- The playlist window reorders by drag, arrow buttons or Alt+Up/Down, accepts videos dropped from the browser at a position, and removes with Delete. Its repeat drop-down became the same three toggles.
+- Panes sit edge to edge; the notice row merged into the header. Fullscreen (header button or F11) hides the browser, and the header and pane controls leave after a few seconds without pointer movement. Escape leaves fullscreen, then a maximized pane. Double-click maximizes a pane.
+- Add selected gained a drop-down for creating a playlist pane or appending to the chosen pane.
+- Play on one pane of a paused wall starts that pane instead of only changing what Resume will do.
+- Wall icons are tinted with the palette's text colour; they were near-invisible with a dark widget theme over a light icon theme.
+- Fixed: Delete pressed in a playlist window or on a pane could reach the browser's delete-file command, because tool windows share their parent's shortcuts.
+- Verified: 44 wall checks, 8 MPRIS checks and 9 selected native Wayland checks passed (including setup/cleanup). [Screenshots](docs/ux-review/2026-10-09/).
+
 ## 2026-10-08 — playlists that scale beyond a few videos
 
 - Replaced the track-per-menu-action popup with a bounded, resizable, nonmodal playlist window. Large queues scroll in a list instead of expanding the menu across the screen.

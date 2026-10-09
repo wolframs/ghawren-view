@@ -97,6 +97,12 @@ private Q_SLOTS:
     void playlistShortcutsTargetChosenSource();
     void playlistPanelEditsPreservePausedIntentAndCloseUndo();
     void largePlaylistPanelStaysBoundedAndSearchable();
+    void shuffleVisitsEveryVideoOncePerRound();
+    void paneButtonsAndKeysToggleLoopRepeatShuffle();
+    void playlistReorderAndInsertKeepCurrentVideo();
+    void fullScreenWallHidesBrowserAndIdleControls();
+    void doubleClickMaximizesPaneAndEscapeRestoresGrid();
+    void playingOnePaneLeavesPausedWallWaiting();
 
 private:
     QTemporaryDir mFixtures;
@@ -879,7 +885,9 @@ void VideoWallTest::focusViewRestoresPriorWallAndWindowState()
     if (!mWindow->isFullScreen())
         fullScreen->trigger();
     QTRY_VERIFY(mWindow->isFullScreen());
-    QVERIFY(mWall->browserVisible());
+    // A fullscreen wall puts the browser away; it can be called back.
+    QVERIFY(!mWall->browserVisible());
+    mWall->setBrowserVisible(true);
     focus->setChecked(true);
     QVERIFY(!mWall->browserVisible());
     focus->setChecked(false);
@@ -1130,6 +1138,7 @@ void VideoWallTest::playlistUndoRestoresQueueAndPosition()
     pane->setPlaybackIntent(false);
     pane->setPlaylist(queue, 1);
     pane->setRepeatMode(VideoPane::RepeatPlaylist);
+    pane->setShuffle(true);
     QTRY_COMPARE(pane->player()->playbackState(), QMediaPlayer::PausedState);
     QTRY_VERIFY(pane->player()->isSeekable());
     pane->player()->setPosition(4300);
@@ -1142,6 +1151,7 @@ void VideoWallTest::playlistUndoRestoresQueueAndPosition()
     QCOMPARE(restored->playlist(), queue);
     QCOMPARE(restored->currentIndex(), 1);
     QCOMPARE(restored->repeatMode(), VideoPane::RepeatPlaylist);
+    QVERIFY(restored->shuffle());
     QCOMPARE(restored->url(), mUrls[1]);
     QVERIFY(!restored->playbackIntent());
     QTRY_COMPARE(restored->player()->playbackState(), QMediaPlayer::PausedState);
@@ -1156,6 +1166,7 @@ void VideoWallTest::playlistSessionRecoveryPreservesQueuePaused()
     pane->setPlaybackIntent(false);
     pane->setPlaylist(queue, 2);
     pane->setRepeatMode(VideoPane::RepeatOne);
+    pane->setShuffle(true);
     QTRY_COMPARE(pane->player()->playbackState(), QMediaPlayer::PausedState);
     QTRY_VERIFY(pane->player()->isSeekable());
     pane->player()->setPosition(2800);
@@ -1181,6 +1192,8 @@ void VideoWallTest::playlistSessionRecoveryPreservesQueuePaused()
     QCOMPARE(recovered->playlist(), queue);
     QCOMPARE(recovered->currentIndex(), 2);
     QCOMPARE(recovered->repeatMode(), VideoPane::RepeatOne);
+    QVERIFY(recovered->shuffle());
+    QVERIFY(!mWall->panes()[1]->shuffle());
     QTRY_COMPARE(recovered->player()->playbackState(), QMediaPlayer::PausedState);
     QTRY_VERIFY(qAbs(recovered->player()->position() - 2800) < 500);
     QVERIFY(!recovered->playbackIntent());
@@ -1317,10 +1330,12 @@ void VideoWallTest::largePlaylistPanelStaysBoundedAndSearchable()
     auto locate = panel->findChild<QPushButton *>(QStringLiteral("playlistLocateCurrent"));
     auto activate = panel->findChild<QPushButton *>(QStringLiteral("playlistActivate"));
     auto remove = panel->findChild<QPushButton *>(QStringLiteral("playlistRemove"));
-    auto next = panel->findChild<QPushButton *>(QStringLiteral("playlistNext"));
-    auto previous = panel->findChild<QPushButton *>(QStringLiteral("playlistPrevious"));
-    auto repeat = panel->findChild<QComboBox *>(QStringLiteral("playlistRepeat"));
-    QVERIFY(filter && tracks && locate && activate && remove && next && previous && repeat);
+    auto next = panel->findChild<QToolButton *>(QStringLiteral("playlistNext"));
+    auto previous = panel->findChild<QToolButton *>(QStringLiteral("playlistPrevious"));
+    auto loop = panel->findChild<QToolButton *>(QStringLiteral("playlistLoop"));
+    auto repeat = panel->findChild<QToolButton *>(QStringLiteral("playlistRepeat"));
+    auto shuffle = panel->findChild<QToolButton *>(QStringLiteral("playlistShuffle"));
+    QVERIFY(filter && tracks && locate && activate && remove && next && previous && loop && repeat && shuffle);
     QVERIFY(!panel->isModal());
     QCOMPARE(tracks->count(), 120);
     const QSize available = panel->screen()->availableGeometry().size();
@@ -1373,13 +1388,20 @@ void VideoWallTest::largePlaylistPanelStaysBoundedAndSearchable()
     QTRY_COMPARE(pane->player()->playbackState(), QMediaPlayer::PausedState);
     QTest::mouseClick(previous, Qt::LeftButton);
     QCOMPARE(pane->currentIndex(), 73);
-    repeat->setFocus();
-    repeat->showPopup();
-    QTest::keyClick(repeat->view(), Qt::Key_End);
-    QTest::keyClick(repeat->view(), Qt::Key_Return);
+    // Loop and repeat exclude each other; shuffle combines with either.
+    QTest::mouseClick(repeat, Qt::LeftButton);
     QCOMPARE(pane->repeatMode(), VideoPane::RepeatPlaylist);
+    QVERIFY(repeat->isChecked() && !loop->isChecked());
+    QTest::mouseClick(shuffle, Qt::LeftButton);
+    QVERIFY(pane->shuffle() && shuffle->isChecked());
+    QCOMPARE(pane->repeatMode(), VideoPane::RepeatPlaylist);
+    QCOMPARE(pane->currentIndex(), 73);
     pane->setRepeatMode(VideoPane::RepeatOne);
-    QCOMPARE(repeat->currentData().toInt(), int(VideoPane::RepeatOne));
+    QVERIFY(loop->isChecked() && !repeat->isChecked() && shuffle->isChecked());
+    QTest::mouseClick(loop, Qt::LeftButton);
+    QCOMPARE(pane->repeatMode(), VideoPane::NoRepeat);
+    QTest::mouseClick(shuffle, Qt::LeftButton);
+    QVERIFY(!pane->shuffle() && !shuffle->isChecked());
     QCOMPARE(filter->text(), QStringLiteral("needle"));
 
     pane->showPlaylist();
@@ -1420,6 +1442,284 @@ void VideoWallTest::largePlaylistPanelStaysBoundedAndSearchable()
     QTest::keyClick(filter, Qt::Key_Escape);
     QTRY_VERIFY(!closingPanel || !closingPanel->isVisible());
     QVERIFY(mWall->isVisible());
+}
+
+void VideoWallTest::shuffleVisitsEveryVideoOncePerRound()
+{
+    VideoPane *pane = mWall->panes().first();
+    pane->setPlaybackIntent(false);
+    QList<QUrl> queue;
+    for (int index = 0; index < 8; ++index)
+        queue.append(mUrls[index % 2]);
+    pane->setPlaylist(queue, 3);
+    pane->setShuffle(true);
+    // Turning shuffle on keeps the playing video and starts the round with it.
+    QCOMPARE(pane->currentIndex(), 3);
+    QVERIFY(!pane->canGoPrevious());
+    QList<int> visited{pane->currentIndex()};
+    while (pane->canGoNext()) {
+        pane->nextTrack();
+        visited.append(pane->currentIndex());
+        QVERIFY(visited.size() <= queue.size());
+    }
+    QCOMPARE(visited.size(), queue.size());
+    QCOMPARE(QSet<int>(visited.cbegin(), visited.cend()).size(), queue.size());
+    QVERIFY(!pane->playbackIntent());
+    // Previous retraces the shuffled order rather than the list order.
+    pane->previousTrack();
+    QCOMPARE(pane->currentIndex(), visited.at(visited.size() - 2));
+    pane->nextTrack();
+    QCOMPARE(pane->currentIndex(), visited.last());
+
+    // Videos queued mid-round are still to come, and repeat deals a new round.
+    pane->selectTrack(visited.first());
+    pane->appendUrls({mUrls[0]});
+    QCOMPARE(pane->playlist().size(), 9);
+    int remaining = 0;
+    QSet<int> rest;
+    while (pane->canGoNext()) {
+        pane->nextTrack();
+        rest.insert(pane->currentIndex());
+        QVERIFY(++remaining <= 9);
+    }
+    QCOMPARE(remaining, 8);
+    QVERIFY(rest.contains(8));
+    pane->setRepeatMode(VideoPane::RepeatPlaylist);
+    const int last = pane->currentIndex();
+    QVERIFY(pane->canGoNext());
+    pane->nextTrack();
+    QVERIFY(pane->currentIndex() != last);
+
+    pane->setShuffle(false);
+    pane->selectTrack(4);
+    pane->nextTrack();
+    QCOMPARE(pane->currentIndex(), 5);
+    QCOMPARE(pane->playlist().size(), 9);
+}
+
+void VideoWallTest::paneButtonsAndKeysToggleLoopRepeatShuffle()
+{
+    const auto players = mWall->panes();
+    VideoPane *pane = players[0];
+    auto loop = pane->findChild<QToolButton *>(QStringLiteral("loopButton"));
+    auto repeat = pane->findChild<QToolButton *>(QStringLiteral("repeatButton"));
+    auto shuffle = pane->findChild<QToolButton *>(QStringLiteral("shuffleButton"));
+    QVERIFY(loop && repeat && shuffle);
+    // All three are on every pane, single video or playlist.
+    for (auto button : {loop, repeat, shuffle}) {
+        QVERIFY(button->isVisible());
+        QVERIFY(button->isCheckable() && !button->isChecked());
+        QVERIFY(!button->icon().isNull() || !button->text().isEmpty());
+        QVERIFY(!button->toolTip().isEmpty());
+    }
+    QTest::mouseClick(loop, Qt::LeftButton);
+    QCOMPARE(pane->repeatMode(), VideoPane::RepeatOne);
+    QVERIFY(loop->isChecked() && !repeat->isChecked());
+    QTest::mouseClick(repeat, Qt::LeftButton);
+    QCOMPARE(pane->repeatMode(), VideoPane::RepeatPlaylist);
+    QVERIFY(!loop->isChecked() && repeat->isChecked());
+    QTest::mouseClick(shuffle, Qt::LeftButton);
+    QVERIFY(pane->shuffle() && shuffle->isChecked());
+    QCOMPARE(pane->repeatMode(), VideoPane::RepeatPlaylist);
+    QTest::mouseClick(repeat, Qt::LeftButton);
+    QCOMPARE(pane->repeatMode(), VideoPane::NoRepeat);
+    QVERIFY(pane->shuffle());
+    QTest::mouseClick(shuffle, Qt::LeftButton);
+    QVERIFY(!pane->shuffle());
+    QCOMPARE(players[1]->repeatMode(), VideoPane::NoRepeat);
+    QVERIFY(!players[1]->shuffle());
+
+    // The same switches as plain keys on the focused video.
+    auto video = players[1]->findChild<QVideoWidget *>();
+    video->setFocus();
+    QTRY_VERIFY(video->hasFocus());
+    QTest::keyClick(video, Qt::Key_L);
+    QCOMPARE(players[1]->repeatMode(), VideoPane::RepeatOne);
+    QTest::keyClick(video, Qt::Key_R);
+    QCOMPARE(players[1]->repeatMode(), VideoPane::RepeatPlaylist);
+    QTest::keyClick(video, Qt::Key_S);
+    QVERIFY(players[1]->shuffle());
+    QTest::keyClick(video, Qt::Key_S);
+    QTest::keyClick(video, Qt::Key_R);
+    QVERIFY(!players[1]->shuffle());
+    QCOMPARE(players[1]->repeatMode(), VideoPane::NoRepeat);
+    QCOMPARE(pane->repeatMode(), VideoPane::NoRepeat);
+    QTest::keyClick(video, Qt::Key_Space);
+    QTRY_COMPARE(players[1]->player()->playbackState(), QMediaPlayer::PausedState);
+    QCOMPARE(pane->player()->playbackState(), QMediaPlayer::PlayingState);
+
+    // The wall-wide chord shuffles the chosen sound source.
+    mWall->selectAudioNumber(1);
+    QAction *shuffleSource = mWindow->actionCollection()->action(QStringLiteral("wall_playlist_shuffle"));
+    QVERIFY(shuffleSource && shuffleSource->isEnabled());
+    QCOMPARE(shuffleSource->shortcut(), QKeySequence(QStringLiteral("Ctrl+Alt+S")));
+    shuffleSource->trigger();
+    QVERIFY(pane->shuffle());
+    QVERIFY(!players[1]->shuffle());
+}
+
+void VideoWallTest::playlistReorderAndInsertKeepCurrentVideo()
+{
+    VideoPane *pane = mWall->panes().first();
+    pane->setPlaybackIntent(false);
+    const QUrl a = mUrls[0], b = mUrls[1], c = mSilentUrl;
+    pane->setPlaylist({a, b, c}, 1);
+    QTRY_COMPARE(pane->player()->playbackState(), QMediaPlayer::PausedState);
+    QTRY_VERIFY(pane->player()->isSeekable());
+    pane->player()->setPosition(3000);
+    QTRY_VERIFY(qAbs(pane->player()->position() - 3000) < 200);
+    const qint64 position = pane->player()->position();
+    QSignalSpy sources(pane->player(), &QMediaPlayer::sourceChanged);
+
+    pane->reorderPlaylist({2, 0, 1});
+    QCOMPARE(pane->playlist(), (QList<QUrl>{c, a, b}));
+    QCOMPARE(pane->currentIndex(), 2);
+    QCOMPARE(pane->url(), b);
+    pane->reorderPlaylist({0, 0, 1});
+    QCOMPARE(pane->playlist(), (QList<QUrl>{c, a, b}));
+    pane->insertUrls(0, {a});
+    QCOMPARE(pane->playlist(), (QList<QUrl>{a, c, a, b}));
+    QCOMPARE(pane->currentIndex(), 3);
+    QCOMPARE(sources.count(), 0);
+    QCOMPARE(pane->player()->position(), position);
+
+    pane->showPlaylist();
+    auto panel = pane->findChild<QDialog *>(QStringLiteral("panePlaylistPanel"));
+    QVERIFY(panel && QTest::qWaitForWindowExposed(panel));
+    auto tracks = panel->findChild<QListWidget *>(QStringLiteral("playlistTracks"));
+    auto up = panel->findChild<QToolButton *>(QStringLiteral("playlistMoveUp"));
+    auto down = panel->findChild<QToolButton *>(QStringLiteral("playlistMoveDown"));
+    auto filter = panel->findChild<QLineEdit *>(QStringLiteral("playlistFilter"));
+    QVERIFY(tracks && up && down && filter);
+    QCOMPARE(tracks->dragDropMode(), QAbstractItemView::InternalMove);
+    // The playing video is last: it can only move up.
+    QCOMPARE(tracks->currentRow(), 3);
+    QVERIFY(up->isEnabled() && !down->isEnabled());
+    QTest::mouseClick(up, Qt::LeftButton);
+    QCOMPARE(pane->playlist(), (QList<QUrl>{a, c, b, a}));
+    QCOMPARE(pane->currentIndex(), 2);
+    QCOMPARE(tracks->selectedItems().size(), 1);
+    QCOMPARE(tracks->selectedItems().first()->data(Qt::UserRole).toInt(), 2);
+    tracks->setFocus();
+    QTest::keyClick(tracks, Qt::Key_Down, Qt::AltModifier);
+    QCOMPARE(pane->playlist(), (QList<QUrl>{a, c, a, b}));
+    QCOMPARE(pane->currentIndex(), 3);
+    // A filtered view has no defined neighbours to swap with.
+    filter->setText(QStringLiteral("feed"));
+    tracks->item(0)->setSelected(true);
+    QVERIFY(!up->isEnabled() && !down->isEnabled());
+    filter->clear();
+    tracks->clearSelection();
+    tracks->setCurrentRow(1, QItemSelectionModel::ClearAndSelect);
+    tracks->setFocus();
+    QTest::keyClick(tracks, Qt::Key_Delete);
+    QTRY_COMPARE(pane->playlist(), (QList<QUrl>{a, a, b}));
+    QCOMPARE(pane->currentIndex(), 2);
+    QCOMPARE(sources.count(), 0);
+    QCOMPARE(pane->player()->position(), position);
+    QVERIFY(!pane->playbackIntent());
+}
+
+void VideoWallTest::fullScreenWallHidesBrowserAndIdleControls()
+{
+    const auto players = mWall->panes();
+    auto header = mWall->findChild<QWidget *>(QStringLiteral("videoWallHeader"));
+    auto chromeTimer = mWall->findChild<QTimer *>(QStringLiteral("wallChromeTimer"));
+    auto fullScreenButton = mWall->findChild<QToolButton *>(QStringLiteral("wallFullScreenButton"));
+    QVERIFY(header && chromeTimer && fullScreenButton && fullScreenButton->isVisible());
+    const auto bar = [](VideoPane *pane) {
+        return pane->findChild<QWidget *>(QStringLiteral("paneControlBar"));
+    };
+    QVERIFY(mWall->browserVisible());
+    QVERIFY(!mWall->isImmersive());
+    // Windowed, the controls stay put.
+    QTest::qWait(300);
+    QVERIFY(bar(players[0])->isVisible());
+
+    chromeTimer->setInterval(150);
+    QTest::mouseClick(fullScreenButton, Qt::LeftButton);
+    QTRY_VERIFY(mWindow->isFullScreen());
+    QVERIFY(mWall->isImmersive());
+    QVERIFY(!mWall->browserVisible());
+    QTRY_VERIFY(mWall->chromeHidden());
+    QVERIFY(!header->isVisible());
+    for (auto pane : players) {
+        QVERIFY(!bar(pane)->isVisible());
+        QVERIFY(!pane->findChild<QWidget *>(QStringLiteral("paneTitleBar"))->isVisible());
+        QCOMPARE(pane->player()->playbackState(), QMediaPlayer::PlayingState);
+    }
+    // Hidden controls give the videos the whole screen, edge to edge.
+    QTRY_COMPARE(players[0]->findChild<QVideoWidget *>()->height(), players[0]->height() - 4);
+    QCOMPARE(players[0]->geometry().right() + 1, players[1]->geometry().left());
+
+    auto video = players[1]->findChild<QVideoWidget *>();
+    // Window-level pointer motion, as the platform delivers it.
+    QTest::mouseMove(mWindow->windowHandle(), video->mapTo(mWindow, QPoint(30, 30)));
+    QTest::mouseMove(mWindow->windowHandle(), video->mapTo(mWindow, QPoint(60, 40)));
+    QTRY_VERIFY(!mWall->chromeHidden());
+    QVERIFY(header->isVisible());
+    QVERIFY(bar(players[0])->isVisible());
+    QTRY_VERIFY(mWall->chromeHidden());
+
+    // Escape leaves fullscreen and stays on the wall with its browser back.
+    QTest::keyClick(video, Qt::Key_Escape);
+    QTRY_VERIFY(!mWindow->isFullScreen());
+    QVERIFY(mWall->isVisible());
+    QVERIFY(!mWall->isImmersive());
+    QVERIFY(mWall->browserVisible());
+    QVERIFY(!mWall->chromeHidden());
+    QVERIFY(header->isVisible());
+    QVERIFY(bar(players[0])->isVisible());
+    QTest::qWait(400);
+    QVERIFY(bar(players[0])->isVisible());
+    QCOMPARE(mWall->panes(), players);
+}
+
+void VideoWallTest::doubleClickMaximizesPaneAndEscapeRestoresGrid()
+{
+    const auto players = mWall->panes();
+    auto video = players[1]->findChild<QVideoWidget *>();
+    auto enlarge = players[0]->findChild<QToolButton *>(QStringLiteral("enlargeButton"));
+    QVERIFY(video && enlarge && enlarge->isVisible());
+    // Qt Test's widget double-click omits the press that precedes a real one.
+    QTest::mouseClick(video, Qt::LeftButton);
+    QTest::mouseDClick(video, Qt::LeftButton);
+    QVERIFY(mWall->isEnlarged());
+    QCOMPARE(mWall->enlargedPaneNumber(), 2);
+    QVERIFY(!players[0]->isVisible());
+    QCOMPARE(mWall->audioPane(), players[1]);
+    video->setFocus();
+    QTRY_VERIFY(video->hasFocus());
+    QTest::keyClick(video, Qt::Key_Escape);
+    QTRY_VERIFY(!mWall->isEnlarged());
+    QVERIFY(mWall->isVisible());
+    QVERIFY(players[0]->isVisible());
+    QTest::mouseClick(enlarge, Qt::LeftButton);
+    QCOMPARE(mWall->enlargedPaneNumber(), 1);
+    QTest::mouseClick(enlarge, Qt::LeftButton);
+    QVERIFY(!mWall->isEnlarged());
+    QTest::keyClick(video, Qt::Key_F);
+    QCOMPARE(mWall->enlargedPaneNumber(), 2);
+    mWall->restoreGrid();
+}
+
+void VideoWallTest::playingOnePaneLeavesPausedWallWaiting()
+{
+    const auto players = mWall->panes();
+    QAction *pause = mWindow->actionCollection()->action(QStringLiteral("wall_pause_all"));
+    pause->trigger();
+    QTRY_COMPARE(players[0]->player()->playbackState(), QMediaPlayer::PausedState);
+    QTRY_COMPARE(players[1]->player()->playbackState(), QMediaPlayer::PausedState);
+    auto play = players[0]->findChild<QToolButton *>(QStringLiteral("playPauseButton"));
+    QCOMPARE(play->text(), QStringLiteral("Play"));
+    QTest::mouseClick(play, Qt::LeftButton);
+    QTRY_COMPARE(players[0]->player()->playbackState(), QMediaPlayer::PlayingState);
+    QCOMPARE(players[1]->player()->playbackState(), QMediaPlayer::PausedState);
+    QCOMPARE(pause->text(), QStringLiteral("Resume wall"));
+    pause->trigger();
+    QTRY_COMPARE(players[1]->player()->playbackState(), QMediaPlayer::PlayingState);
+    QCOMPARE(players[0]->player()->playbackState(), QMediaPlayer::PlayingState);
+    QCOMPARE(pause->text(), QStringLiteral("Pause all"));
 }
 
 QTEST_MAIN(VideoWallTest)

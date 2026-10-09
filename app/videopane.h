@@ -5,6 +5,8 @@
 #include <QList>
 #include <QPointer>
 #include <QUrl>
+#include <QIcon>
+#include <initializer_list>
 class QAudioOutput;
 class QDialog;
 class QLabel;
@@ -16,6 +18,10 @@ class QStackedWidget;
 class QTimer;
 namespace Gwenview
 {
+// Theme icons drawn in the palette's text colour, so wall controls keep their
+// contrast whatever colours the icon theme was designed for.
+QIcon wallIcon(const QIcon &icon);
+QIcon wallIcon(std::initializer_list<const char *> names);
 class VideoPane : public QFrame
 {
     Q_OBJECT
@@ -40,6 +46,18 @@ public:
     RepeatMode repeatMode() const;
     void setRepeatMode(RepeatMode mode);
     void cycleRepeatMode();
+    bool shuffle() const;
+    void setShuffle(bool shuffle);
+    // order[i] is the previous index of the entry that moves to position i.
+    void reorderPlaylist(const QList<int> &order);
+    void insertUrls(int position, const QList<QUrl> &urls);
+    void removeTracks(QList<int> indexes);
+    void togglePlayback();
+    void seekBy(qint64 milliseconds);
+    void setEnlarged(bool enlarged);
+    void setChromeVisible(bool visible);
+    bool chromeVisible() const;
+    bool chromeBusy() const;
     void showPlaylist();
     void setAudible(bool audible);
     void setPaneNumber(int number);
@@ -49,6 +67,7 @@ public:
     void setPlaybackIntent(bool playing);
     bool playbackIntent() const;
     void setSuspended(bool suspended);
+    bool isSuspended() const;
     void restorePlayback(qint64 position, bool intent, int loops, qreal rate);
     void focusVideo();
     void pause();
@@ -65,6 +84,7 @@ Q_SIGNALS:
     void playbackIntentChanged(bool);
     void showInBrowserRequested();
     void contextMenuRequested(QPoint globalPos);
+    void enlargeRequested();
 
 protected:
     void dragEnterEvent(QDragEnterEvent *) override;
@@ -78,7 +98,10 @@ private:
     void loadTrack(int index);
     void handleEndOfMedia();
     void removeTrack(int index);
-    void togglePlayback();
+    int followingIndex(bool advance);
+    int precedingIndex() const;
+    void rebuildShuffleOrder();
+    bool handleKey(int key);
     void updateTime();
     void updateState();
     void updateTitle();
@@ -91,6 +114,9 @@ private:
     int mCurrentIndex = 0;
     quint64 mTrackGeneration = 0;
     RepeatMode mRepeatMode = NoRepeat;
+    bool mShuffle = false;
+    // Playlist indexes in shuffled play order; empty unless shuffling.
+    QList<int> mShuffleOrder;
     QMediaPlayer *mPlayer;
     QAudioOutput *mAudio;
     QVideoWidget *mVideo;
@@ -100,6 +126,13 @@ private:
     QToolButton *mPlaylistButton;
     QToolButton *mAudioButton;
     QToolButton *mCloseButton;
+    QToolButton *mLoopButton;
+    QToolButton *mRepeatButton;
+    QToolButton *mShuffleButton;
+    QToolButton *mEnlargeButton;
+    QToolButton *mMenuButton;
+    QWidget *mTitleBar;
+    QWidget *mControlBar;
     QSlider *mSeekSlider;
     QLabel *mTime;
     QLabel *mError;
@@ -110,6 +143,7 @@ private:
     int mPaneNumber = 0;
     bool mRestoreFallbackScheduled = false;
     bool mSelected = false, mWallMuted = false, mIntent = true, mSuspended = false, mFailed = false;
+    bool mEnlarged = false;
     qint64 mRestorePosition = -1;
 };
 }

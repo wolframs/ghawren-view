@@ -160,6 +160,7 @@ void VideoWallCapture::captureLayouts()
     wall->addPlaylist({portrait, landscape});
     wall->panes().first()->setRepeatMode(VideoPane::RepeatPlaylist);
     wall->panes().last()->setRepeatMode(VideoPane::RepeatOne);
+    wall->panes().first()->setShuffle(true);
     capture(window, wall, QStringLiteral("12-playlists.png"));
     wall->pauseAll();
     wall->panes().first()->showPlaylist();
@@ -198,6 +199,19 @@ void VideoWallCapture::captureLayouts()
     wall->addPlaylist({portrait, landscape});
     wall->togglePauseAll();
     capture(window, wall, QStringLiteral("14-narrow-playlists.png"));
+
+    // Fullscreen wall: controls first, then the idle state without them.
+    window.resize(1500, 900);
+    QAction *fullScreen = window.actionCollection()->action(QStringLiteral("fullscreen"));
+    QVERIFY(fullScreen);
+    fullScreen->trigger();
+    QTRY_VERIFY(window.isFullScreen());
+    QVERIFY(wall->isImmersive());
+    capture(window, wall, QStringLiteral("17-fullscreen-controls.png"));
+    QTRY_VERIFY_WITH_TIMEOUT(wall->chromeHidden(), 10000);
+    capture(window, wall, QStringLiteral("18-fullscreen-idle.png"));
+    fullScreen->trigger();
+    QTRY_VERIFY(!window.isFullScreen());
 }
 
 int main(int argc, char **argv)

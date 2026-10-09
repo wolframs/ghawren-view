@@ -1,8 +1,10 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #ifndef VIDEOWALLPAGE_H
 #define VIDEOWALLPAGE_H
+#include <QElapsedTimer>
 #include <QHash>
 #include <QList>
+#include <QPoint>
 #include <QPointer>
 #include <QUrl>
 #include <QWidget>
@@ -52,6 +54,14 @@ public:
     {
         return !mEnlargedPane.isNull();
     }
+    bool isImmersive() const
+    {
+        return mImmersive;
+    }
+    bool chromeHidden() const
+    {
+        return mChromeHidden;
+    }
     void setSelectedBrowserUrl(const QUrl &url)
     {
         mSelectedBrowserUrl = url;
@@ -73,7 +83,12 @@ public Q_SLOTS:
     void undo();
     void toggleEnlargedPane(int number = 0);
     void restoreGrid();
+    // Fullscreen presentation: the header and pane controls appear only
+    // while the pointer moves.
+    void setImmersive(bool immersive);
+    void setAutoHideControls(bool autoHide);
 Q_SIGNALS:
+    void exitFullScreenRequested();
     void paneCountChanged(int count);
     void audioSourceChanged(VideoPane *pane);
     void enlargedChanged(bool enlarged);
@@ -97,6 +112,7 @@ private:
         int slot;
         bool selected;
         bool fill = false;
+        bool shuffle = false;
     };
     Snapshot snapshot(VideoPane *pane) const;
     VideoPane *createPane(const QUrl &url, bool playing);
@@ -113,10 +129,16 @@ private:
     void scheduleSessionSave();
     void saveSession();
     void restoreSession();
+    void revealChrome();
+    void hideChromeIfIdle();
+    bool autoHide() const
+    {
+        return mImmersive || mAutoHide;
+    }
     QSplitter *mSplitter;
     QWidget *mWall;
     QGridLayout *mGrid;
-    KSqueezedTextLabel *mMessage;
+    QWidget *mHeader;
     KSqueezedTextLabel *mStatus;
     QToolButton *mAddButton;
     QToolButton *mPauseButton;
@@ -126,6 +148,7 @@ private:
     QToolButton *mRestoreGridButton;
     QToolButton *mFocusButton;
     QMenu *mWallMenu;
+    QMenu *mAddMenu;
     QAction *mDetailsAction;
     QWidget *mVacant;
     QPushButton *mRestoreSessionButton;
@@ -133,6 +156,11 @@ private:
     QSlider *mVolume;
     QTimer *mNoticeTimer;
     QTimer *mSaveTimer;
+    QTimer *mChromeTimer;
+    QString mStatusText;
+    QString mNoticeText;
+    QPoint mLastPointer;
+    QElapsedTimer mLastActivity;
     QPointer<QWidget> mBrowser;
     QByteArray mSplitterState;
     QList<VideoPane *> mPanes;
@@ -149,6 +177,9 @@ private:
     bool mSessionActivated = false;
     bool mActive = true;
     bool mReportedEnlarged = false;
+    bool mImmersive = false;
+    bool mAutoHide = false;
+    bool mChromeHidden = false;
     quint64 mAudioRevision = 0;
     quint64 mUndoAudioRevision = 0;
 };
