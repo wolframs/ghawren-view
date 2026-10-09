@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 task_project_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+trap '"$task_project_dir/scripts/reap-test-daemons.sh"' EXIT
 cd "$task_project_dir"
 cmake --build build --target videowalltest -j "${GHAWREN_BUILD_JOBS:-6}"
 mkdir -p build/test-state/config build/test-state/data build/test-state/cache build/acceptance

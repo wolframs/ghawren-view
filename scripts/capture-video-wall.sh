@@ -2,6 +2,7 @@
 set -eu
 
 task_project_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+trap '"$task_project_dir/scripts/reap-test-daemons.sh"' EXIT
 if [ "$#" -gt 1 ]; then
     printf '%s\n' "Usage: $0 [output-directory]" >&2
     exit 2
