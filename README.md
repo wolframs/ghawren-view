@@ -132,6 +132,14 @@ Reproduce rendered UI states with synthetic media:
 
 The capture helper uses isolated settings and writes seventeen screenshots plus its validation log to `build/acceptance/ux`. `QT_STYLE_OVERRIDE` and `QT_SCALE_FACTOR` can select a style and scaling; copy any custom theme configuration into `build/capture-state/config` first. The checked-in [implementation screenshots](docs/ux-review/2026-10-08/implementation-screenshots/) use Layan/Kvantum at 125%.
 
+Find out where the window stops responding:
+
+```sh
+./scripts/measure-navigation.sh ~/Videos/some-folder ~/Videos
+```
+
+It visits the folders in order on the current desktop, with your settings and an empty thumbnail cache, and prints each stall. Set `GHAWREN_STALL_STACKS=/tmp/stacks.log` to keep the main thread's stack for every stall. The app itself does the same when started with `GHAWREN_STALL_LOG=80` (threshold in milliseconds).
+
 The original Gwenview documentation and license notices are retained. This fork remains GPL-2.0-or-later.
 
 ## UX improvement backlog

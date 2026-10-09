@@ -32,6 +32,8 @@ set(gwenview_SRCS
     startmainpage.cpp
     thumbnailviewhelper.cpp
     browsemainpage.cpp
+    stallmonitor.cpp
+    stallmonitor.h
     videopane.cpp
     videowallpage.cpp
     gwenview.qrc

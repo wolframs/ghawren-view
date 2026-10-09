@@ -48,6 +48,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 
 // Local
 #include "mainwindow.h"
+#include "stallmonitor.h"
 #include <lib/about.h>
 #include <lib/gwenviewconfig.h>
 #include <lib/urlutils.h>
@@ -196,6 +197,7 @@ int main(int argc, char *argv[])
 #endif
 
     QApplication app(argc, argv);
+    Gwenview::startStallMonitor();
 
 #if HAVE_STYLE_MANAGER
     /**

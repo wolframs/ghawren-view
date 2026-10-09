@@ -36,6 +36,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Cambridge, MA 02110-1301, USA
 // Local
 #include "gwenview_lib_debug.h"
 #include <lib/exiv2imageloader.h>
+#include <lib/mimetypeutils.h>
 #include <lib/urlutils.h>
 
 namespace Gwenview
@@ -71,7 +72,10 @@ struct CacheItem {
 
         fileMTime = time;
 
-        if (!updateFromExif(fileItem.url())) {
+        // Only still images carry an EXIF date. Asking Exiv2 about a video
+        // makes it walk the whole container, on the thread that sorts the
+        // folder: seconds per large file, for an answer that is never there.
+        if (MimeTypeUtils::fileItemKind(fileItem) != MimeTypeUtils::KIND_RASTER_IMAGE || !updateFromExif(fileItem.url())) {
             realTime = time;
         }
     }

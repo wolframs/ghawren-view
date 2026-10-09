@@ -50,3 +50,10 @@ ecm_mark_as_test(videowallcapture)
 target_link_libraries(videowallcapture
     Qt::Test
     gwenview_app)
+
+# Folder-navigation stall probe, run by scripts/measure-navigation.sh.
+add_executable(wallnavstall wallnavstall.cpp)
+add_dependencies(buildtests wallnavstall)
+ecm_mark_as_test(wallnavstall)
+target_link_libraries(wallnavstall
+    gwenview_app)
