@@ -682,7 +682,7 @@ struct MainWindow::Private {
                                                           QStringLiteral("view-media-playlist"),
                                                           QStringLiteral("Ctrl+Alt+Q")}}) {
             auto command = wallCommand(definition[0], definition[1], definition[2], QKeySequence(definition[3]));
-            command->setToolTip(i18n("Controls the chosen audio pane. Choose a pane with Alt+1 through Alt+6."));
+            command->setToolTip(i18n("Controls the chosen audio pane. On the wall, 1 through 6 pick a pane; Alt+1 through Alt+6 choose its sound from anywhere."));
             connect(command, &QAction::triggered, q, [this, key = definition[0]] {
                 auto pane = mVideoWallPage->audioPane();
                 if (!pane)
@@ -716,23 +716,13 @@ struct MainWindow::Private {
             mVideoWallPage->setBrowserVisible(true);
             mThumbnailView->setFocus();
         });
-        auto focusPane = wallCommand(QStringLiteral("wall_focus_next"),
-                                     i18n("Focus next video pane"),
-                                     QStringLiteral("go-next"),
-                                     QKeySequence(QStringLiteral("Ctrl+Alt+N")));
+        // The wall's plain B key runs this command too.
+        mVideoWallPage->setAction(QStringLiteral("wall_focus_browser"), focusBrowser);
+        // The window-wide twin of the wall's Tab: the next pane takes keys
+        // and sound; from the browser, back to the picked pane.
+        auto focusPane = wallCommand(QStringLiteral("wall_focus_next"), i18n("Pick the next pane"), QStringLiteral("go-next"), QKeySequence(QStringLiteral("Ctrl+Alt+N")));
         connect(focusPane, &QAction::triggered, q, [this]() {
-            auto panes = mVideoWallPage->panes();
-            panes.removeIf([](VideoPane *pane) {
-                return !pane->isVisible();
-            });
-            if (panes.isEmpty())
-                return;
-            int current = -1;
-            for (int i = 0; i < panes.size(); ++i) {
-                if (panes[i] == QApplication::focusWidget() || panes[i]->isAncestorOf(QApplication::focusWidget()))
-                    current = i;
-            }
-            panes[(current + 1) % panes.size()]->focusVideo();
+            mVideoWallPage->pickAdjacentPane(1);
         });
         auto enlarge = wallCommand(QStringLiteral("wall_enlarge"),
                                    i18n("Enlarge chosen pane / restore grid"),

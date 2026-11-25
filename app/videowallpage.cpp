@@ -7,6 +7,7 @@
 #include <KConfigGroup>
 #include <KSharedConfig>
 #include <KSqueezedTextLabel>
+#include <QAbstractItemView>
 #include <QAction>
 #include <QActionGroup>
 #include <QApplication>
@@ -1023,6 +1024,139 @@ void VideoWallPage::selectAudioNumber(int n)
     if (n > 0 && n <= mPanes.size())
         selectAudio(mPanes[n - 1]);
 }
+void VideoWallPage::pickPane(VideoPane *pane)
+{
+    if (!pane || !mPanes.contains(pane))
+        return;
+    // A hidden pane can take neither focus nor attention; the one shown
+    // follows the pick, so a maximized wall flips through its panes.
+    if (isEnlarged() && mEnlargedPane != pane) {
+        mEnlargedPane = pane;
+        updateLayout();
+    }
+    if (pane != mAudioPane)
+        selectAudio(pane);
+    pane->focusVideo();
+}
+void VideoWallPage::pickPaneNumber(int number)
+{
+    if (number < 1 || number > MaxPaneCount)
+        return;
+    if (number > mPanes.size()) {
+        // Nothing changes; the panes keep their sound and keys.
+        notice(i18np("There is no pane %2; the wall has %1 pane.", "There is no pane %2; the wall has %1 panes.", mPanes.size(), number));
+        return;
+    }
+    pickPane(mPanes[number - 1]);
+}
+void VideoWallPage::pickAdjacentPane(int step)
+{
+    if (mPanes.isEmpty())
+        return;
+    QWidget *focus = QApplication::focusWidget();
+    const bool inWall = focus && (focus == this || focus == mWall || mWall->isAncestorOf(focus));
+    if (!inWall || step == 0) {
+        pickPane(mAudioPane ? mAudioPane : mPanes.first());
+        return;
+    }
+    // The pane holding focus is where the user is; otherwise the one heard.
+    int current = int(mPanes.indexOf(mAudioPane));
+    for (int i = 0; i < mPanes.size(); ++i)
+        if (mPanes[i]->isAncestorOf(focus))
+            current = i;
+    const int count = int(mPanes.size());
+    const int next = current < 0 ? (step > 0 ? 0 : count - 1) : ((current + step) % count + count) % count;
+    pickPane(mPanes[next]);
+}
+bool VideoWallPage::isControl(const QWidget *widget) const
+{
+    if (!widget)
+        return false;
+    if (mHeader->isAncestorOf(widget) || mVacant->isAncestorOf(widget))
+        return true;
+    return std::any_of(mPanes.cbegin(), mPanes.cend(), [widget](VideoPane *pane) {
+        for (const QString &bar : {QStringLiteral("paneTitleBar"), QStringLiteral("paneControlBar")})
+            if (auto chrome = pane->findChild<QWidget *>(bar); chrome && chrome->isAncestorOf(widget))
+                return true;
+        return false;
+    });
+}
+void VideoWallPage::focusAdjacentControl(bool forward)
+{
+    // Moving focus onto a control needs it on screen. Videos are left out:
+    // reaching one would move the keyboard without the sound.
+    revealChrome();
+    QWidget *focus = QApplication::focusWidget();
+    if (!focus)
+        return;
+    for (QWidget *candidate = forward ? focus->nextInFocusChain() : focus->previousInFocusChain(); candidate && candidate != focus;
+         candidate = forward ? candidate->nextInFocusChain() : candidate->previousInFocusChain()) {
+        if (isControl(candidate) && candidate->isVisible() && candidate->isEnabled() && (candidate->focusPolicy() & Qt::TabFocus)) {
+            candidate->setFocus(forward ? Qt::TabFocusReason : Qt::BacktabFocusReason);
+            return;
+        }
+    }
+}
+std::function<void()> VideoWallPage::wallKey(QObject *watched, const QKeyEvent *event)
+{
+    // Unanswered key events climb the parent chain; decide at the focused
+    // widget only. Menus and other windows keep their keys.
+    QWidget *focus = QApplication::focusWidget();
+    if (!focus || watched != focus || !isVisible() || focus->window() != window() || QApplication::activePopupWidget())
+        return {};
+    const int key = event->key();
+    const Qt::KeyboardModifiers modifiers = event->modifiers() & ~Qt::KeypadModifier;
+    const bool backtab = key == Qt::Key_Backtab || (key == Qt::Key_Tab && (modifiers & Qt::ShiftModifier));
+    const bool tab = key == Qt::Key_Tab || key == Qt::Key_Backtab;
+    if (mBrowser && mBrowser->isAncestorOf(focus)) {
+        // From the browser's file list, Tab goes back to the picked pane. Its
+        // letters and digits stay type-ahead search on file names.
+        if (key == Qt::Key_Tab && modifiers == Qt::NoModifier && qobject_cast<QAbstractItemView *>(focus) && !mPanes.isEmpty() && mWall->isVisible())
+            return [this] {
+                pickAdjacentPane(0);
+            };
+        return {};
+    }
+    if (focus != this && focus != mWall && !mWall->isAncestorOf(focus))
+        return {};
+    // Text fields type digits and letters.
+    if (focus->testAttribute(Qt::WA_InputMethodEnabled))
+        return {};
+    if (tab && (modifiers & ~Qt::ShiftModifier) == Qt::ControlModifier)
+        return [this, backtab] {
+            focusAdjacentControl(!backtab);
+        };
+    // On a control, Tab moves on through the controls and the paging keys
+    // page the sliders; a digit goes back to a pane.
+    const bool onControl = isControl(focus);
+    if (tab && (modifiers & ~Qt::ShiftModifier) == Qt::NoModifier) {
+        if (onControl)
+            return [this, backtab] {
+                focusAdjacentControl(!backtab);
+            };
+        if (mPanes.isEmpty())
+            return {};
+        return [this, backtab] {
+            pickAdjacentPane(backtab ? -1 : 1);
+        };
+    }
+    if (modifiers != Qt::NoModifier)
+        return {};
+    if (key >= Qt::Key_1 && key < Qt::Key_1 + MaxPaneCount)
+        return [this, key] {
+            pickPaneNumber(key - Qt::Key_0);
+        };
+    if ((key == Qt::Key_PageDown || key == Qt::Key_PageUp) && !onControl && !mPanes.isEmpty())
+        return [this, key] {
+            pickAdjacentPane(key == Qt::Key_PageDown ? 1 : -1);
+        };
+    if (key == Qt::Key_B)
+        return [this] {
+            if (auto action = mActions.value(QStringLiteral("wall_focus_browser")))
+                action->trigger();
+        };
+    return {};
+}
 void VideoWallPage::setMuted(bool muted)
 {
     mMuted = muted;
@@ -1749,9 +1883,23 @@ void VideoWallPage::updateShortcutHelp()
     QString hint;
     if (auto toggle = mActions.value(QStringLiteral("wall_shortcut_help")); toggle && !keysOf(toggle).isEmpty())
         hint = i18n("%1 hides this", keysOf(toggle));
+    // The keys wallKey() answers, fixed like the pane keys.
+    const auto native = [](QKeyCombination key) {
+        return QKeySequence(key).toString(QKeySequence::NativeText);
+    };
+    const QString slash = QStringLiteral(" / ");
+    const QList<VideoPane::KeyReference> pick{
+        {i18nc("@info range of shortcuts", "%1 … %2", native(Qt::Key_1), native(Qt::Key(Qt::Key_1 + MaxPaneCount - 1))), i18n("Pick that pane: its keys and its sound")},
+        {native(Qt::Key_Tab) + slash + native(Qt::Key_PageDown), i18n("Next pane")},
+        {native(Qt::SHIFT | Qt::Key_Tab) + slash + native(Qt::Key_PageUp), i18n("Previous pane")},
+        {native(Qt::Key_B), i18n("Go to the browser (Tab comes back)")},
+        {native(Qt::CTRL | Qt::Key_Tab), i18n("Show the controls and move onto them")},
+    };
     help->setContent(i18n("Keyboard shortcuts"),
                      hint,
-                     {{i18n("Focused pane"), VideoPane::keyReference()}, {i18nc("@title shortcuts that act on the whole wall", "Wall"), wall}});
+                     {{i18n("Pick a pane"), pick},
+                      {i18n("Focused pane"), VideoPane::keyReference()},
+                      {i18nc("@title shortcuts that act on the whole wall", "Wall"), wall}});
     placeShortcutHelp();
     // Also after a layout change: new panes are new child widgets on top.
     help->present();
@@ -1822,6 +1970,16 @@ bool VideoWallPage::eventFilter(QObject *watched, QEvent *event)
                 static_cast<ShortcutHelp *>(mShortcutHelp)->surfaceCreated(created);
         }
     }
+    if (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress) {
+        // Picking a pane comes ahead of any single-key shortcut of the
+        // window, and brings no hidden control back.
+        if (const auto run = wallKey(watched, static_cast<QKeyEvent *>(event))) {
+            if (event->type() == QEvent::KeyPress)
+                run();
+            event->accept();
+            return true;
+        }
+    }
     switch (event->type()) {
     case QEvent::MouseMove:
     case QEvent::MouseButtonPress:
@@ -1840,8 +1998,9 @@ bool VideoWallPage::eventFilter(QObject *watched, QEvent *event)
     }
     case QEvent::KeyPress: {
         // Keys act on the videos without bringing hidden controls back; only
-        // the pointer does. Tab moves focus between controls, so it shows
-        // them first, and keys typed into a shown control keep it up.
+        // the pointer does. Tab on a control moves focus between controls,
+        // so it shows them first, and keys typed into a shown control keep
+        // it up.
         QWidget *focus = QApplication::focusWidget();
         if (!autoHide() || !isVisible() || !focus || !mWall->isAncestorOf(focus))
             break;

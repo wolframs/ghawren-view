@@ -122,6 +122,15 @@ private Q_SLOTS:
     void shortcutHelpLeavesFullscreenChromeHidden();
     void questionMarkStillTypesIntoTextFields();
     void wallShortcutsAreUnambiguous();
+    void digitsPickPaneForKeysAndSound();
+    void digitForEmptySlotChangesNothing();
+    void tabAndPagingKeysCyclePanes();
+    void tabAndPagingKeysStayOnControls();
+    void pickingPaneSwitchesMaximizedPane();
+    void pickingPanesInFullScreenLeavesControlsHidden();
+    void digitsStayTextInFieldsAndBrowser();
+    void browserAndWallJumpBothWays();
+    void shortcutHelpListsPanePickingFirst();
     void splitChunksAreConsecutiveAndBalanced();
     void splitCurrentFolderIntoPanes_data();
     void splitCurrentFolderIntoPanes();
@@ -152,6 +161,10 @@ private:
     void pressKeysOnHiddenWall(bool fullScreen);
     QWidget *shortcutHelp() const;
     QStringList shortcutHelpLines() const;
+    // Presses a key on whatever has focus, as a keyboard would.
+    void pressOnFocus(int key, Qt::KeyboardModifiers modifiers = Qt::NoModifier);
+    // The pane that has both the keyboard and the sound, or null.
+    VideoPane *pickedPane() const;
 };
 
 void VideoWallTest::initTestCase()
@@ -450,6 +463,22 @@ void sendNativeKey(QWindow *window, int key, Qt::KeyboardModifiers modifiers, qu
 constexpr quint32 UsSlashScanCode = 61;
 constexpr quint32 XShiftMask = 1;
 constexpr quint32 XQuestionKeySym = 0x3f;
+}
+
+void VideoWallTest::pressOnFocus(int key, Qt::KeyboardModifiers modifiers)
+{
+    QWidget *target = QApplication::focusWidget();
+    QVERIFY(target);
+    QTest::keyClick(target, Qt::Key(key), modifiers);
+}
+
+VideoPane *VideoWallTest::pickedPane() const
+{
+    VideoPane *sound = mWall->audioPane();
+    QWidget *focus = QApplication::focusWidget();
+    if (!sound || !focus || !sound->isAncestorOf(focus))
+        return nullptr;
+    return sound;
 }
 
 int VideoWallTest::audibleCount() const
@@ -2078,8 +2107,9 @@ void VideoWallTest::tabRevealsHiddenControls()
     auto video = mWall->panes()[0]->findChild<QVideoWidget *>();
     video->setFocus();
     QTRY_VERIFY(video->hasFocus());
-    // Moving focus between controls needs them on screen; focus lands on one.
-    QTest::keyClick(video, Qt::Key_Tab);
+    // Plain Tab picks the next pane; Ctrl+Tab moves focus onto the
+    // controls, which needs them on screen; focus lands on one.
+    QTest::keyClick(video, Qt::Key_Tab, Qt::ControlModifier);
     QVERIFY(!mWall->chromeHidden());
     QVERIFY(mWall->findChild<QWidget *>(QStringLiteral("videoWallHeader"))->isVisible());
     QWidget *focus = QApplication::focusWidget();
@@ -2450,6 +2480,372 @@ void VideoWallTest::wallShortcutsAreUnambiguous()
     QTRY_COMPARE(QApplication::focusWidget(), filter);
     QCOMPARE(found.count(), 1);
     panel->close();
+}
+
+namespace
+{
+QVideoWidget *videoOf(VideoPane *pane)
+{
+    return pane->findChild<QVideoWidget *>();
+}
+}
+
+void VideoWallTest::digitsPickPaneForKeysAndSound()
+{
+    const auto players = mWall->panes();
+    QCOMPARE(players.size(), 2);
+    videoOf(players[0])->setFocus();
+    QTRY_VERIFY(videoOf(players[0])->hasFocus());
+    QCOMPARE(mWall->audioPane(), players[0]);
+
+    // From a pane: one key gives the keyboard and the sound to another.
+    pressOnFocus(Qt::Key_2);
+    QCOMPARE(pickedPane(), players[1]);
+    QVERIFY(videoOf(players[1])->hasFocus());
+    QCOMPARE(audibleCount(), 1);
+    QVERIFY(!players[1]->audioOutput()->isMuted());
+    // The keypad's digits too.
+    pressOnFocus(Qt::Key_1, Qt::KeypadModifier);
+    QCOMPARE(pickedPane(), players[0]);
+    // The pane keys then act on the picked pane alone.
+    pressOnFocus(Qt::Key_Space);
+    QTRY_COMPARE(players[0]->player()->playbackState(), QMediaPlayer::PausedState);
+    QCOMPARE(players[1]->player()->playbackState(), QMediaPlayer::PlayingState);
+    pressOnFocus(Qt::Key_Space);
+    QTRY_COMPARE(players[0]->player()->playbackState(), QMediaPlayer::PlayingState);
+
+    // From the wall background and the wall page itself.
+    auto background = mWall->findChild<QWidget *>(QStringLiteral("videoWallBackground"));
+    background->setFocus();
+    QTRY_VERIFY(background->hasFocus());
+    pressOnFocus(Qt::Key_2);
+    QCOMPARE(pickedPane(), players[1]);
+    mWall->setFocus();
+    QTRY_VERIFY(mWall->hasFocus());
+    pressOnFocus(Qt::Key_1);
+    QCOMPARE(pickedPane(), players[0]);
+    // From a header control.
+    auto pauseButton = mWall->findChild<QToolButton *>(QStringLiteral("pauseAllButton"));
+    pauseButton->setFocus();
+    QTRY_VERIFY(pauseButton->hasFocus());
+    pressOnFocus(Qt::Key_2);
+    QCOMPARE(pickedPane(), players[1]);
+    QCOMPARE(players[0]->player()->playbackState(), QMediaPlayer::PlayingState);
+
+    // The chosen-pane chords follow the pick.
+    QCOMPARE(players[1]->repeatMode(), VideoPane::NoRepeat);
+    pressOnFocus(Qt::Key_R, Qt::ControlModifier | Qt::AltModifier);
+    QCOMPARE(players[1]->repeatMode(), VideoPane::RepeatOne);
+    QCOMPARE(players[0]->repeatMode(), VideoPane::NoRepeat);
+    players[1]->setRepeatMode(VideoPane::NoRepeat);
+    // Alt+1 … Alt+6 still choose only the sound; the keyboard stays.
+    pressOnFocus(Qt::Key_1, Qt::AltModifier);
+    QCOMPARE(mWall->audioPane(), players[0]);
+    QVERIFY(videoOf(players[1])->hasFocus());
+}
+
+void VideoWallTest::digitForEmptySlotChangesNothing()
+{
+    const auto players = mWall->panes();
+    auto status = mWall->findChild<QWidget *>(QStringLiteral("wallStatus"));
+    QVERIFY(status);
+    videoOf(players[1])->setFocus();
+    QTRY_VERIFY(videoOf(players[1])->hasFocus());
+    pressOnFocus(Qt::Key_2);
+    QCOMPARE(pickedPane(), players[1]);
+    for (int key : {Qt::Key_3, Qt::Key_6}) {
+        pressOnFocus(key);
+        QCOMPARE(pickedPane(), players[1]);
+        QCOMPARE(audibleCount(), 1);
+        QCOMPARE(status->property("text").toString(), QStringLiteral("There is no pane %1; the wall has 2 panes.").arg(key - Qt::Key_0));
+    }
+    QCOMPARE(mWall->paneCount(), 2);
+    // Beyond the wall's six slots a digit is no pane key at all.
+    pressOnFocus(Qt::Key_7);
+    QCOMPARE(pickedPane(), players[1]);
+    QVERIFY(!status->property("text").toString().contains(QStringLiteral("pane 7")));
+}
+
+void VideoWallTest::tabAndPagingKeysCyclePanes()
+{
+    mWall->addUrls({mUrls[0]});
+    mWall->panes().last()->audioOutput()->setVolume(0);
+    const auto players = mWall->panes();
+    QCOMPARE(players.size(), 3);
+    videoOf(players[0])->setFocus();
+    QTRY_VERIFY(videoOf(players[0])->hasFocus());
+    const auto step = [this, &players](int key, Qt::KeyboardModifiers modifiers, int expected) {
+        pressOnFocus(key, modifiers);
+        QVERIFY2(pickedPane() == players[expected],
+                 qPrintable(QStringLiteral("%1 picked %2, not pane %3")
+                                .arg(QKeySequence(QKeyCombination(modifiers, Qt::Key(key))).toString())
+                                .arg(players.indexOf(mWall->audioPane()) + 1)
+                                .arg(expected + 1)));
+    };
+    // Forward, wrapping around after the last pane.
+    step(Qt::Key_Tab, Qt::NoModifier, 1);
+    step(Qt::Key_Tab, Qt::NoModifier, 2);
+    step(Qt::Key_Tab, Qt::NoModifier, 0);
+    // Backward, as Shift+Tab arrives both ways, wrapping before the first.
+    step(Qt::Key_Tab, Qt::ShiftModifier, 2);
+    step(Qt::Key_Backtab, Qt::ShiftModifier, 1);
+    // The paging keys for the right hand.
+    step(Qt::Key_PageDown, Qt::NoModifier, 2);
+    step(Qt::Key_PageDown, Qt::NoModifier, 0);
+    step(Qt::Key_PageUp, Qt::NoModifier, 2);
+    step(Qt::Key_PageUp, Qt::KeypadModifier, 1);
+    QCOMPARE(audibleCount(), 1);
+    // Without a focused pane the step counts from the pane heard.
+    auto background = mWall->findChild<QWidget *>(QStringLiteral("videoWallBackground"));
+    background->setFocus();
+    QTRY_VERIFY(background->hasFocus());
+    step(Qt::Key_Tab, Qt::NoModifier, 2);
+    // Ctrl+Alt+N is the same step, configurable.
+    step(Qt::Key_N, Qt::ControlModifier | Qt::AltModifier, 0);
+}
+
+void VideoWallTest::tabAndPagingKeysStayOnControls()
+{
+    const auto players = mWall->panes();
+    videoOf(players[0])->setFocus();
+    QTRY_VERIFY(videoOf(players[0])->hasFocus());
+    auto slider = players[0]->findChild<QSlider *>(QStringLiteral("seekSlider"));
+    QVERIFY(slider && slider->isVisible());
+    // On the seek slider the paging keys seek 30 seconds.
+    players[0]->player()->setPosition(6000);
+    QTRY_VERIFY(players[0]->player()->position() >= 6000);
+    slider->setFocus();
+    QTRY_VERIFY(slider->hasFocus());
+    pressOnFocus(Qt::Key_PageDown);
+    QTRY_VERIFY(players[0]->player()->position() < 4000);
+    QVERIFY(slider->hasFocus());
+    QCOMPARE(mWall->audioPane(), players[0]);
+    // Tab moves on through the controls instead of to the next pane, and
+    // never onto a video, where the keyboard would part from the sound.
+    for (int i = 0; i < 12; ++i) {
+        pressOnFocus(i % 3 == 2 ? Qt::Key_Backtab : Qt::Key_Tab, i % 3 == 2 ? Qt::ShiftModifier : Qt::NoModifier);
+        QWidget *focus = QApplication::focusWidget();
+        QVERIFY(focus && focus->isVisible());
+        QVERIFY2(!qobject_cast<QVideoWidget *>(focus), qPrintable(QString::number(i)));
+        QVERIFY(mWall->isAncestorOf(focus));
+        QCOMPARE(mWall->audioPane(), players[0]);
+    }
+    // A digit goes back to a pane from there.
+    pressOnFocus(Qt::Key_1);
+    QCOMPARE(pickedPane(), players[0]);
+    // Back on the video, Tab picks again.
+    videoOf(players[0])->setFocus();
+    QTRY_VERIFY(videoOf(players[0])->hasFocus());
+    pressOnFocus(Qt::Key_Tab);
+    QCOMPARE(pickedPane(), players[1]);
+}
+
+void VideoWallTest::pickingPaneSwitchesMaximizedPane()
+{
+    const auto players = mWall->panes();
+    videoOf(players[0])->setFocus();
+    QTRY_VERIFY(videoOf(players[0])->hasFocus());
+    pressOnFocus(Qt::Key_F);
+    QCOMPARE(mWall->enlargedPaneNumber(), 1);
+    // The maximized view shows whichever pane is picked.
+    pressOnFocus(Qt::Key_2);
+    QCOMPARE(mWall->enlargedPaneNumber(), 2);
+    QCOMPARE(pickedPane(), players[1]);
+    QVERIFY(players[1]->isVisible());
+    QVERIFY(!players[0]->isVisible());
+    pressOnFocus(Qt::Key_Tab);
+    QCOMPARE(mWall->enlargedPaneNumber(), 1);
+    QCOMPARE(pickedPane(), players[0]);
+    pressOnFocus(Qt::Key_PageUp);
+    QCOMPARE(mWall->enlargedPaneNumber(), 2);
+    QCOMPARE(pickedPane(), players[1]);
+    // The hidden pane plays on, and Escape returns to the grid with the pick kept.
+    QCOMPARE(players[0]->player()->playbackState(), QMediaPlayer::PlayingState);
+    pressOnFocus(Qt::Key_Escape);
+    QTRY_VERIFY(!mWall->isEnlarged());
+    QVERIFY(players[0]->isVisible() && players[1]->isVisible());
+    QCOMPARE(mWall->audioPane(), players[1]);
+}
+
+void VideoWallTest::pickingPanesInFullScreenLeavesControlsHidden()
+{
+    const auto players = mWall->panes();
+    auto chromeTimer = mWall->findChild<QTimer *>(QStringLiteral("wallChromeTimer"));
+    auto fullScreenButton = mWall->findChild<QToolButton *>(QStringLiteral("wallFullScreenButton"));
+    chromeTimer->setInterval(150);
+    // The pointer rests on the wall, where a maximized pane moves under it.
+    auto resting = videoOf(players[1]);
+    QCursor::setPos(resting->mapToGlobal(resting->rect().center()));
+    QTRY_COMPARE(QCursor::pos(), resting->mapToGlobal(resting->rect().center()));
+    QTest::mouseClick(fullScreenButton, Qt::LeftButton);
+    QTRY_VERIFY(mWindow->isFullScreen());
+    QTRY_VERIFY(mWall->chromeHidden());
+    QCOMPARE(revealedChrome(true), QString());
+    // From here on a reveal would stay, so a key that reveals cannot hide it.
+    chromeTimer->setInterval(60000);
+    videoOf(players[0])->setFocus();
+    QTRY_VERIFY(videoOf(players[0])->hasFocus());
+    const auto press = [this](int key, Qt::KeyboardModifiers modifiers, VideoPane *expected) {
+        pressOnFocus(key, modifiers);
+        QTest::qWait(40);
+        const QString shown = revealedChrome(true);
+        QVERIFY2(shown.isEmpty(), qPrintable(QStringLiteral("%1 revealed %2").arg(QKeySequence(QKeyCombination(modifiers, Qt::Key(key))).toString(), shown)));
+        QVERIFY2(pickedPane() == expected, qPrintable(QKeySequence(QKeyCombination(modifiers, Qt::Key(key))).toString()));
+    };
+    press(Qt::Key_2, Qt::NoModifier, players[1]);
+    press(Qt::Key_Tab, Qt::NoModifier, players[0]);
+    press(Qt::Key_Tab, Qt::ShiftModifier, players[1]);
+    press(Qt::Key_PageDown, Qt::NoModifier, players[0]);
+    press(Qt::Key_5, Qt::NoModifier, players[0]);
+    // Maximized, picking flips the pane shown, still without controls.
+    press(Qt::Key_F, Qt::NoModifier, players[0]);
+    QCOMPARE(mWall->enlargedPaneNumber(), 1);
+    press(Qt::Key_2, Qt::NoModifier, players[1]);
+    QCOMPARE(mWall->enlargedPaneNumber(), 2);
+    press(Qt::Key_F, Qt::NoModifier, players[1]);
+    QVERIFY(!mWall->isEnlarged());
+
+    // The picked pane stands out by its own border, the controls hidden.
+    const auto border = [](VideoPane *pane) {
+        QImage frame(pane->size(), QImage::Format_ARGB32_Premultiplied);
+        frame.fill(Qt::transparent);
+        pane->render(&frame, QPoint(), QRegion(), QWidget::DrawWindowBackground);
+        return frame.pixelColor(1, pane->height() / 2).rgba();
+    };
+    QColor highlight = players[1]->palette().color(QPalette::Highlight);
+    highlight.setAlpha(255);
+    QColor mid = players[0]->palette().color(QPalette::Mid);
+    mid.setAlpha(255);
+    QTRY_COMPARE(border(players[1]), highlight.rgba());
+    QCOMPARE(border(players[0]), mid.rgba());
+    const QString screenshotDir = qEnvironmentVariable("GHAWREN_TEST_SCREENSHOTS");
+    if (!screenshotDir.isEmpty()) {
+        QVERIFY(QDir().mkpath(screenshotDir));
+        QTest::qWait(300);
+        QVERIFY(mWindow->screen()->grabWindow(0).save(screenshotDir + QStringLiteral("/video-wall-fullscreen-picked-pane-2.png")));
+    }
+}
+
+void VideoWallTest::digitsStayTextInFieldsAndBrowser()
+{
+    const auto players = mWall->panes();
+    auto browser = mWindow->findChild<BrowseMainPage *>();
+    QAction *find = mWindow->actionCollection()->action(QStringLiteral("wall_find"));
+    QVERIFY(browser && find);
+    QCOMPARE(mWall->audioPane(), players[0]);
+    // The browser's name filter.
+    find->trigger();
+    auto editor = browser->findChild<NameFilterWidget *>()->findChild<QLineEdit *>();
+    QTRY_VERIFY(editor->hasFocus());
+    QTest::keyClicks(editor, QStringLiteral("2b1"));
+    QCOMPARE(editor->text(), QStringLiteral("2b1"));
+    QCOMPARE(mWall->audioPane(), players[0]);
+    QVERIFY(editor->hasFocus());
+    editor->clear();
+    QTest::keyClick(editor, Qt::Key_Escape);
+
+    // The playlist window's search.
+    VideoPane *pane = players[1];
+    pane->setPlaylist({mUrls[0], mUrls[1]}, 0);
+    pane->showPlaylist();
+    auto panel = pane->findChild<QDialog *>(QStringLiteral("panePlaylistPanel"));
+    QVERIFY(panel);
+    QVERIFY(QTest::qWaitForWindowExposed(panel));
+    auto filter = panel->findChild<QLineEdit *>(QStringLiteral("playlistFilter"));
+    panel->activateWindow();
+    filter->setFocus();
+    QTRY_VERIFY(filter->hasFocus());
+    QTest::keyClicks(filter, QStringLiteral("1b"));
+    QCOMPARE(filter->text(), QStringLiteral("1b"));
+    QCOMPARE(mWall->audioPane(), players[0]);
+    panel->close();
+
+    // The file list keeps digits and letters for its type-ahead search.
+    mWindow->activateWindow();
+    QVERIFY(QTest::qWaitForWindowActive(mWindow));
+    auto view = browser->thumbnailView();
+    view->setFocus();
+    QTRY_VERIFY(view->hasFocus());
+    for (int key : {Qt::Key_2, Qt::Key_B}) {
+        pressOnFocus(key);
+        QVERIFY(view->hasFocus());
+        QCOMPARE(mWall->audioPane(), players[0]);
+    }
+    QTest::qWait(QApplication::keyboardInputInterval() + 100);
+    pressOnFocus(Qt::Key_I);
+    QTRY_VERIFY(view->currentIndex().data().toString().startsWith(QStringLiteral("image")));
+}
+
+void VideoWallTest::browserAndWallJumpBothWays()
+{
+    const auto players = mWall->panes();
+    auto browser = mWindow->findChild<BrowseMainPage *>();
+    auto view = browser->thumbnailView();
+    videoOf(players[1])->setFocus();
+    QTRY_VERIFY(videoOf(players[1])->hasFocus());
+    pressOnFocus(Qt::Key_2);
+    QCOMPARE(pickedPane(), players[1]);
+    // B goes to the browser's file list; the sound stays.
+    pressOnFocus(Qt::Key_B);
+    QTRY_VERIFY(view->hasFocus());
+    QCOMPARE(mWall->audioPane(), players[1]);
+    // Tab there comes back to the picked pane.
+    pressOnFocus(Qt::Key_Tab);
+    QCOMPARE(pickedPane(), players[1]);
+    // A hidden browser comes back for B.
+    mWindow->actionCollection()->action(QStringLiteral("wall_hide_browser"))->setChecked(true);
+    QTRY_VERIFY(!view->isVisible());
+    QVERIFY(videoOf(players[1])->hasFocus());
+    pressOnFocus(Qt::Key_B);
+    QTRY_VERIFY(view->isVisible());
+    QTRY_VERIFY(view->hasFocus());
+    // Ctrl+Alt+N from the browser returns to the picked pane as well.
+    pressOnFocus(Qt::Key_N, Qt::ControlModifier | Qt::AltModifier);
+    QCOMPARE(pickedPane(), players[1]);
+    QCOMPARE(mWall->audioPane(), players[1]);
+}
+
+void VideoWallTest::shortcutHelpListsPanePickingFirst()
+{
+    mWindow->actionCollection()->action(QStringLiteral("wall_shortcut_help"))->trigger();
+    QTRY_VERIFY(shortcutHelp()->isVisible());
+    const QStringList lines = shortcutHelpLines();
+    const auto native = [](QKeyCombination key) {
+        return QKeySequence(key).toString(QKeySequence::NativeText);
+    };
+    // The picking keys lead the list, ahead of the pane keys and the chords.
+    QCOMPARE(lines.value(0), QStringLiteral("Pick a pane"));
+    QCOMPARE(lines.value(1), QStringLiteral("1 … 6\tPick that pane: its keys and its sound"));
+    QCOMPARE(lines.value(2), native(Qt::Key_Tab) + QStringLiteral(" / ") + native(Qt::Key_PageDown) + QStringLiteral("\tNext pane"));
+    QCOMPARE(lines.value(3), native(Qt::SHIFT | Qt::Key_Tab) + QStringLiteral(" / ") + native(Qt::Key_PageUp) + QStringLiteral("\tPrevious pane"));
+    QCOMPARE(lines.value(4), QStringLiteral("B\tGo to the browser (Tab comes back)"));
+    QVERIFY(lines.contains(QStringLiteral("Ctrl+Tab\tShow the controls and move onto them")));
+    QVERIFY(lines.indexOf(QStringLiteral("Focused pane")) > 4);
+    QVERIFY(lines.indexOf(QStringLiteral("Wall")) > lines.indexOf(QStringLiteral("Focused pane")));
+    // The chords stay as alternatives under Wall.
+    QVERIFY(lines.indexOf(QStringLiteral("Alt+1 … Alt+6\tChoose sound from pane 1–6")) > lines.indexOf(QStringLiteral("Wall")));
+    QVERIFY(lines.indexOf(QStringLiteral("Ctrl+Alt+N\tPick the next pane")) > lines.indexOf(QStringLiteral("Wall")));
+
+    // The wall claims these keys before the window's commands; none of those
+    // may be left unreachable from the wall.
+    QStringList shadowed;
+    for (QAction *action : mWindow->actionCollection()->actions()) {
+        if (!action->isEnabled())
+            continue;
+        for (const QKeySequence &shortcut : action->shortcuts()) {
+            if (shortcut.count() != 1)
+                continue;
+            const QKeyCombination combination = shortcut[0];
+            const Qt::KeyboardModifiers modifiers = combination.keyboardModifiers() & ~Qt::KeypadModifier;
+            const int key = combination.key();
+            const bool digit = key >= Qt::Key_1 && key <= Qt::Key_6 && modifiers == Qt::NoModifier;
+            const bool tab = (key == Qt::Key_Tab || key == Qt::Key_Backtab) && (modifiers & ~(Qt::ShiftModifier | Qt::ControlModifier)) == Qt::NoModifier;
+            const bool plain = (key == Qt::Key_PageUp || key == Qt::Key_PageDown || key == Qt::Key_B) && modifiers == Qt::NoModifier;
+            if (digit || tab || plain)
+                shadowed << shortcut.toString() + QStringLiteral(": ") + action->objectName();
+        }
+    }
+    QVERIFY2(shadowed.isEmpty(), qPrintable(shadowed.join(QStringLiteral("; "))));
 }
 
 void VideoWallTest::browseTo(const QString &path)

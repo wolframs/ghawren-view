@@ -8,7 +8,9 @@
 #include <QPointer>
 #include <QUrl>
 #include <QWidget>
+#include <functional>
 class QAction;
+class QKeyEvent;
 class QGridLayout;
 class KSqueezedTextLabel;
 class QSplitter;
@@ -94,6 +96,12 @@ public Q_SLOTS:
     void setSourcePlayback(bool playing);
     void setBrowserVisible(bool visible);
     void selectAudioNumber(int number);
+    // Picking a pane gives it the keyboard and the sound at once; a
+    // maximized wall shows the picked pane instead.
+    void pickPaneNumber(int number);
+    // From inside the wall, picks the pane `step` places on from the current
+    // one, wrapping around; from outside it, returns to the picked pane.
+    void pickAdjacentPane(int step);
     void undo();
     void toggleEnlargedPane(int number = 0);
     void restoreGrid();
@@ -134,6 +142,13 @@ private:
     Snapshot snapshot(VideoPane *pane) const;
     VideoPane *createPane(const QUrl &url, bool playing);
     void selectAudio(VideoPane *pane, bool userChoice = true);
+    void pickPane(VideoPane *pane);
+    // The wall's own plain keys for the widget that holds focus; empty when
+    // the key keeps its usual meaning there.
+    std::function<void()> wallKey(QObject *watched, const QKeyEvent *event);
+    // Header, vacant-slot and pane title or transport controls.
+    bool isControl(const QWidget *widget) const;
+    void focusAdjacentControl(bool forward);
     void routeAudio();
     void removePane(VideoPane *pane);
     void showPaneMenu(VideoPane *pane, const QPoint &point);
