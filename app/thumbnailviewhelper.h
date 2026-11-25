@@ -29,6 +29,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301, USA.
 #include <lib/thumbnailview/abstractthumbnailviewhelper.h>
 
 class KActionCollection;
+class QMenu;
 
 namespace Gwenview
 {
@@ -48,6 +49,11 @@ public:
 
 public Q_SLOTS:
     void setCurrentDirUrl(const QUrl &);
+
+Q_SIGNALS:
+    // Lets the window add entries that need more than an action, such as the
+    // wall's folder split, at their place in the menu.
+    void contextMenuExtending(QMenu *menu, QWidget *view);
 
 private:
     ThumbnailViewHelperPrivate *const d;

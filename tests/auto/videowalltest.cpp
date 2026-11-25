@@ -3,6 +3,7 @@
 */
 #include <app/browsemainpage.h>
 #include <app/filtercontroller.h>
+#include <app/folderviewcontextmanageritem.h>
 #include <app/mainwindow.h>
 #include <app/videopane.h>
 #include <app/videowallpage.h>
@@ -20,6 +21,7 @@
 #include <QDir>
 #include <QDragEnterEvent>
 #include <QDropEvent>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
@@ -48,9 +50,11 @@
 #include <QWheelEvent>
 #include <QWindow>
 #include <qpa/qwindowsysteminterface.h>
+#include <functional>
 
 #include <KAboutData>
 #include <KActionCollection>
+#include <KActionMenu>
 #include <KConfig>
 #include <KConfigGroup>
 #include <KLocalizedString>
@@ -118,8 +122,24 @@ private Q_SLOTS:
     void shortcutHelpLeavesFullscreenChromeHidden();
     void questionMarkStillTypesIntoTextFields();
     void wallShortcutsAreUnambiguous();
+    void splitChunksAreConsecutiveAndBalanced();
+    void splitCurrentFolderIntoPanes_data();
+    void splitCurrentFolderIntoPanes();
+    void splitMenuDisablesImpossibleCounts();
+    void splitFitsBesideOpenPanes();
+    void splitWithoutRoomReplacesWallAndUndoRestores();
+    void folderContextMenuSplitsSubfolderInBrowserOrder();
+    void folderTreeMenuOffersSplit();
+    void splitActionFromBrowseSwitchesToWall();
+    void largeFolderSplitCreatesOnlyPanePlayers();
 
 private:
+    QString splitFolder(const QString &name) const;
+    void browseTo(const QString &path);
+    QMenu *openSplitActionMenu();
+    QMenu *contextSplitMenu(QMenu *popup) const;
+    void withContextMenu(const std::function<void()> &open, const std::function<void(QMenu *)> &inspect);
+    QStringList splitSeries() const;
     QTemporaryDir mFixtures;
     QList<QUrl> mUrls;
     QUrl mSilentUrl;
@@ -212,6 +232,41 @@ void VideoWallTest::initTestCase()
     QImage image(16, 16, QImage::Format_ARGB32_Premultiplied);
     image.fill(Qt::red);
     QVERIFY(image.save(mFixtures.path() + QStringLiteral("/image.png")));
+
+    // Folders to split: a numbered series among other files, small and empty
+    // folders, and a large one. Copies are enough; content does not matter.
+    for (const QString &name : {QStringLiteral("series"), QStringLiteral("three"), QStringLiteral("single"), QStringLiteral("empty"), QStringLiteral("large")})
+        QVERIFY(QDir().mkpath(splitFolder(name)));
+    for (const QString &name : splitSeries())
+        QVERIFY(QFile::copy(mUrls[0].toLocalFile(), splitFolder(QStringLiteral("series")) + QLatin1Char('/') + name));
+    for (const QString &folder : {QStringLiteral("series"), QStringLiteral("single"), QStringLiteral("empty")})
+        QVERIFY(image.save(splitFolder(folder) + QStringLiteral("/cover.png")));
+    QFile notes(splitFolder(QStringLiteral("series")) + QStringLiteral("/notes.txt"));
+    QVERIFY(notes.open(QIODevice::WriteOnly));
+    notes.write("not a video\n");
+    notes.close();
+    for (int i = 1; i <= 3; ++i)
+        QVERIFY(QFile::copy(mUrls[1].toLocalFile(), splitFolder(QStringLiteral("three")) + QStringLiteral("/part-%1.mp4").arg(i)));
+    QVERIFY(QFile::copy(mUrls[1].toLocalFile(), splitFolder(QStringLiteral("single")) + QStringLiteral("/only.mp4")));
+    for (int i = 1; i <= 240; ++i)
+        QVERIFY(QFile::link(mUrls[i % 2].toLocalFile(), splitFolder(QStringLiteral("large")) + QStringLiteral("/clip-%1.mp4").arg(i, 3, 10, QLatin1Char('0'))));
+}
+
+QString VideoWallTest::splitFolder(const QString &name) const
+{
+    return mFixtures.path() + QStringLiteral("/split/") + name;
+}
+
+QStringList VideoWallTest::splitSeries() const
+{
+    // Natural order puts episode 10 last; plain text order would not.
+    return {QStringLiteral("ep-1.mp4"),
+            QStringLiteral("ep-2.mp4"),
+            QStringLiteral("ep-3.mp4"),
+            QStringLiteral("ep-4.mp4"),
+            QStringLiteral("ep-5.mp4"),
+            QStringLiteral("ep-9.mp4"),
+            QStringLiteral("ep-10.mp4")};
 }
 
 void VideoWallTest::init()
@@ -2395,6 +2450,440 @@ void VideoWallTest::wallShortcutsAreUnambiguous()
     QTRY_COMPARE(QApplication::focusWidget(), filter);
     QCOMPARE(found.count(), 1);
     panel->close();
+}
+
+void VideoWallTest::browseTo(const QString &path)
+{
+    auto browser = mWindow->findChild<BrowseMainPage *>();
+    QVERIFY(browser);
+    const QUrl url = QUrl::fromLocalFile(path);
+    browser->urlNavigator()->setLocationUrl(url);
+    QTRY_COMPARE(mWindow->contextManager()->currentDirUrl(), url);
+}
+
+QMenu *VideoWallTest::openSplitActionMenu()
+{
+    auto split = qobject_cast<KActionMenu *>(mWindow->actionCollection()->action(QStringLiteral("wall_split_folder")));
+    if (!split || !split->isEnabled())
+        return nullptr;
+    split->trigger();
+    QMenu *menu = split->menu();
+    if (!QTest::qWaitFor([menu] {
+            return menu->isVisible();
+        }))
+        return nullptr;
+    return menu;
+}
+
+QMenu *VideoWallTest::contextSplitMenu(QMenu *popup) const
+{
+    return popup ? popup->findChild<QMenu *>(QStringLiteral("splitFolderMenu")) : nullptr;
+}
+
+void VideoWallTest::withContextMenu(const std::function<void()> &open, const std::function<void(QMenu *)> &inspect)
+{
+    bool inspected = false;
+    // The menu runs its own event loop; look at it from inside that loop.
+    QTimer::singleShot(0, this, [&] {
+        auto popup = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        inspected = popup != nullptr;
+        if (!popup)
+            return;
+        inspect(popup);
+        popup->close();
+    });
+    open();
+    QVERIFY(inspected);
+}
+
+// Menu text as shown, without the accelerator marks KDE adds on its own.
+static QString menuText(const QAction *action)
+{
+    return action->text().remove(QLatin1Char('&'));
+}
+
+static QStringList playlistNames(VideoPane *pane)
+{
+    QStringList names;
+    for (const QUrl &url : pane->playlist())
+        names.append(url.fileName());
+    return names;
+}
+
+static int videoRows(QAbstractItemModel *model)
+{
+    int count = 0;
+    for (int row = 0; row < model->rowCount(); ++row)
+        count += model->index(row, 0).data().toString().endsWith(QLatin1String(".mp4"));
+    return count;
+}
+
+void VideoWallTest::splitChunksAreConsecutiveAndBalanced()
+{
+    QList<QUrl> urls;
+    for (int i = 0; i < 17; ++i)
+        urls.append(QUrl::fromLocalFile(QStringLiteral("/videos/%1.mp4").arg(i)));
+    for (int count = 1; count <= VideoWallPage::MaxPaneCount; ++count) {
+        const auto chunks = VideoWallPage::splitIntoChunks(urls, count);
+        QCOMPARE(chunks.size(), count);
+        QList<QUrl> joined;
+        for (int i = 0; i < chunks.size(); ++i) {
+            joined += chunks[i];
+            QVERIFY(qAbs(chunks[i].size() - chunks.first().size()) <= 1);
+            if (i > 0)
+                QVERIFY(chunks[i].size() <= chunks[i - 1].size());
+        }
+        QCOMPARE(joined, urls);
+    }
+    const auto seven = VideoWallPage::splitIntoChunks(urls.mid(0, 7), 4);
+    QCOMPARE(seven.size(), 4);
+    QCOMPARE(seven[0], urls.mid(0, 2));
+    QCOMPARE(seven[3], urls.mid(6, 1));
+    QCOMPARE(VideoWallPage::splitIntoChunks(urls.mid(0, 3), 6).size(), 3);
+    QVERIFY(VideoWallPage::splitIntoChunks({}, 3).isEmpty());
+}
+
+void VideoWallTest::splitCurrentFolderIntoPanes_data()
+{
+    QTest::addColumn<int>("count");
+    QTest::addColumn<QList<int>>("sizes");
+    QTest::newRow("2 panes") << 2 << QList<int>{4, 3};
+    QTest::newRow("3 panes") << 3 << QList<int>{3, 2, 2};
+    QTest::newRow("4 panes") << 4 << QList<int>{2, 2, 2, 1};
+}
+
+void VideoWallTest::splitCurrentFolderIntoPanes()
+{
+    QFETCH(int, count);
+    QFETCH(QList<int>, sizes);
+    mWall->clear();
+    browseTo(splitFolder(QStringLiteral("series")));
+    auto browser = mWindow->findChild<BrowseMainPage *>();
+    QTRY_COMPARE(videoRows(browser->thumbnailView()->model()), 7);
+    QVERIFY(browser->splitFolderButton() && browser->splitFolderButton()->isVisible());
+    QMenu *menu = openSplitActionMenu();
+    QVERIFY(menu);
+    QAction *entry = menu->findChild<QAction *>(QStringLiteral("splitInto%1").arg(count));
+    QVERIFY(entry && entry->isEnabled());
+    QVERIFY2(!menuText(entry).contains(QStringLiteral("replaces")), qPrintable(menuText(entry)));
+    menu->hide();
+    entry->trigger();
+    QCOMPARE(mWall->paneCount(), count);
+    QStringList order;
+    for (int i = 0; i < count; ++i) {
+        VideoPane *pane = mWall->panes()[i];
+        QCOMPARE(pane->playlist().size(), sizes[i]);
+        QCOMPARE(pane->repeatMode(), VideoPane::RepeatPlaylist);
+        QVERIFY(pane->playbackIntent());
+        order += playlistNames(pane);
+    }
+    // Every video once, consecutive and in browser order; cover.png and notes.txt are left out.
+    QCOMPARE(order, splitSeries());
+    QCOMPARE(mWall->findChildren<QMediaPlayer *>().count(), count);
+    for (VideoPane *pane : mWall->panes())
+        QTRY_VERIFY_WITH_TIMEOUT(pane->player()->playbackState() == QMediaPlayer::PlayingState, 10000);
+}
+
+void VideoWallTest::splitMenuDisablesImpossibleCounts()
+{
+    auto browser = mWindow->findChild<BrowseMainPage *>();
+    browseTo(splitFolder(QStringLiteral("three")));
+    QTRY_COMPARE(videoRows(browser->thumbnailView()->model()), 3);
+    QMenu *menu = openSplitActionMenu();
+    QVERIFY(menu);
+    for (int count = 2; count <= VideoWallPage::MaxPaneCount; ++count) {
+        QAction *entry = menu->findChild<QAction *>(QStringLiteral("splitInto%1").arg(count));
+        QVERIFY(entry);
+        QCOMPARE(entry->isEnabled(), count <= 3);
+        if (count > 3)
+            QVERIFY2(entry->toolTip().contains(QStringLiteral("Needs at least %1 videos").arg(count)), qPrintable(entry->toolTip()));
+    }
+    menu->hide();
+
+    for (const auto &[folder, reason] : {std::pair{QStringLiteral("single"), QStringLiteral("Only 1 video")}, std::pair{QStringLiteral("empty"), QStringLiteral("No videos")}}) {
+        browseTo(splitFolder(folder));
+        QTRY_VERIFY(browser->thumbnailView()->model()->rowCount() >= 1);
+        QTRY_COMPARE(videoRows(browser->thumbnailView()->model()), folder == QStringLiteral("single") ? 1 : 0);
+        menu = openSplitActionMenu();
+        QVERIFY(menu);
+        QVERIFY(!menu->findChild<QAction *>(QStringLiteral("splitInto2")));
+        const auto actions = menu->actions();
+        QCOMPARE(actions.size(), 1);
+        QVERIFY(!actions.first()->isEnabled());
+        QVERIFY2(menuText(actions.first()).contains(reason), qPrintable(menuText(actions.first())));
+        menu->hide();
+    }
+
+    // The same reasons on a right-clicked subfolder, without opening it.
+    browseTo(mFixtures.path() + QStringLiteral("/split"));
+    QTRY_COMPARE(browser->thumbnailView()->model()->rowCount(), 5);
+    for (const auto &[folder, reason] : {std::pair{QStringLiteral("single"), QStringLiteral("only 1 video")}, std::pair{QStringLiteral("empty"), QStringLiteral("no videos")}}) {
+        const QUrl url = QUrl::fromLocalFile(splitFolder(folder));
+        mWindow->contextManager()->setUrlToSelect(url);
+        QTRY_COMPARE(mWindow->contextManager()->selectedFileItemList().size(), 1);
+        QTRY_COMPARE(mWindow->contextManager()->selectedFileItemList().first().url(), url);
+        withContextMenu(
+            [browser] {
+                Q_EMIT browser->thumbnailView()->customContextMenuRequested(QPoint(10, 10));
+            },
+            [this, reason](QMenu *popup) {
+                QMenu *split = contextSplitMenu(popup);
+                QVERIFY(split);
+                QTRY_VERIFY(!menuText(split->menuAction()).contains(QStringLiteral("counting")));
+                QVERIFY(!split->menuAction()->isEnabled());
+                QVERIFY2(menuText(split->menuAction()).contains(reason), qPrintable(menuText(split->menuAction())));
+            });
+    }
+    QCOMPARE(mWall->paneCount(), 2);
+}
+
+void VideoWallTest::splitFitsBesideOpenPanes()
+{
+    browseTo(splitFolder(QStringLiteral("series")));
+    QTRY_COMPARE(videoRows(mWindow->findChild<BrowseMainPage *>()->thumbnailView()->model()), 7);
+    const auto before = mWall->panes();
+    QMenu *menu = openSplitActionMenu();
+    QVERIFY(menu);
+    for (int count = 2; count <= VideoWallPage::MaxPaneCount; ++count) {
+        QAction *entry = menu->findChild<QAction *>(QStringLiteral("splitInto%1").arg(count));
+        QVERIFY(entry && entry->isEnabled());
+        // Two panes are open: up to four more fit beside them.
+        QCOMPARE(menuText(entry).contains(QStringLiteral("replaces wall")), count > 4);
+    }
+    QAction *four = menu->findChild<QAction *>(QStringLiteral("splitInto4"));
+    menu->hide();
+    four->trigger();
+    QCOMPARE(mWall->paneCount(), 6);
+    QCOMPARE(mWall->panes().mid(0, 2), before);
+    QCOMPARE(before[0]->repeatMode(), VideoPane::NoRepeat);
+    QStringList order;
+    for (VideoPane *pane : mWall->panes().mid(2)) {
+        QCOMPARE(pane->repeatMode(), VideoPane::RepeatPlaylist);
+        order += playlistNames(pane);
+    }
+    QCOMPARE(order, splitSeries());
+    // Adding beside the wall removes nothing, so it leaves nothing to undo.
+    QVERIFY(!mWindow->actionCollection()->action(QStringLiteral("wall_undo"))->isEnabled());
+    QCOMPARE(mWall->findChildren<QMediaPlayer *>().count(), 6);
+}
+
+void VideoWallTest::splitWithoutRoomReplacesWallAndUndoRestores()
+{
+    mWall->addUrls({mUrls[1], mSilentUrl});
+    QCOMPARE(mWall->paneCount(), 4);
+    for (VideoPane *pane : mWall->panes())
+        pane->audioOutput()->setVolume(0);
+    const QList<QUrl> before = mWall->urls();
+    browseTo(splitFolder(QStringLiteral("series")));
+    QTRY_COMPARE(videoRows(mWindow->findChild<BrowseMainPage *>()->thumbnailView()->model()), 7);
+    QMenu *menu = openSplitActionMenu();
+    QVERIFY(menu);
+    QAction *two = menu->findChild<QAction *>(QStringLiteral("splitInto2"));
+    QAction *three = menu->findChild<QAction *>(QStringLiteral("splitInto3"));
+    QVERIFY(two && three);
+    QVERIFY(!menuText(two).contains(QStringLiteral("replaces wall")));
+    QVERIFY2(menuText(three).contains(QStringLiteral("replaces wall")), qPrintable(menuText(three)));
+    QVERIFY2(three->toolTip().contains(QStringLiteral("Closes the 4 open panes")), qPrintable(three->toolTip()));
+    menu->hide();
+    three->trigger();
+    QCOMPARE(mWall->paneCount(), 3);
+    // The replaced panes release their players at once.
+    QCOMPARE(mWall->findChildren<QMediaPlayer *>().count(), 3);
+    QStringList order;
+    for (VideoPane *pane : mWall->panes())
+        order += playlistNames(pane);
+    QCOMPARE(order, splitSeries());
+    QVERIFY(mWall->audioPane() == mWall->panes().first());
+    for (VideoPane *pane : mWall->panes())
+        QTRY_VERIFY_WITH_TIMEOUT(pane->player()->playbackState() == QMediaPlayer::PlayingState, 10000);
+
+    QAction *undo = mWindow->actionCollection()->action(QStringLiteral("wall_undo"));
+    QVERIFY(undo && undo->isEnabled());
+    undo->trigger();
+    QCOMPARE(mWall->paneCount(), 4);
+    QCOMPARE(mWall->urls(), before);
+    QCOMPARE(mWall->findChildren<QMediaPlayer *>().count(), 4);
+    QVERIFY(!undo->isEnabled());
+}
+
+void VideoWallTest::folderContextMenuSplitsSubfolderInBrowserOrder()
+{
+    auto browser = mWindow->findChild<BrowseMainPage *>();
+    browseTo(mFixtures.path() + QStringLiteral("/split"));
+    QTRY_COMPARE(browser->thumbnailView()->model()->rowCount(), 5);
+    const QUrl series = QUrl::fromLocalFile(splitFolder(QStringLiteral("series")));
+    mWindow->contextManager()->setUrlToSelect(series);
+    QTRY_COMPARE(mWindow->contextManager()->selectedFileItemList().size(), 1);
+    QTRY_COMPARE(mWindow->contextManager()->selectedFileItemList().first().url(), series);
+    const QString screenshotDir = qEnvironmentVariable("GHAWREN_TEST_SCREENSHOTS");
+    const auto openMenu = [browser] {
+        auto view = browser->thumbnailView();
+        Q_EMIT view->customContextMenuRequested(view->rect().center());
+    };
+    withContextMenu(openMenu, [this, screenshotDir](QMenu *popup) {
+        QMenu *split = contextSplitMenu(popup);
+        QVERIFY(split);
+        // Listed in the background; the entry fills in when the count is known.
+        QTRY_VERIFY(split->menuAction()->isEnabled());
+        QCOMPARE(menuText(split->menuAction()), QStringLiteral("Split 7 videos across panes"));
+        QAction *three = split->findChild<QAction *>(QStringLiteral("splitInto3"));
+        QVERIFY(three && three->isEnabled());
+        QVERIFY(!menuText(three).contains(QStringLiteral("replaces")));
+        if (!screenshotDir.isEmpty()) {
+            popup->setActiveAction(split->menuAction());
+            split->popup(popup->mapToGlobal(popup->actionGeometry(split->menuAction()).topRight()));
+            QTest::qWait(300);
+            QVERIFY(QGuiApplication::primaryScreen()->grabWindow(0).save(screenshotDir + QStringLiteral("/split-folder-context-menu.png")));
+            split->hide();
+        }
+        popup->hide();
+        three->trigger();
+    });
+    QCOMPARE(mWall->paneCount(), 5);
+    QStringList order;
+    for (VideoPane *pane : mWall->panes().mid(2)) {
+        QCOMPARE(pane->repeatMode(), VideoPane::RepeatPlaylist);
+        order += playlistNames(pane);
+    }
+    QCOMPARE(order, splitSeries());
+    QCOMPARE(playlistNames(mWall->panes()[2]), splitSeries().mid(0, 3));
+
+    // A descending browser sort reverses the order of the listed subfolder too.
+    QAction *descending = mWindow->actionCollection()->action(QStringLiteral("sort_desc"));
+    QVERIFY(descending);
+    descending->setChecked(true);
+    QTRY_COMPARE(mWindow->contextManager()->selectedFileItemList().size(), 1);
+    withContextMenu(openMenu, [this](QMenu *popup) {
+        QMenu *split = contextSplitMenu(popup);
+        QVERIFY(split);
+        QTRY_VERIFY(split->menuAction()->isEnabled());
+        QAction *two = split->findChild<QAction *>(QStringLiteral("splitInto2"));
+        QVERIFY(two && menuText(two).contains(QStringLiteral("replaces wall")));
+        popup->hide();
+        two->trigger();
+    });
+    descending->setChecked(false);
+    QCOMPARE(mWall->paneCount(), 2);
+    QStringList reversed = splitSeries();
+    std::reverse(reversed.begin(), reversed.end());
+    QCOMPARE(playlistNames(mWall->panes()[0]) + playlistNames(mWall->panes()[1]), reversed);
+}
+
+void VideoWallTest::folderTreeMenuOffersSplit()
+{
+    auto tree = mWindow->findChild<FolderViewContextManagerItem *>();
+    QVERIFY(tree);
+    withContextMenu(
+        [this, tree] {
+            Q_EMIT tree->folderContextMenuRequested(QUrl::fromLocalFile(splitFolder(QStringLiteral("series"))), mWindow->geometry().center());
+        },
+        [this](QMenu *popup) {
+            QCOMPARE(popup->objectName(), QStringLiteral("folderTreeMenu"));
+            QMenu *split = contextSplitMenu(popup);
+            QVERIFY(split);
+            QTRY_VERIFY(split->menuAction()->isEnabled());
+            QCOMPARE(menuText(split->menuAction()), QStringLiteral("Split 7 videos across panes"));
+            QAction *two = split->findChild<QAction *>(QStringLiteral("splitInto2"));
+            QVERIFY(two);
+            popup->hide();
+            two->trigger();
+        });
+    QCOMPARE(mWall->paneCount(), 4);
+    QCOMPARE(playlistNames(mWall->panes()[2]), splitSeries().mid(0, 4));
+    QCOMPARE(playlistNames(mWall->panes()[3]), splitSeries().mid(4));
+}
+
+void VideoWallTest::splitActionFromBrowseSwitchesToWall()
+{
+    QAction *split = mWindow->actionCollection()->action(QStringLiteral("wall_split_folder"));
+    QVERIFY(split);
+    // Registered with the wall like its other commands; no default shortcut.
+    QVERIFY(split->shortcut().isEmpty());
+    mWindow->actionCollection()->action(QStringLiteral("browse"))->trigger();
+    QTRY_VERIFY(!mWall->isVisible());
+    auto browser = mWindow->findChild<BrowseMainPage *>();
+    browseTo(splitFolder(QStringLiteral("series")));
+    QTRY_COMPARE(videoRows(browser->thumbnailView()->model()), 7);
+    QVERIFY(split->isEnabled());
+    QVERIFY(browser->splitFolderButton()->isVisible());
+    QMenu *menu = openSplitActionMenu();
+    QVERIFY(menu);
+    const QString screenshotDir = qEnvironmentVariable("GHAWREN_TEST_SCREENSHOTS");
+    if (!screenshotDir.isEmpty()) {
+        QTest::qWait(300);
+        QVERIFY(QGuiApplication::primaryScreen()->grabWindow(0).save(screenshotDir + QStringLiteral("/split-folder-button-browse.png")));
+    }
+    QAction *two = menu->findChild<QAction *>(QStringLiteral("splitInto2"));
+    QVERIFY(two && two->isEnabled());
+    menu->hide();
+    two->trigger();
+    QVERIFY(mWall->isVisible());
+    QCOMPARE(mWall->paneCount(), 4);
+    QCOMPARE(playlistNames(mWall->panes()[2]) + playlistNames(mWall->panes()[3]), splitSeries());
+    // As with Add selected from Browse, the returning wall waits for Resume.
+    QVERIFY(mWall->panes()[2]->playbackIntent());
+    if (!screenshotDir.isEmpty()) {
+        mWall->togglePauseAll();
+        for (VideoPane *pane : mWall->panes())
+            QTRY_VERIFY_WITH_TIMEOUT(pane->findChild<QVideoWidget *>()->videoSink()->videoFrame().isValid(), 10000);
+        QTest::qWait(300);
+        QVERIFY(mWindow->screen()->grabWindow(mWindow->winId()).save(screenshotDir + QStringLiteral("/split-folder-result.png")));
+    }
+}
+
+void VideoWallTest::largeFolderSplitCreatesOnlyPanePlayers()
+{
+    auto browser = mWindow->findChild<BrowseMainPage *>();
+    browseTo(mFixtures.path() + QStringLiteral("/split"));
+    QTRY_COMPARE(browser->thumbnailView()->model()->rowCount(), 5);
+    const QUrl large = QUrl::fromLocalFile(splitFolder(QStringLiteral("large")));
+    mWindow->contextManager()->setUrlToSelect(large);
+    QTRY_COMPARE(mWindow->contextManager()->selectedFileItemList().size(), 1);
+    QTRY_COMPARE(mWindow->contextManager()->selectedFileItemList().first().url(), large);
+    // Opening the menu and listing the folder must leave the event loop running.
+    QElapsedTimer gap;
+    qint64 longestGap = 0;
+    QTimer ticker;
+    ticker.setInterval(10);
+    connect(&ticker, &QTimer::timeout, this, [&] {
+        longestGap = qMax(longestGap, gap.restart());
+    });
+    gap.start();
+    ticker.start();
+    withContextMenu(
+        [browser] {
+            Q_EMIT browser->thumbnailView()->customContextMenuRequested(QPoint(10, 10));
+        },
+        [&](QMenu *popup) {
+            QMenu *split = contextSplitMenu(popup);
+            QVERIFY(split);
+            QTRY_VERIFY_WITH_TIMEOUT(split->menuAction()->isEnabled(), 15000);
+            ticker.stop();
+            longestGap = qMax(longestGap, gap.elapsed());
+            QCOMPARE(menuText(split->menuAction()), QStringLiteral("Split 240 videos across panes"));
+            QAction *six = split->findChild<QAction *>(QStringLiteral("splitInto6"));
+            QVERIFY(six);
+            QVERIFY2(menuText(six).contains(QStringLiteral("40 videos each")), qPrintable(menuText(six)));
+            QVERIFY(menuText(six).contains(QStringLiteral("replaces wall")));
+            popup->hide();
+            six->trigger();
+        });
+    qInfo() << "Longest event-loop gap while listing 240 videos:" << longestGap << "ms";
+    QVERIFY2(longestGap < 1000, qPrintable(QString::number(longestGap)));
+    QCOMPARE(mWall->paneCount(), 6);
+    QStringList order;
+    for (VideoPane *pane : mWall->panes()) {
+        QCOMPARE(pane->playlist().size(), 40);
+        order += playlistNames(pane);
+    }
+    QCOMPARE(order.size(), 240);
+    QCOMPARE(order.first(), QStringLiteral("clip-001.mp4"));
+    QCOMPARE(order.last(), QStringLiteral("clip-240.mp4"));
+    QStringList sorted = order;
+    sorted.sort();
+    QCOMPARE(order, sorted);
+    // Queued entries are only URLs: one player per pane.
+    QCOMPARE(mWall->findChildren<QMediaPlayer *>().count(), 6);
 }
 
 QTEST_MAIN(VideoWallTest)

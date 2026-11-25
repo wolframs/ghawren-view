@@ -799,6 +799,11 @@ void VideoWallPage::setAction(const QString &key, QAction *action)
         mWallMenu->addAction(action);
     else if (key == QStringLiteral("wall_playlist_add") || key == QStringLiteral("wall_playlist_append"))
         mAddMenu->addAction(action);
+    else if (key == QStringLiteral("wall_split_folder")) {
+        // Its own menu lists the pane counts, so it shows as a submenu here.
+        mAddMenu->addSeparator();
+        mAddMenu->addAction(action);
+    }
     updateStatus();
 }
 VideoPane *VideoWallPage::createPane(const QUrl &url, bool playing)
@@ -868,6 +873,71 @@ void VideoWallPage::addPlaylist(const QList<QUrl> &urls)
     const int skipped = int(urls.size() - valid.size());
     if (skipped)
         message += QLatin1Char(' ') + i18np("Skipped %1 unsupported file.", "Skipped %1 unsupported files.", skipped);
+    notice(message);
+    scheduleSessionSave();
+    Q_EMIT paneCountChanged(mPanes.size());
+}
+QList<QList<QUrl>> VideoWallPage::splitIntoChunks(const QList<QUrl> &urls, int count)
+{
+    QList<QList<QUrl>> chunks;
+    count = qMin(count, int(urls.size()));
+    if (count <= 0)
+        return chunks;
+    // Consecutive runs keep a numbered series in order within each pane.
+    const int base = urls.size() / count;
+    const int larger = urls.size() % count;
+    qsizetype start = 0;
+    for (int i = 0; i < count; ++i) {
+        const int size = base + (i < larger ? 1 : 0);
+        chunks.append(urls.mid(start, size));
+        start += size;
+    }
+    return chunks;
+}
+void VideoWallPage::splitIntoPanes(const QList<QUrl> &urls, int count)
+{
+    if (count < 1 || count > MaxPaneCount || urls.size() < count) {
+        notice(i18np("Splitting needs at least %1 video.", "Splitting needs at least %1 videos.", qMax(count, 2)));
+        return;
+    }
+    const bool replace = !splitFits(count);
+    if (replace) {
+        // The same snapshot Clear takes; Undo also removes the split panes.
+        mUndo.clear();
+        for (auto pane : std::as_const(mPanes))
+            mUndo.append(snapshot(pane));
+        mUndoAudioRevision = mAudioRevision;
+        const auto panes = mPanes;
+        mPanes.clear();
+        mAudioPane = nullptr;
+        Q_EMIT audioSourceChanged(nullptr);
+        for (auto pane : panes) {
+            pane->stop();
+            delete pane;
+        }
+        // Nothing paused is left; the new wall starts playing.
+        mSuspended = false;
+    }
+    QList<QPointer<VideoPane>> created;
+    for (const auto &chunk : splitIntoChunks(urls, count)) {
+        // One player per pane; the rest of each chunk is only a queue.
+        auto pane = createPane(chunk.first(), false);
+        pane->setPlaylist(chunk);
+        // Panes of different lengths keep playing instead of going dark one by one.
+        pane->setRepeatMode(VideoPane::RepeatPlaylist);
+        pane->setPlaybackIntent(true);
+        created.append(pane);
+    }
+    if (replace)
+        mUndoReplacements = created;
+    if (!mAudioPane)
+        selectAudio(created.first(), false);
+    else
+        routeAudio();
+    updateLayout();
+    QString message = i18np("Split %2 videos across %1 pane.", "Split %2 videos across %1 panes.", count, urls.size());
+    if (replace)
+        message += QLatin1Char(' ') + i18n("Undo restores the previous wall.");
     notice(message);
     scheduleSessionSave();
     Q_EMIT paneCountChanged(mPanes.size());
@@ -1025,7 +1095,7 @@ void VideoWallPage::clear()
 {
     if (mPanes.isEmpty())
         return;
-    mUndoReplacement = nullptr;
+    mUndoReplacements.clear();
     mUndo.clear();
     for (auto pane : std::as_const(mPanes))
         mUndo.append(snapshot(pane));
@@ -1048,7 +1118,7 @@ void VideoWallPage::removePane(VideoPane *pane)
     int index = mPanes.indexOf(pane);
     if (index < 0)
         return;
-    mUndoReplacement = nullptr;
+    mUndoReplacements.clear();
     mUndo = {snapshot(pane)};
     mUndoAudioRevision = mAudioRevision;
     bool selected = pane == mAudioPane;
@@ -1070,25 +1140,28 @@ void VideoWallPage::undo()
 {
     if (mUndo.isEmpty())
         return;
-    if (mPanes.size() + mUndo.size() - (mUndoReplacement ? 1 : 0) > MaxPaneCount) {
+    QList<VideoPane *> replacements;
+    for (const auto &replacement : std::as_const(mUndoReplacements))
+        if (replacement && mPanes.contains(replacement.data()))
+            replacements.append(replacement.data());
+    if (mPanes.size() + mUndo.size() - replacements.size() > MaxPaneCount) {
         notice(i18n("Undo needs %1 free spaces. Closing or clearing creates a new Undo snapshot.", mUndo.size()));
         return;
     }
     const auto entries = mUndo;
     mUndo.clear();
+    mUndoReplacements.clear();
     VideoPane *source = nullptr;
     bool replacementWasSelected = false;
-    if (mUndoReplacement) {
-        VideoPane *replacement = mUndoReplacement;
-        replacementWasSelected = replacement == mAudioPane;
-        mPanes.removeOne(replacement);
-        if (replacementWasSelected) {
+    for (auto replacement : std::as_const(replacements)) {
+        if (replacement == mAudioPane) {
+            replacementWasSelected = true;
             mAudioPane = nullptr;
             Q_EMIT audioSourceChanged(nullptr);
         }
+        mPanes.removeOne(replacement);
         replacement->stop();
         delete replacement;
-        mUndoReplacement = nullptr;
     }
     for (const auto &entry : entries) {
         auto pane = createPane(entry.playlist.at(entry.currentIndex), false);
@@ -1406,7 +1479,7 @@ void VideoWallPage::showPaneMenu(VideoPane *pane, const QPoint &point)
         // Keep the user's chosen replacement stable throughout the operation.
         const QUrl replacementUrl = mSelectedBrowserUrl;
         auto old = snapshot(target);
-        mUndoReplacement = nullptr;
+        mUndoReplacements.clear();
         mUndo = {old};
         mUndoAudioRevision = mAudioRevision;
         bool chosen = target == mAudioPane;
@@ -1423,7 +1496,7 @@ void VideoWallPage::showPaneMenu(VideoPane *pane, const QPoint &point)
             replacement->setRepeatMode(VideoPane::RepeatOne);
         mPanes.removeOne(replacement);
         mPanes.insert(index, replacement);
-        mUndoReplacement = replacement;
+        mUndoReplacements = {replacement};
         if (enlarged)
             mEnlargedPane = replacement;
         if (chosen)
@@ -1472,7 +1545,7 @@ void VideoWallPage::showPaneMenu(VideoPane *pane, const QPoint &point)
     connect(closeOthers, &QAction::triggered, this, [this, target] {
         if (!target)
             return;
-        mUndoReplacement = nullptr;
+        mUndoReplacements.clear();
         mUndo.clear();
         const auto panes = mPanes;
         for (auto p : panes)

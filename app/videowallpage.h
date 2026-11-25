@@ -34,6 +34,17 @@ public:
     void setAction(const QString &key, QAction *action);
     void addUrls(const QList<QUrl> &urls);
     void addPlaylist(const QList<QUrl> &urls);
+    // Deals the videos into count playlists of consecutive entries whose sizes
+    // differ by at most one.
+    static QList<QList<QUrl>> splitIntoChunks(const QList<QUrl> &urls, int count);
+    // Whether a split into count panes fits beside the panes already open;
+    // otherwise splitting replaces the wall.
+    bool splitFits(int count) const
+    {
+        return mPanes.size() + count <= MaxPaneCount;
+    }
+    // urls are already known to be videos, in the order they should play.
+    void splitIntoPanes(const QList<QUrl> &urls, int count);
     void appendToPane(VideoPane *pane, const QList<QUrl> &urls);
     int paneCount() const;
     QList<QUrl> urls() const;
@@ -183,7 +194,8 @@ private:
     bool mShortcutHelpPending = false;
     QList<Snapshot> mUndo;
     QList<Snapshot> mSavedSession;
-    QPointer<VideoPane> mUndoReplacement;
+    // Panes that Undo removes before restoring the snapshot.
+    QList<QPointer<VideoPane>> mUndoReplacements;
     QUrl mSelectedBrowserUrl;
     bool mMuted = false;
     bool mSuspended = false;

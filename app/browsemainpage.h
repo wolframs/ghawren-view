@@ -30,6 +30,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Cambridge, MA 02110-1301, USA
 // Local
 
 class QAction;
+class QMenu;
 class QDropEvent;
 class QModelIndex;
 class QItemSelection;
@@ -60,6 +61,9 @@ public:
     void setWallPlaylists(const QList<QList<QUrl>> &playlists);
     void focusNameFilter();
     void setWallBrowserActions(QAction *videosOnly, QAction *find);
+    // A status bar button that opens the action's menu, in Browse and on the wall.
+    void setSplitFolderAction(QAction *split, QMenu *menu);
+    QToolButton *splitFolderButton() const;
 
     ThumbnailView *thumbnailView() const;
     KUrlNavigator *urlNavigator() const;

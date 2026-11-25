@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301, USA.
 #define FOLDERVIEWCONTEXTMANAGERITEM_H
 
 // Qt
+#include <QPoint>
 #include <QUrl>
 
 // KF
@@ -51,6 +52,8 @@ public:
 
 Q_SIGNALS:
     void urlChanged(const QUrl &);
+    // A right-click on a folder of the tree; the window decides what to offer.
+    void folderContextMenuRequested(const QUrl &url, const QPoint &globalPos);
 
 private Q_SLOTS:
     void slotCurrentDirUrlChanged(const QUrl &);

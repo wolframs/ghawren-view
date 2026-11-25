@@ -51,6 +51,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 // KF
 #include <KActionCategory>
 #include <KActionCollection>
+#include <KActionMenu>
 #include <KColorSchemeManager>
 #include <KColorSchemeMenu>
 #include <KDirLister>
@@ -87,6 +88,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "documentinfoprovider.h"
 #include "fileopscontextmanageritem.h"
 #include "folderviewcontextmanageritem.h"
+#include "foldersplit.h"
 #include "fullscreencontent.h"
 #include "gvcore.h"
 #include "gwenview_app_debug.h"
@@ -216,6 +218,7 @@ struct MainWindow::Private {
     QAction *mWallAction = nullptr;
     QAction *mWallAddAction = nullptr;
     QAction *mWallVideosOnlyAction = nullptr;
+    KActionMenu *mWallSplitAction = nullptr;
     QList<QAction *> mWallOnlyActions;
     MimeTypeUtils::Kinds mKindsBeforeWall;
     bool mWallFilterActive = false;
@@ -334,6 +337,24 @@ struct MainWindow::Private {
         mThumbnailViewHelper = new ThumbnailViewHelper(mDirModel, q->actionCollection());
         connect(mContextManager, &ContextManager::currentDirUrlChanged, mThumbnailViewHelper, &ThumbnailViewHelper::setCurrentDirUrl);
         mThumbnailView->setThumbnailViewHelper(mThumbnailViewHelper);
+        connect(mThumbnailViewHelper, &ThumbnailViewHelper::contextMenuExtending, q, [this](QMenu *menu, QWidget *view) {
+            if (view != mThumbnailView || (mCurrentMainPageId != BrowseMainPageId && mCurrentMainPageId != VideoWallPageId))
+                return;
+            // A right-clicked folder splits that folder; files or empty space
+            // split the folder being browsed.
+            const auto selection = mContextManager->selectedFileItemList();
+            QUrl folder = mContextManager->currentDirUrl();
+            if (selection.size() == 1 && selection.first().isDir())
+                folder = selection.first().url();
+            else if (std::any_of(selection.cbegin(), selection.cend(), [](const KFileItem &item) {
+                         return ArchiveUtils::fileItemIsDirOrArchive(item);
+                     }))
+                return;
+            if (!folder.isValid())
+                return;
+            menu->addSeparator();
+            addFolderSplitMenu(menu, folder);
+        });
 
         mThumbnailBarSelectionModel = new KLinkItemSelectionModel(mThumbnailBarModel, mContextManager->selectionModel(), q);
 
@@ -393,6 +414,83 @@ struct MainWindow::Private {
     {
         auto monitor = new DisabledActionShortcutMonitor(action, q);
         connect(monitor, SIGNAL(activated()), q, slot);
+    }
+
+    // The browser's videos in its order, sort and filters: what the user sees.
+    QList<QUrl> currentFolderVideos() const
+    {
+        QList<QUrl> urls;
+        for (int row = 0; row < mDirModel->rowCount(); ++row) {
+            const KFileItem item = mDirModel->itemForIndex(mDirModel->index(row, 0));
+            if (!item.isDir() && MimeTypeUtils::fileItemKind(item) == MimeTypeUtils::KIND_VIDEO)
+                urls.append(item.url());
+        }
+        return urls;
+    }
+
+    bool isCurrentFolder(const QUrl &folder) const
+    {
+        return folder.adjusted(QUrl::StripTrailingSlash) == mContextManager->currentDirUrl().adjusted(QUrl::StripTrailingSlash);
+    }
+
+    void splitVideosAcrossPanes(const QList<QUrl> &videos, int count)
+    {
+        // From Browse the split lands on the wall, as Add selected does.
+        q->showVideoWall({});
+        mVideoWallPage->splitIntoPanes(videos, count);
+    }
+
+    void fillFolderSplitMenu(QMenu *menu, const QList<QUrl> &videos)
+    {
+        fillSplitMenu(menu, videos.size(), mVideoWallPage->paneCount(), [this, videos](int count) {
+            splitVideosAcrossPanes(videos, count);
+        });
+    }
+
+    // Adds "Split N videos across panes ▸" for folder. The browser's folder
+    // splits in the order shown; another folder is listed in the background and
+    // sorted the way the browser sorts.
+    QMenu *addFolderSplitMenu(QMenu *menu, const QUrl &folder)
+    {
+        auto submenu = menu->addMenu(QIcon::fromTheme(QStringLiteral("distribute-horizontal-equal"), QIcon::fromTheme(QStringLiteral("view-grid"))), QString());
+        submenu->setObjectName(QStringLiteral("splitFolderMenu"));
+        const bool current = isCurrentFolder(folder);
+        const auto show = [this, submenu, current](const QList<QUrl> &videos) {
+            submenu->clear();
+            fillFolderSplitMenu(submenu, videos);
+            submenu->menuAction()->setText(splitMenuTitle(videos.size(), current));
+            submenu->menuAction()->setEnabled(videos.size() >= 2);
+        };
+        if (current) {
+            show(currentFolderVideos());
+            return submenu;
+        }
+        submenu->menuAction()->setText(i18n("Split videos across panes (counting…)"));
+        submenu->menuAction()->setEnabled(false);
+        auto lister = new FolderVideoLister(folder, mDirModel->sortColumn(), mDirModel->sortOrder(), mDirModel->isShowHiddenFiles(), submenu);
+        connect(lister, &FolderVideoLister::finished, submenu, [show, lister] {
+            show(lister->videos());
+        });
+        return submenu;
+    }
+
+    void showFolderSplitMenu()
+    {
+        QMenu *menu = mWallSplitAction->menu();
+        if (menu->isVisible())
+            return;
+        // Fill now so the menu's size is known for placing it.
+        menu->clear();
+        fillFolderSplitMenu(menu, currentFolderVideos());
+        auto button = mBrowseMainPage->splitFolderButton();
+        QPoint position;
+        if (button && button->isVisible()) {
+            // The button sits in the bottom bar; open upwards from it.
+            position = button->mapToGlobal(QPoint(0, 0)) - QPoint(0, menu->sizeHint().height());
+        } else {
+            position = mViewStackedWidget->mapToGlobal(mViewStackedWidget->rect().center());
+        }
+        menu->popup(position);
     }
 
     void setupActions()
@@ -542,6 +640,23 @@ struct MainWindow::Private {
             mVideoWallPage->appendToPane(mVideoWallPage->audioPane(), selectedPlaylistUrls());
         });
         mVideoWallPage->setAction(QStringLiteral("wall_playlist_append"), playlistAppend);
+        // Like Add selected, this also works from Browse and switches to the wall.
+        mWallSplitAction = new KActionMenu(QIcon::fromTheme(QStringLiteral("distribute-horizontal-equal"), QIcon::fromTheme(QStringLiteral("view-grid"))),
+                                           i18n("Split folder's videos across panes"),
+                                           q);
+        mWallSplitAction->setToolTip(i18n("Split the videos of the folder you are browsing across 2 to 6 wall panes"));
+        mWallSplitAction->setPopupMode(QToolButton::InstantPopup);
+        view->addAction(QStringLiteral("wall_split_folder"), mWallSplitAction);
+        connect(mWallSplitAction->menu(), &QMenu::aboutToShow, q, [this] {
+            auto menu = mWallSplitAction->menu();
+            menu->clear();
+            fillFolderSplitMenu(menu, currentFolderVideos());
+        });
+        connect(mWallSplitAction, &QAction::triggered, q, [this] {
+            showFolderSplitMenu();
+        });
+        mBrowseMainPage->setSplitFolderAction(mWallSplitAction, mWallSplitAction->menu());
+        mVideoWallPage->setAction(QStringLiteral("wall_split_folder"), mWallSplitAction);
         for (const auto &definition : QList<QStringList>{{QStringLiteral("wall_playlist_play_pause"),
                                                           i18n("Play or pause chosen pane"),
                                                           QStringLiteral("media-playback-start"),
@@ -908,6 +1023,14 @@ struct MainWindow::Private {
         // Create context manager items
         auto folderViewItem = new FolderViewContextManagerItem(mContextManager);
         connect(folderViewItem, &FolderViewContextManagerItem::urlChanged, q, &MainWindow::folderViewUrlChanged);
+        connect(folderViewItem, &FolderViewContextManagerItem::folderContextMenuRequested, q, [this](const QUrl &url, const QPoint &position) {
+            if (mCurrentMainPageId != BrowseMainPageId && mCurrentMainPageId != VideoWallPageId)
+                return;
+            QMenu menu(q);
+            menu.setObjectName(QStringLiteral("folderTreeMenu"));
+            addFolderSplitMenu(&menu, url);
+            menu.exec(position);
+        });
 
         auto infoItem = new InfoContextManagerItem(mContextManager);
 
@@ -1198,6 +1321,7 @@ struct MainWindow::Private {
             command->setEnabled(wallMode && selectedVideoCount > 0 && room > 0);
         if (auto command = actionCollection->action(QStringLiteral("wall_playlist_append")))
             command->setEnabled(wallMode && selectedVideoCount > 0 && sourcePane);
+        mWallSplitAction->setEnabled(mCurrentMainPageId == BrowseMainPageId || wallMode);
         mVideoWallPage->setActive(wallMode);
         updateWallMedia();
         mToggleOperationsSideBarAction->setVisible(!wallMode);
@@ -1534,6 +1658,10 @@ MainWindow::MainWindow()
 
 MainWindow::~MainWindow()
 {
+    // Closing the window below still moves focus; the handler must not reach
+    // the private data deleted at the end of this destructor.
+    disconnect(qApp, &QApplication::focusChanged, this, nullptr);
+    d->setScreenSaverEnabled(true);
     disconnect(d->mVideoWallPage, nullptr, this, nullptr);
 #ifdef HAVE_QTDBUS
     delete d->mMpris2Service;

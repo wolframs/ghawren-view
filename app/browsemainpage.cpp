@@ -51,6 +51,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Cambridge, MA 02110-1301, USA
 #include <lib/semanticinfo/sorteddirmodel.h>
 #include <lib/semanticinfo/tagmodel.h>
 #include <lib/sorting.h>
+#include <lib/statusbartoolbutton.h>
 #include <lib/thumbnailview/previewitemdelegate.h>
 #include <lib/thumbnailview/thumbnailview.h>
 #include <mimetypeutils.h>
@@ -84,6 +85,7 @@ struct BrowseMainPagePrivate : public Ui_BrowseMainPage {
     QActionGroup *mThumbnailDetailsActionGroup = nullptr;
     PreviewItemDelegate *mDelegate = nullptr;
     QWidget *mWallTools = nullptr;
+    QToolButton *mSplitFolderButton = nullptr;
 
     void setupWidgets()
     {
@@ -374,6 +376,28 @@ void BrowseMainPage::setWallBrowserActions(QAction *videosOnly, QAction *find)
         d->mWallTools->layout()->addWidget(button);
     }
     static_cast<QHBoxLayout *>(d->mWallTools->layout())->addStretch();
+}
+
+void BrowseMainPage::setSplitFolderAction(QAction *split, QMenu *menu)
+{
+    // Next to the folder's video count, which is what it divides.
+    auto button = new StatusBarToolButton(d->mStatusBarContainer);
+    button->setObjectName(QStringLiteral("splitFolderButton"));
+    // The action carries the shortcut; the button only opens the same menu.
+    button->setIcon(split->icon());
+    button->setMenu(menu);
+    button->setPopupMode(QToolButton::InstantPopup);
+    button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    button->setText(i18nc("@action:button split the folder's videos across wall panes", "Split"));
+    button->setToolTip(i18n("Split this folder's videos across 2 to 6 wall panes"));
+    auto layout = static_cast<QHBoxLayout *>(d->mStatusBarContainer->layout());
+    layout->insertWidget(layout->indexOf(d->mDocumentCountLabel) + 1, button);
+    d->mSplitFolderButton = button;
+}
+
+QToolButton *BrowseMainPage::splitFolderButton() const
+{
+    return d->mSplitFolderButton;
 }
 
 void BrowseMainPage::setWallMode(bool enabled)

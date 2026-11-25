@@ -226,6 +226,12 @@ void FolderViewContextManagerItem::setupView()
 
     setWidget(mView);
     QObject::connect(mView, &QTreeView::activated, this, &FolderViewContextManagerItem::slotActivated);
+    mView->setContextMenuPolicy(Qt::CustomContextMenu);
+    QObject::connect(mView, &QTreeView::customContextMenuRequested, this, [this](const QPoint &pos) {
+        const QModelIndex index = mView->indexAt(pos);
+        if (index.isValid() && mModel)
+            Q_EMIT folderContextMenuRequested(mModel->urlForIndex(index), mView->viewport()->mapToGlobal(pos));
+    });
     EventWatcher::install(mView, QEvent::Show, this, SLOT(expandToSelectedUrl()));
 }
 

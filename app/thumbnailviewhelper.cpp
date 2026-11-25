@@ -106,6 +106,7 @@ void ThumbnailViewHelper::showContextMenu(QWidget *parent)
         d->addActionToMenu(popup, "file_open_in_new_window");
         d->addActionToMenu(popup, "file_open_with");
         d->addActionToMenu(popup, "file_open_containing_folder");
+        Q_EMIT contextMenuExtending(&popup, parent);
 #ifndef GWENVIEW_SEMANTICINFO_BACKEND_NONE
         d->addActionToMenu(popup, "edit_tags");
 #endif
