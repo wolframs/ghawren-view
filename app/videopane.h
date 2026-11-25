@@ -58,6 +58,8 @@ public:
     void setChromeVisible(bool visible);
     bool chromeVisible() const;
     bool chromeBusy() const;
+    // Keyboard focus is on a title or transport control.
+    bool chromeHasFocus() const;
     void showPlaylist();
     void setAudible(bool audible);
     void setPaneNumber(int number);

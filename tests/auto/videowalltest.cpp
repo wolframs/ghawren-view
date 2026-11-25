@@ -15,6 +15,7 @@
 #include <QApplication>
 #include <QAudioOutput>
 #include <QComboBox>
+#include <QCursor>
 #include <QDialog>
 #include <QDir>
 #include <QDragEnterEvent>
@@ -105,6 +106,9 @@ private Q_SLOTS:
     void playingOnePaneLeavesPausedWallWaiting();
     void secondEscapeLeavesTheWall();
     void newSingleVideoPanesLoopByDefault();
+    void keysLeaveFullScreenControlsHidden();
+    void keysLeaveWindowedAutoHiddenControlsHidden();
+    void tabRevealsHiddenControls();
 
 private:
     QTemporaryDir mFixtures;
@@ -115,6 +119,8 @@ private:
     VideoWallPage *mWall = nullptr;
     QList<VideoPane *> panes() const;
     int audibleCount() const;
+    QString revealedChrome(bool fullScreen) const;
+    void pressKeysOnHiddenWall(bool fullScreen);
 };
 
 void VideoWallTest::initTestCase()
@@ -232,6 +238,125 @@ void VideoWallTest::cleanup()
 QList<VideoPane *> VideoWallTest::panes() const
 {
     return mWall->findChildren<VideoPane *>();
+}
+
+// Names whatever wall chrome shows although the controls are hidden; empty when
+// everything is as hidden as it should be.
+QString VideoWallTest::revealedChrome(bool fullScreen) const
+{
+    QStringList shown;
+    if (!mWall->chromeHidden())
+        shown << QStringLiteral("chromeHidden() is false");
+    // Windowed auto-hide hides only the pane controls.
+    if (fullScreen && mWall->findChild<QWidget *>(QStringLiteral("videoWallHeader"))->isVisible())
+        shown << QStringLiteral("wall header");
+    const auto wallPanes = mWall->panes();
+    for (int i = 0; i < wallPanes.size(); ++i) {
+        for (const QString &bar : {QStringLiteral("paneTitleBar"), QStringLiteral("paneControlBar")})
+            if (wallPanes[i]->findChild<QWidget *>(bar)->isVisible())
+                shown << QStringLiteral("%1 of pane %2").arg(bar).arg(i + 1);
+    }
+    const auto background = mWall->findChild<QWidget *>(QStringLiteral("videoWallBackground"));
+    if (fullScreen && background->cursor().shape() != Qt::BlankCursor)
+        shown << QStringLiteral("cursor");
+    return shown.join(QStringLiteral(", "));
+}
+
+// Drives every class of wall key at a wall whose controls are hidden.
+void VideoWallTest::pressKeysOnHiddenWall(bool fullScreen)
+{
+    auto chromeTimer = mWall->findChild<QTimer *>(QStringLiteral("wallChromeTimer"));
+    // From here on a reveal would stay, so a key that reveals cannot hide it.
+    chromeTimer->setInterval(60000);
+    VideoPane *first = mWall->panes()[0];
+    VideoPane *second = mWall->panes()[1];
+    const auto video = [](VideoPane *pane) {
+        return pane->findChild<QVideoWidget *>();
+    };
+    video(first)->setFocus();
+    QTRY_VERIFY(video(first)->hasFocus());
+    const auto press = [this, fullScreen](Qt::Key key, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+        QWidget *target = QApplication::focusWidget();
+        QVERIFY2(target && mWall->isAncestorOf(target), "keyboard focus left the wall");
+        QTest::keyClick(target, key, modifiers);
+        // Layout changes deliver their synthetic pointer motion late.
+        QTest::qWait(40);
+        const QString shown = revealedChrome(fullScreen);
+        QVERIFY2(shown.isEmpty(), qPrintable(QStringLiteral("%1 revealed %2").arg(QKeySequence(key | modifiers).toString(), shown)));
+    };
+
+    // Plain pane keys on the focused video.
+    press(Qt::Key_Space);
+    QTRY_COMPARE(first->player()->playbackState(), QMediaPlayer::PausedState);
+    press(Qt::Key_K);
+    QTRY_COMPARE(first->player()->playbackState(), QMediaPlayer::PlayingState);
+    for (Qt::Key key : {Qt::Key_Right, Qt::Key_Left, Qt::Key_Home})
+        press(key);
+    // Loop, repeat and shuffle toggles, each switched back.
+    press(Qt::Key_L);
+    QCOMPARE(first->repeatMode(), VideoPane::RepeatOne);
+    press(Qt::Key_R);
+    QCOMPARE(first->repeatMode(), VideoPane::RepeatPlaylist);
+    press(Qt::Key_R);
+    press(Qt::Key_S);
+    QVERIFY(first->shuffle());
+    press(Qt::Key_S);
+    QCOMPARE(first->repeatMode(), VideoPane::NoRepeat);
+    // Track changes.
+    press(Qt::Key_N);
+    QCOMPARE(first->currentIndex(), 1);
+    press(Qt::Key_P);
+    QCOMPARE(first->currentIndex(), 0);
+    // Maximize and restore change the layout under a resting pointer.
+    press(Qt::Key_F);
+    QCOMPARE(mWall->enlargedPaneNumber(), 1);
+    press(Qt::Key_Return);
+    QVERIFY(!mWall->isEnlarged());
+    // Sound follows M on the focused pane.
+    video(second)->setFocus();
+    QTRY_VERIFY(video(second)->hasFocus());
+    press(Qt::Key_M);
+    QCOMPARE(mWall->audioPane(), second);
+
+    // Numbered sound selection.
+    press(Qt::Key_1, Qt::AltModifier);
+    QCOMPARE(mWall->audioPane(), first);
+    // Wall chords: mute, pause all, and the chosen pane's playlist commands.
+    press(Qt::Key_M, Qt::ControlModifier | Qt::AltModifier);
+    QVERIFY(first->audioOutput()->isMuted());
+    press(Qt::Key_M, Qt::ControlModifier | Qt::AltModifier);
+    press(Qt::Key_P, Qt::ControlModifier | Qt::AltModifier);
+    QTRY_COMPARE(second->player()->playbackState(), QMediaPlayer::PausedState);
+    press(Qt::Key_P, Qt::ControlModifier | Qt::AltModifier);
+    QTRY_COMPARE(second->player()->playbackState(), QMediaPlayer::PlayingState);
+    press(Qt::Key_R, Qt::ControlModifier | Qt::AltModifier);
+    QCOMPARE(first->repeatMode(), VideoPane::RepeatOne);
+    press(Qt::Key_S, Qt::ControlModifier | Qt::AltModifier);
+    QVERIFY(first->shuffle());
+    press(Qt::Key_S, Qt::ControlModifier | Qt::AltModifier);
+    first->setRepeatMode(VideoPane::NoRepeat);
+    press(Qt::Key_Right, Qt::ControlModifier | Qt::AltModifier);
+    QCOMPARE(first->currentIndex(), 1);
+    press(Qt::Key_Left, Qt::ControlModifier | Qt::AltModifier);
+    QCOMPARE(first->currentIndex(), 0);
+    press(Qt::Key_Space, Qt::ControlModifier | Qt::AltModifier);
+    QTRY_COMPARE(first->player()->playbackState(), QMediaPlayer::PausedState);
+    press(Qt::Key_Space, Qt::ControlModifier | Qt::AltModifier);
+    QTRY_COMPARE(first->player()->playbackState(), QMediaPlayer::PlayingState);
+    press(Qt::Key_E, Qt::ControlModifier | Qt::AltModifier);
+    QVERIFY(mWall->isEnlarged());
+    press(Qt::Key_E, Qt::ControlModifier | Qt::AltModifier);
+    QVERIFY(!mWall->isEnlarged());
+    press(Qt::Key_N, Qt::ControlModifier | Qt::AltModifier);
+
+    // Undo brings panes back, and their notice, without their controls.
+    mWindow->actionCollection()->action(QStringLiteral("wall_clear"))->trigger();
+    QCOMPARE(mWall->paneCount(), 0);
+    mWall->setFocus();
+    QTest::keyClick(mWall, Qt::Key_Z, Qt::ControlModifier | Qt::AltModifier);
+    QTRY_COMPARE(mWall->paneCount(), 2);
+    QTest::qWait(40);
+    QVERIFY2(revealedChrome(fullScreen).isEmpty(), qPrintable(QStringLiteral("Undo revealed ") + revealedChrome(fullScreen)));
 }
 
 int VideoWallTest::audibleCount() const
@@ -1783,6 +1908,98 @@ void VideoWallTest::newSingleVideoPanesLoopByDefault()
     loopNew->setChecked(false);
     mWall->addUrls({mUrls[1]});
     QCOMPARE(mWall->panes().last()->repeatMode(), VideoPane::NoRepeat);
+}
+
+void VideoWallTest::keysLeaveFullScreenControlsHidden()
+{
+    mWall->panes()[0]->setPlaylist({mUrls[0], mUrls[1]}, 0);
+    auto chromeTimer = mWall->findChild<QTimer *>(QStringLiteral("wallChromeTimer"));
+    auto fullScreenButton = mWall->findChild<QToolButton *>(QStringLiteral("wallFullScreenButton"));
+    chromeTimer->setInterval(150);
+    // The pointer rests on the wall, where layout changes move videos under it.
+    auto resting = mWall->panes()[1]->findChild<QVideoWidget *>();
+    QCursor::setPos(resting->mapToGlobal(resting->rect().center()));
+    QTRY_COMPARE(QCursor::pos(), resting->mapToGlobal(resting->rect().center()));
+    QTest::mouseClick(fullScreenButton, Qt::LeftButton);
+    QTRY_VERIFY(mWindow->isFullScreen());
+    QTRY_VERIFY(mWall->chromeHidden());
+    QCOMPARE(revealedChrome(true), QString());
+
+    pressKeysOnHiddenWall(true);
+    if (QTest::currentTestFailed())
+        return;
+    const QString screenshotDir = qEnvironmentVariable("GHAWREN_TEST_SCREENSHOTS");
+    if (!screenshotDir.isEmpty()) {
+        QVERIFY(QDir().mkpath(screenshotDir));
+        QTest::qWait(300);
+        QVERIFY(mWindow->screen()->grabWindow(mWindow->winId()).save(screenshotDir + QStringLiteral("/video-wall-fullscreen-after-keys.png")));
+    }
+
+    // The pointer still brings everything back.
+    auto video = mWall->panes()[1]->findChild<QVideoWidget *>();
+    QTest::mouseMove(mWindow->windowHandle(), video->mapTo(mWindow, QPoint(30, 30)));
+    QTest::mouseMove(mWindow->windowHandle(), video->mapTo(mWindow, QPoint(60, 40)));
+    QTRY_VERIFY(!mWall->chromeHidden());
+    QVERIFY(mWall->findChild<QWidget *>(QStringLiteral("videoWallHeader"))->isVisible());
+    for (auto pane : mWall->panes())
+        QVERIFY(pane->findChild<QWidget *>(QStringLiteral("paneControlBar"))->isVisible());
+    QVERIFY(mWall->findChild<QWidget *>(QStringLiteral("videoWallBackground"))->cursor().shape() != Qt::BlankCursor);
+}
+
+void VideoWallTest::keysLeaveWindowedAutoHiddenControlsHidden()
+{
+    mWall->panes()[0]->setPlaylist({mUrls[0], mUrls[1]}, 0);
+    auto chromeTimer = mWall->findChild<QTimer *>(QStringLiteral("wallChromeTimer"));
+    auto autoHide = mWall->findChild<QAction *>(QStringLiteral("wallAutoHideAction"));
+    QVERIFY(chromeTimer && autoHide);
+    chromeTimer->setInterval(150);
+    autoHide->setChecked(true);
+    QTRY_VERIFY(mWall->chromeHidden());
+    QVERIFY(!mWall->isImmersive());
+    // Windowed, the header and the pointer stay.
+    QVERIFY(mWall->findChild<QWidget *>(QStringLiteral("videoWallHeader"))->isVisible());
+    QCOMPARE(revealedChrome(false), QString());
+
+    pressKeysOnHiddenWall(false);
+    if (QTest::currentTestFailed())
+        return;
+
+    auto video = mWall->panes()[1]->findChild<QVideoWidget *>();
+    QTest::mouseMove(mWindow->windowHandle(), video->mapTo(mWindow, QPoint(30, 30)));
+    QTest::mouseMove(mWindow->windowHandle(), video->mapTo(mWindow, QPoint(60, 40)));
+    QTRY_VERIFY(!mWall->chromeHidden());
+    for (auto pane : mWall->panes())
+        QVERIFY(pane->findChild<QWidget *>(QStringLiteral("paneControlBar"))->isVisible());
+    autoHide->setChecked(false);
+}
+
+void VideoWallTest::tabRevealsHiddenControls()
+{
+    auto chromeTimer = mWall->findChild<QTimer *>(QStringLiteral("wallChromeTimer"));
+    auto fullScreenButton = mWall->findChild<QToolButton *>(QStringLiteral("wallFullScreenButton"));
+    chromeTimer->setInterval(150);
+    QTest::mouseClick(fullScreenButton, Qt::LeftButton);
+    QTRY_VERIFY(mWindow->isFullScreen());
+    QTRY_VERIFY(mWall->chromeHidden());
+    chromeTimer->setInterval(60000);
+    auto video = mWall->panes()[0]->findChild<QVideoWidget *>();
+    video->setFocus();
+    QTRY_VERIFY(video->hasFocus());
+    // Moving focus between controls needs them on screen; focus lands on one.
+    QTest::keyClick(video, Qt::Key_Tab);
+    QVERIFY(!mWall->chromeHidden());
+    QVERIFY(mWall->findChild<QWidget *>(QStringLiteral("videoWallHeader"))->isVisible());
+    QWidget *focus = QApplication::focusWidget();
+    QVERIFY(focus && focus != video && focus->isVisible());
+    // Keys typed into a visible control keep the controls up.
+    chromeTimer->setInterval(150);
+    chromeTimer->start();
+    for (int i = 0; i < 10; ++i) {
+        QTest::qWait(80);
+        QTest::keyClick(QApplication::focusWidget(), Qt::Key_Shift);
+    }
+    QVERIFY(!mWall->chromeHidden());
+    QTRY_VERIFY(mWall->chromeHidden());
 }
 
 QTEST_MAIN(VideoWallTest)

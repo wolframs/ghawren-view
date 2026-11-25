@@ -143,7 +143,7 @@ VideoWallPage::VideoWallPage(QWidget *parent)
     setObjectName(QStringLiteral("videoWallPage"));
     setAcceptDrops(true);
     mHeader->installEventFilter(this);
-    // Pointer and key activity anywhere in the wall brings hidden controls back.
+    // Pointer activity anywhere in the wall brings hidden controls back.
     qApp->installEventFilter(this);
     KConfigGroup config(KSharedConfig::openConfig(), QStringLiteral("VideoWall"));
     mSplitterState = config.readEntry("SplitterState", QByteArray());
@@ -1304,22 +1304,35 @@ bool VideoWallPage::eventFilter(QObject *watched, QEvent *event)
     case QEvent::MouseMove:
     case QEvent::MouseButtonPress:
     case QEvent::Wheel: {
-        if (!autoHide() || !isVisible())
-            break;
         const QPoint pointer = static_cast<QSinglePointEvent *>(event)->globalPosition().toPoint();
-        // Layout changes under a resting pointer are not user activity.
-        if (event->type() == QEvent::MouseMove && pointer == mLastPointer)
-            break;
+        // Layout changes under a resting pointer, such as a key maximizing a
+        // pane, are not user activity. Know where it rests before anything hides.
+        const bool moved = event->type() != QEvent::MouseMove || pointer != mLastPointer;
         mLastPointer = pointer;
+        if (!moved || !autoHide() || !isVisible())
+            break;
         if (QRect(mWall->mapToGlobal(QPoint(0, 0)), mWall->size()).contains(pointer)) {
             revealChrome();
         }
         break;
     }
-    case QEvent::KeyPress:
-        if (autoHide() && isVisible() && QApplication::focusWidget() && mWall->isAncestorOf(QApplication::focusWidget()))
+    case QEvent::KeyPress: {
+        // Keys act on the videos without bringing hidden controls back; only
+        // the pointer does. Tab moves focus between controls, so it shows
+        // them first, and keys typed into a shown control keep it up.
+        QWidget *focus = QApplication::focusWidget();
+        if (!autoHide() || !isVisible() || !focus || !mWall->isAncestorOf(focus))
+            break;
+        const int key = static_cast<QKeyEvent *>(event)->key();
+        if (key == Qt::Key_Tab || key == Qt::Key_Backtab)
+            revealChrome();
+        else if (!mChromeHidden
+                 && (mHeader->isAncestorOf(focus) || std::any_of(mPanes.cbegin(), mPanes.cend(), [](VideoPane *pane) {
+                         return pane->chromeHasFocus();
+                     })))
             revealChrome();
         break;
+    }
     case QEvent::ShortcutOverride: {
         // Escape first leaves fullscreen, then a maximized pane; only then
         // does it reach the window's own shortcut.

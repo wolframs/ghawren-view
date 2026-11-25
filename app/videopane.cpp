@@ -1358,6 +1358,11 @@ bool VideoPane::chromeVisible() const
 {
     return !mControlBar->isHidden();
 }
+bool VideoPane::chromeHasFocus() const
+{
+    QWidget *focus = QApplication::focusWidget();
+    return focus && (mTitleBar->isAncestorOf(focus) || mControlBar->isAncestorOf(focus));
+}
 bool VideoPane::chromeBusy() const
 {
     // Controls stay for as long as they are pointed at or dragged.
