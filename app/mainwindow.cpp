@@ -484,7 +484,7 @@ struct MainWindow::Private {
             KConfigGroup(KSharedConfig::openConfig(), "VideoWall").writeEntry("VideosOnly", checked);
             updateWallFilter();
         });
-        auto find = wallCommand(QStringLiteral("wall_find"), i18n("Find filename"), QStringLiteral("edit-find"), QKeySequence(QStringLiteral("Ctrl+Shift+F")));
+        auto find = wallCommand(QStringLiteral("wall_find"), i18n("Find filename"), QStringLiteral("edit-find"), QKeySequence(QStringLiteral("Ctrl+F")));
         connect(find, &QAction::triggered, q, [this]() {
             mVideoWallPage->setBrowserVisible(true);
             mBrowseMainPage->focusNameFilter();

@@ -29,7 +29,6 @@
 #include <QResizeEvent>
 #include <QScreen>
 #include <QScrollBar>
-#include <QShortcut>
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QStackedWidget>
@@ -56,19 +55,26 @@ public:
         : QDialog(parent, Qt::Tool)
     {
     }
+    // The search field that the Find key focuses.
+    QPointer<QWidget> findTarget;
 
 protected:
     bool event(QEvent *event) override
     {
         // A tool window shares its parent's shortcuts. Plain keys typed here,
         // Escape and Delete above all, must never reach the main window's
-        // Browse or file-deletion actions.
+        // Browse or file-deletion actions. Find is this window's own search,
+        // not the browser's Find filename command on the same key.
         if (event->type() == QEvent::ShortcutOverride) {
             const auto key = static_cast<QKeyEvent *>(event);
-            if (!(key->modifiers() & (Qt::ControlModifier | Qt::MetaModifier))) {
+            if (!(key->modifiers() & (Qt::ControlModifier | Qt::MetaModifier)) || key->matches(QKeySequence::Find)) {
                 event->accept();
                 return true;
             }
+        }
+        if (event->type() == QEvent::KeyPress && findTarget && static_cast<QKeyEvent *>(event)->matches(QKeySequence::Find)) {
+            findTarget->setFocus(Qt::ShortcutFocusReason);
+            return true;
         }
         return QDialog::event(event);
     }
@@ -1070,8 +1076,7 @@ void VideoPane::showPlaylist()
     connect(close, &QDialogButtonBox::rejected, panel, &QDialog::close);
     connect(this, &VideoPane::playlistChanged, panel, refresh);
     connect(this, &VideoPane::currentTrackChanged, panel, refresh);
-    auto find = new QShortcut(QKeySequence::Find, panel);
-    connect(find, &QShortcut::activated, filter, qOverload<>(&QWidget::setFocus));
+    panel->findTarget = filter;
     refresh();
     locateCurrent();
     panel->show();

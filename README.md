@@ -57,7 +57,7 @@ Configure these commands in the app’s **Settings → Configure Keyboard Shortc
 | Shortcut | Action |
 | --- | --- |
 | `Alt+1` … `Alt+6` | Choose the numbered pane as the sound source |
-| `Ctrl+Shift+F` | Find a filename in the browser |
+| `Ctrl+F` | Find a filename in the browser |
 | `Ctrl+Alt+B` | Hide or show the browser |
 | `Ctrl+Alt+P` | Pause or resume the wall |
 | `Ctrl+Alt+M` | Mute or unmute the wall |
@@ -122,7 +122,7 @@ Run the separate MPRIS integration target when QtDBus is available:
 ./scripts/test-wall-mpris.sh
 ```
 
-The Qt integration tests generate real media with FFmpeg and check decoded frames, simultaneous independent playback, pause intent, seek input, audio routing and mute, filter/navigation behavior, retry, Undo and session recovery, temporary layout changes, the fullscreen wall's idle-hidden controls, keys that act without revealing them, and Escape handling, and the shortcut list (toggling by `?` on US and German layouts, live shortcuts, a screen grab over playing video, focus and pointer passing through, `?` still typed in text fields). A painting regression checks opaque backgrounds and selected-pane borders using a translucent palette during playback and hover. Playlist checks cover real track endings in all repeat modes, shuffle rounds, reordering and insertion, duplicate entries, grouped drops and full-wall append, paused navigation, shortcuts, Undo and recovery. The MPRIS suite checks remote playback, playlist navigation/repeat, stale track IDs, seek, metadata, volume and service lifecycle. Test audio volume is zero.
+The Qt integration tests generate real media with FFmpeg and check decoded frames, simultaneous independent playback, pause intent, seek input, audio routing and mute, filter/navigation behavior, retry, Undo and session recovery, temporary layout changes, the fullscreen wall's idle-hidden controls, keys that act without revealing them, Escape handling, the shortcut list (toggling by `?` on US and German layouts, live shortcuts, a screen grab over playing video, focus and pointer passing through, `?` still typed in text fields), and that no two enabled commands share a key. A painting regression checks opaque backgrounds and selected-pane borders using a translucent palette during playback and hover. Playlist checks cover real track endings in all repeat modes, shuffle rounds, reordering and insertion, duplicate entries, grouped drops and full-wall append, paused navigation, shortcuts, Undo and recovery. The MPRIS suite checks remote playback, playlist navigation/repeat, stale track IDs, seek, metadata, volume and service lifecycle. Test audio volume is zero.
 
 The video-wall script runs in an isolated Xvfb display and D-Bus session with its own settings. The rendered window screenshot is saved to `build/acceptance/video-wall.png`; logs are in `build/video-wall-tests.txt` and `build/video-wall-tests-runtime.log`.
 

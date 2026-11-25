@@ -117,6 +117,7 @@ private Q_SLOTS:
     void shortcutHelpShowsOverPlayingVideo();
     void shortcutHelpLeavesFullscreenChromeHidden();
     void questionMarkStillTypesIntoTextFields();
+    void wallShortcutsAreUnambiguous();
 
 private:
     QTemporaryDir mFixtures;
@@ -2297,8 +2298,12 @@ void VideoWallTest::shortcutHelpLeavesFullscreenChromeHidden()
     QTRY_VERIFY(mWall->chromeHidden());
     QVERIFY(help->isVisible());
 
-    toggle->trigger();
-    QVERIFY(!help->isVisible());
+    // The `?` key itself, typed with focus on a pane, hides the reference and
+    // leaves the controls hidden too.
+    QVERIFY(QApplication::focusWidget() && mWall->isAncestorOf(QApplication::focusWidget()));
+    sendNativeKey(mWindow->windowHandle(), Qt::Key_Question, Qt::ShiftModifier, UsSlashScanCode, XQuestionKeySym, XShiftMask, QStringLiteral("?"));
+    QTRY_VERIFY(!help->isVisible());
+    QVERIFY(!toggle->isChecked());
     QTest::qWait(300);
     QVERIFY(mWall->chromeHidden());
     QVERIFY(!header->isVisible());
@@ -2339,6 +2344,56 @@ void VideoWallTest::questionMarkStillTypesIntoTextFields()
     QCOMPARE(filter->text(), QStringLiteral("??"));
     QTest::qWait(100);
     QVERIFY(!help->isVisible());
+    panel->close();
+}
+
+void VideoWallTest::wallShortcutsAreUnambiguous()
+{
+    // Two enabled actions on one key cancel each other out: Qt fires neither,
+    // and the shortcut list would name a key that does nothing.
+    QHash<QKeySequence, QString> owners;
+    QStringList clashes;
+    const auto actions = mWindow->actionCollection()->actions();
+    for (QAction *action : actions) {
+        if (!action->isEnabled())
+            continue;
+        for (const QKeySequence &key : action->shortcuts()) {
+            if (key.isEmpty())
+                continue;
+            if (owners.contains(key))
+                clashes << key.toString() + QStringLiteral(": ") + owners.value(key) + QStringLiteral(" / ") + action->objectName();
+            else
+                owners.insert(key, action->objectName());
+        }
+    }
+    QVERIFY2(clashes.isEmpty(), qPrintable(clashes.join(QStringLiteral("; "))));
+
+    // The find command's own key reaches it from the wall.
+    QAction *find = mWindow->actionCollection()->action(QStringLiteral("wall_find"));
+    QVERIFY(find && !find->shortcut().isEmpty());
+    QSignalSpy found(find, &QAction::triggered);
+    mWall->panes()[0]->focusVideo();
+    QTRY_VERIFY(QApplication::focusWidget() && mWall->isAncestorOf(QApplication::focusWidget()));
+    const QKeyCombination combination = find->shortcut()[0];
+    QTest::keyClick(QApplication::focusWidget(), combination.key(), combination.keyboardModifiers());
+    QTRY_COMPARE(found.count(), 1);
+    QVERIFY(!mWindow->isFullScreen());
+
+    // In a playlist window the same key searches that window's list instead.
+    VideoPane *pane = mWall->panes().first();
+    pane->setPlaylist({mUrls[0], mUrls[1]}, 0);
+    pane->showPlaylist();
+    auto panel = pane->findChild<QDialog *>(QStringLiteral("panePlaylistPanel"));
+    QVERIFY(panel);
+    QVERIFY(QTest::qWaitForWindowExposed(panel));
+    auto filter = panel->findChild<QLineEdit *>(QStringLiteral("playlistFilter"));
+    auto tracks = panel->findChild<QListWidget *>(QStringLiteral("playlistTracks"));
+    QVERIFY(filter && tracks);
+    tracks->setFocus();
+    QTRY_COMPARE(QApplication::focusWidget(), tracks);
+    QTest::keyClick(tracks, combination.key(), combination.keyboardModifiers());
+    QTRY_COMPARE(QApplication::focusWidget(), filter);
+    QCOMPARE(found.count(), 1);
     panel->close();
 }
 
