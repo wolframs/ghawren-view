@@ -275,6 +275,10 @@ struct BrowseMainPagePrivate : public Ui_BrowseMainPage {
             }
             mDocumentCountLabel->setText(labelText);
         }
+        // Folders of images keep the plain bar; Split shows up where there is
+        // something to split.
+        if (mSplitFolderButton)
+            mSplitFolderButton->setVisible(mDocumentCountVideos >= 2);
     }
 
     void documentCountsForIndexRange(const QModelIndex &parent, int start, int end, int &imageCountOut, int &videoCountOut)
@@ -393,6 +397,7 @@ void BrowseMainPage::setSplitFolderAction(QAction *split, QMenu *menu)
     auto layout = static_cast<QHBoxLayout *>(d->mStatusBarContainer->layout());
     layout->insertWidget(layout->indexOf(d->mDocumentCountLabel) + 1, button);
     d->mSplitFolderButton = button;
+    d->updateDocumentCountLabel();
 }
 
 QToolButton *BrowseMainPage::splitFolderButton() const

@@ -1,5 +1,16 @@
 # Ghawren View changelog
 
+## 2026-11-25 — quiet keys in fullscreen, a shortcut list, splitting a folder
+
+- Keys no longer bring the header, pane controls or cursor back in fullscreen or on a windowed wall that hides its controls; only the mouse does. Tab still shows them, so keyboard focus never lands on a hidden control.
+- **?** (or More ⋮ → Show keyboard shortcuts) keeps a list of the wall's keys in its bottom-right corner until switched off, also across restarts. It shows the current keys, including changed ones, stays up in fullscreen and lets keys and clicks through to the panes. It draws in its own native window because each video is one; checked over playing video on X11 and on a nested KWin Wayland session.
+- Split a folder's videos across 2–6 panes: right-click a folder in the browser or folder tree, or use **Split ▾** beside the video count when the folder holds two or more videos. Consecutive runs in browser order, one playlist per pane, Repeat on. If the panes do not fit beside the open ones, the split replaces the wall and Undo brings it back.
+- Find filename moved from Ctrl+Shift+F to **Ctrl+F**. Ctrl+Shift+F is also KDE's fullscreen key, and with both enabled on the wall Qt fired neither. A test now fails when two enabled commands share a key.
+- Fixed: closing the main window could write into freed memory through its focus-change handler; glibc aborted test runs with a second window.
+- Test runs also stop the portal services and Dolphin daemon they start.
+- `scripts/capture-wayland.sh` screenshots the wall on a headless nested KWin, so native Wayland rendering can be checked without touching the desktop.
+- Verified: 67 wall checks and 8 MPRIS checks passed on Xvfb; the shortcut list over two playing videos on native Wayland: [screenshot](docs/ux-review/2026-11-25/wayland-shortcut-list.png). Not tried on the real desktop with real input.
+
 ## 2026-10-09 — visible pane controls, shuffle, edge-to-edge fullscreen
 
 - Every pane now shows Loop, Repeat and Shuffle as three toggle buttons beside its timeline, with previous/next, a maximize button and a menu button for what used to be right-click only. Tooltips name the keys.

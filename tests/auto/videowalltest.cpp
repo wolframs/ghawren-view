@@ -2589,6 +2589,7 @@ void VideoWallTest::splitMenuDisablesImpossibleCounts()
     auto browser = mWindow->findChild<BrowseMainPage *>();
     browseTo(splitFolder(QStringLiteral("three")));
     QTRY_COMPARE(videoRows(browser->thumbnailView()->model()), 3);
+    QTRY_VERIFY(browser->splitFolderButton()->isVisible());
     QMenu *menu = openSplitActionMenu();
     QVERIFY(menu);
     for (int count = 2; count <= VideoWallPage::MaxPaneCount; ++count) {
@@ -2604,6 +2605,8 @@ void VideoWallTest::splitMenuDisablesImpossibleCounts()
         browseTo(splitFolder(folder));
         QTRY_VERIFY(browser->thumbnailView()->model()->rowCount() >= 1);
         QTRY_COMPARE(videoRows(browser->thumbnailView()->model()), folder == QStringLiteral("single") ? 1 : 0);
+        // Nothing to split: the bar keeps no button, the command still explains.
+        QTRY_VERIFY(!browser->splitFolderButton()->isVisible());
         menu = openSplitActionMenu();
         QVERIFY(menu);
         QVERIFY(!menu->findChild<QAction *>(QStringLiteral("splitInto2")));

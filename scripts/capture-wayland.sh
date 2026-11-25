@@ -1,0 +1,64 @@
+#!/bin/sh
+# Screenshot the wall on native Wayland without touching the desktop: a headless
+# nested KWin (virtual framebuffer), its own D-Bus session and settings, two
+# synthetic videos, and Spectacle for the capture.
+#
+# Usage: scripts/capture-wayland.sh [--shortcut-help] [output.png] [-- app arguments]
+set -eu
+task_project_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+trap '"$task_project_dir/scripts/reap-test-daemons.sh"' EXIT
+task_help=false
+if [ "${1:-}" = --shortcut-help ]; then
+    task_help=true
+    shift
+fi
+task_output=$task_project_dir/build/acceptance/wayland/wall.png
+if [ "$#" -gt 0 ] && [ "$1" != -- ]; then
+    task_output=$1
+    shift
+fi
+[ "${1:-}" = -- ] && shift
+case "$task_output" in
+    /*) ;;
+    *) task_output=$PWD/$task_output ;;
+esac
+for task_tool in kwin_wayland spectacle ffmpeg; do
+    if ! command -v "$task_tool" >/dev/null 2>&1; then
+        printf '%s\n' "$task_tool is required." >&2
+        exit 1
+    fi
+done
+task_state=$task_project_dir/build/wayland-capture-state
+rm -rf "$task_state"
+mkdir -p "$task_state/config" "$task_state/data" "$task_state/cache" "$task_state/media" "$(dirname -- "$task_output")"
+if $task_help; then
+    printf '[VideoWall]\nShowShortcutHelp=true\n' > "$task_state/config/ghawren-viewrc"
+fi
+ffmpeg -hide_banner -loglevel error -f lavfi -i 'testsrc2=size=640x360:rate=15' -t 30 -c:v mpeg4 -q:v 6 -pix_fmt yuv420p -y "$task_state/media/a.mp4"
+ffmpeg -hide_banner -loglevel error -f lavfi -i 'mandelbrot=size=640x360:rate=15' -t 30 -c:v mpeg4 -q:v 6 -pix_fmt yuv420p -y "$task_state/media/b.mp4"
+
+export XDG_CONFIG_HOME="$task_state/config" XDG_DATA_HOME="$task_state/data" XDG_CACHE_HOME="$task_state/cache"
+export KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1
+export TASK_SOCKET="ghawren-capture-$$" TASK_STATE="$task_state" TASK_OUTPUT="$task_output"
+export TASK_BINARY="$task_project_dir/build/bin/ghawren-view"
+# Services that D-Bus starts must not reach the desktop's own display.
+env -u WAYLAND_DISPLAY -u DISPLAY dbus-run-session -- sh -c '
+kwin_wayland --virtual --width 1600 --height 1000 --socket "$TASK_SOCKET" > "$TASK_STATE/kwin.log" 2>&1 &
+task_kwin=$!
+sleep 3
+export WAYLAND_DISPLAY="$TASK_SOCKET" QT_QPA_PLATFORM=wayland QT_MEDIA_BACKEND=ffmpeg QT_FFMPEG_DECODING_HW_DEVICE_TYPES=
+"$TASK_BINARY" -qwindowgeometry 1500x900+20+20 --wall "$@" "$TASK_STATE/media/a.mp4" "$TASK_STATE/media/b.mp4" > "$TASK_STATE/app.log" 2>&1 &
+task_app=$!
+sleep 8
+spectacle --background --nonotify --fullscreen --output "$TASK_OUTPUT" > "$TASK_STATE/spectacle.log" 2>&1
+kill "$task_app" 2>/dev/null || true
+sleep 1
+kill "$task_kwin" 2>/dev/null || true
+wait
+' sh "$@" 2> "$task_state/dbus.log"
+if [ -s "$task_output" ]; then
+    printf '%s\n' "$task_output"
+else
+    printf '%s\n' "No screenshot; see $task_state/*.log" >&2
+    exit 1
+fi

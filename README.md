@@ -21,7 +21,7 @@ Open videos directly into the wall:
 - Select videos and click **Add selected**, press **Ctrl+Enter**, or double-click a video to create separate panes.
 - Drag a selection into empty wall space to create **one playlist pane**. Drop onto an existing pane to **append** without interrupting it, even when all six panes are occupied.
 - **Add selected ▾** in the wall header also offers **New playlist from selected videos** and **Append selected videos to chosen pane**.
-- **Split a folder's videos across panes**: right-click a folder in the browser or the folder tree, or use **Split ▾** next to the video count at the bottom of the browser (also under **Add selected ▾**) for the folder you are in. Choose 2 to 6 panes. The folder's own videos (not its subfolders, images or other files) are dealt in browser order into consecutive runs of near-equal length, one playlist per pane, so a numbered series stays in order within each pane. Split panes start with **Repeat** on, so none goes dark before the others. If the new panes fit beside the open ones they are added; otherwise the entry says **replaces wall** and **Undo** brings the previous wall back. From Browse, splitting switches to the wall.
+- **Split a folder's videos across panes**: right-click a folder in the browser or the folder tree, or use **Split ▾** next to the video count at the bottom of the browser (also under **Add selected ▾**) for the folder you are in; the button appears once the folder holds two videos. Choose 2 to 6 panes. The folder's own videos (not its subfolders, images or other files) are dealt in browser order into consecutive runs of near-equal length, one playlist per pane, so a numbered series stays in order within each pane. Split panes start with **Repeat** on, so none goes dark before the others. If the new panes fit beside the open ones they are added; otherwise the entry says **replaces wall** and **Undo** brings the previous wall back. From Browse, splitting switches to the wall.
 - Every pane carries its own transport bar: previous / play / next, timeline, and three toggles — **Loop** this video, **Repeat** the playlist, **Shuffle** the playlist. Loop and Repeat exclude each other; Shuffle combines with either, plays each video once per round and keeps the video that is playing. New playlists play through once by default. A video added as its own pane starts with **Loop** on; switch that off under **More ⋮ → Loop videos added as their own pane**. Queueing more videos behind a looping one turns the loop into **Repeat**.
 - The **playlist button** (list icon, `1/N` once a pane has several videos) opens a resizable, searchable playlist window with the same toggles. **Drag rows to reorder**, or use the arrow buttons / **Alt+Up** / **Alt+Down**; **drop videos from the browser** at the position you want; **Delete** removes the selection. Track selection and navigation preserve paused state; a failed track stays visible for Retry or Next.
 - Single-click selects queue entries; double-click, Enter or **Switch to selected** changes tracks. **Show current** clears the filter and reveals the current entry. The playlist stays open across track changes; **Ctrl+F** focuses its search and **Escape** closes it.
@@ -135,6 +135,14 @@ Reproduce rendered UI states with synthetic media:
 ```
 
 The capture helper uses isolated settings and writes nineteen screenshots plus its validation log to `build/acceptance/ux`. `QT_STYLE_OVERRIDE` and `QT_SCALE_FACTOR` can select a style and scaling; copy any custom theme configuration into `build/capture-state/config` first. The checked-in [implementation screenshots](docs/ux-review/2026-10-08/implementation-screenshots/) use Layan/Kvantum at 125%.
+
+See the wall on native Wayland without opening anything on the desktop:
+
+```sh
+./scripts/capture-wayland.sh --shortcut-help
+```
+
+It runs the app with two synthetic videos on a headless nested KWin, with its own D-Bus session and settings, and saves a Spectacle screenshot to `build/acceptance/wayland/wall.png` (or the path given). `--shortcut-help` starts with the shortcut list shown. Native video surfaces stack differently on Wayland than on Xvfb, so this is the check for anything drawn over the videos.
 
 Find out where the window stops responding:
 
