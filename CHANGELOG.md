@@ -1,5 +1,12 @@
 # Ghawren View changelog
 
+## 2026-11-26 — pick panes with one key
+
+- On the wall, **1**–**6** pick a pane: it gets the keys and the sound at once. **Tab** / **Shift+Tab** (or **PgDown** / **PgUp**) pick the next / previous pane, wrapping around; a maximized wall flips to the picked pane. **B** goes to the browser and **Tab** in its file list comes back. None of these bring hidden controls back.
+- **Ctrl+Tab** now does what plain Tab did: show the controls and move onto them. **Ctrl+Alt+N** picks the next pane; **Alt+1**–**Alt+6** still change only the sound, from anywhere.
+- Digits typed in the browser stay type-ahead search; text fields keep typing. The shortcut list leads with the new keys. Reasons: [pane-keys.md](docs/ux-review/2026-11-25/pane-keys.md).
+- Verified: 76 wall checks and 8 MPRIS checks passed on Xvfb. Keys were sent by Qt's test tooling only, not typed on a real keyboard or on Wayland.
+
 ## 2026-11-25 — quiet keys in fullscreen, a shortcut list, splitting a folder
 
 - Keys no longer bring the header, pane controls or cursor back in fullscreen or on a windowed wall that hides its controls; only the mouse does. Tab still shows them, so keyboard focus never lands on a hidden control.
