@@ -46,6 +46,8 @@
 #include <QVideoSink>
 #include <QVideoWidget>
 #include <QWheelEvent>
+#include <QWindow>
+#include <qpa/qwindowsysteminterface.h>
 
 #include <KAboutData>
 #include <KActionCollection>
@@ -109,6 +111,12 @@ private Q_SLOTS:
     void keysLeaveFullScreenControlsHidden();
     void keysLeaveWindowedAutoHiddenControlsHidden();
     void tabRevealsHiddenControls();
+    void shortcutHelpTogglesByKeyAndMenuAndPersists();
+    void shortcutHelpListsTheLiveShortcuts();
+    void shortcutHelpLeavesKeysAndPointerToPanes();
+    void shortcutHelpShowsOverPlayingVideo();
+    void shortcutHelpLeavesFullscreenChromeHidden();
+    void questionMarkStillTypesIntoTextFields();
 
 private:
     QTemporaryDir mFixtures;
@@ -121,6 +129,8 @@ private:
     int audibleCount() const;
     QString revealedChrome(bool fullScreen) const;
     void pressKeysOnHiddenWall(bool fullScreen);
+    QWidget *shortcutHelp() const;
+    QStringList shortcutHelpLines() const;
 };
 
 void VideoWallTest::initTestCase()
@@ -357,6 +367,33 @@ void VideoWallTest::pressKeysOnHiddenWall(bool fullScreen)
     QTRY_COMPARE(mWall->paneCount(), 2);
     QTest::qWait(40);
     QVERIFY2(revealedChrome(fullScreen).isEmpty(), qPrintable(QStringLiteral("Undo revealed ") + revealedChrome(fullScreen)));
+}
+
+QWidget *VideoWallTest::shortcutHelp() const
+{
+    return mWall->findChild<QWidget *>(QStringLiteral("wallShortcutHelp"));
+}
+
+QStringList VideoWallTest::shortcutHelpLines() const
+{
+    return shortcutHelp()->accessibleDescription().split(QLatin1Char('\n'));
+}
+
+namespace
+{
+// A key as the X server delivers it, scan code included, so that Qt's xkb
+// shortcut matching runs as it does for a real keyboard.
+void sendNativeKey(QWindow *window, int key, Qt::KeyboardModifiers modifiers, quint32 scanCode, quint32 keySym, quint32 nativeModifiers, const QString &text)
+{
+    for (const auto type : {QEvent::KeyPress, QEvent::KeyRelease})
+        QWindowSystemInterface::handleExtendedKeyEvent(window, type, key, modifiers, scanCode, keySym, nativeModifiers, text);
+    QWindowSystemInterface::flushWindowSystemEvents();
+    QCoreApplication::processEvents();
+}
+// Xvfb's default US layout: `?` is Shift on the slash key (keycode 61).
+constexpr quint32 UsSlashScanCode = 61;
+constexpr quint32 XShiftMask = 1;
+constexpr quint32 XQuestionKeySym = 0x3f;
 }
 
 int VideoWallTest::audibleCount() const
@@ -2000,6 +2037,309 @@ void VideoWallTest::tabRevealsHiddenControls()
     }
     QVERIFY(!mWall->chromeHidden());
     QTRY_VERIFY(mWall->chromeHidden());
+}
+
+void VideoWallTest::shortcutHelpTogglesByKeyAndMenuAndPersists()
+{
+    QWidget *help = shortcutHelp();
+    QAction *toggle = mWindow->actionCollection()->action(QStringLiteral("wall_shortcut_help"));
+    QVERIFY(help && toggle);
+    QVERIFY(toggle->isCheckable() && !toggle->isChecked());
+    QVERIFY(!help->isVisible());
+    // Configurable in Configure Keyboard Shortcuts, `?` by default.
+    QCOMPARE(mWindow->actionCollection()->defaultShortcut(toggle), QKeySequence(Qt::Key_Question));
+    QCOMPARE(toggle->shortcut(), QKeySequence(QStringLiteral("?")));
+
+    // `?` on a focused pane, as Shift+/ arrives from the keyboard.
+    auto video = mWall->panes().first()->findChild<QVideoWidget *>();
+    video->setFocus();
+    QTRY_VERIFY(video->hasFocus());
+    sendNativeKey(mWindow->windowHandle(), Qt::Key_Question, Qt::ShiftModifier, UsSlashScanCode, XQuestionKeySym, XShiftMask, QStringLiteral("?"));
+    QTRY_VERIFY(help->isVisible());
+    QVERIFY(toggle->isChecked());
+    QVERIFY(video->hasFocus());
+    // And as a plain `?` key event.
+    QTest::keyClick(video, Qt::Key_Question);
+    QTRY_VERIFY(!help->isVisible());
+    QVERIFY(!toggle->isChecked());
+
+    // A German layout gives `?` as Shift+ß on keycode 20, which is `-` on US.
+    QProcess layout;
+    layout.start(QStringLiteral("setxkbmap"), {QStringLiteral("de")});
+    if (layout.waitForFinished(5000) && layout.exitCode() == 0) {
+        QTest::qWait(300);
+        sendNativeKey(mWindow->windowHandle(), Qt::Key_Question, Qt::ShiftModifier, 20, XQuestionKeySym, XShiftMask, QStringLiteral("?"));
+        const bool germanShown = QTest::qWaitFor([help] {
+            return help->isVisible();
+        });
+        QProcess::execute(QStringLiteral("setxkbmap"), {QStringLiteral("us")});
+        QTest::qWait(300);
+        QVERIFY2(germanShown, "Shift+ß on a German layout should toggle the reference");
+        QTest::keyClick(video, Qt::Key_Question);
+        QTRY_VERIFY(!help->isVisible());
+    } else {
+        qWarning("setxkbmap unavailable; German layout not checked");
+    }
+
+    // The More menu carries the same switch.
+    auto menuButton = mWall->findChild<QToolButton *>(QStringLiteral("wallMenuButton"));
+    QVERIFY(menuButton && menuButton->menu());
+    QVERIFY(menuButton->menu()->actions().contains(toggle));
+    toggle->trigger();
+    QTRY_VERIFY(help->isVisible());
+    QVERIFY(KConfigGroup(KSharedConfig::openConfig(), QStringLiteral("VideoWall")).readEntry("ShowShortcutHelp", false));
+
+    // It stays up until switched off, also across a restart.
+    QTest::qWait(500);
+    QVERIFY(help->isVisible());
+    delete mWindow;
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    mWindow = new MainWindow;
+    mWindow->resize(1500, 900);
+    mWindow->setInitialUrl(QUrl::fromLocalFile(mFixtures.path()));
+    mWall = mWindow->findChild<VideoWallPage *>();
+    QVERIFY(mWall);
+    mWindow->showVideoWall(mUrls);
+    mWindow->show();
+    QVERIFY(QTest::qWaitForWindowExposed(mWindow));
+    QTRY_VERIFY(shortcutHelp()->isVisible());
+    toggle = mWindow->actionCollection()->action(QStringLiteral("wall_shortcut_help"));
+    QVERIFY(toggle->isChecked());
+    toggle->trigger();
+    QVERIFY(!shortcutHelp()->isVisible());
+    QVERIFY(!KConfigGroup(KSharedConfig::openConfig(), QStringLiteral("VideoWall")).readEntry("ShowShortcutHelp", true));
+}
+
+void VideoWallTest::shortcutHelpListsTheLiveShortcuts()
+{
+    QAction *toggle = mWindow->actionCollection()->action(QStringLiteral("wall_shortcut_help"));
+    toggle->trigger();
+    QTRY_VERIFY(shortcutHelp()->isVisible());
+    QStringList lines = shortcutHelpLines();
+    // Both groups, the fixed pane keys from the table that handles them.
+    QVERIFY(lines.contains(QStringLiteral("Focused pane")));
+    QVERIFY(lines.contains(QStringLiteral("Wall")));
+    for (const auto &row : VideoPane::keyReference())
+        QVERIFY2(lines.contains(row.keys + QLatin1Char('\t') + row.action), qPrintable(row.keys));
+    QVERIFY(lines.contains(QStringLiteral("Space / K\tPlay or pause")));
+    QVERIFY(lines.contains(QStringLiteral("Esc\tLeave fullscreen, then the maximized pane; twice: browse")));
+    // Wall commands with their current keys, the reference's own key too.
+    QVERIFY(lines.contains(QStringLiteral("Ctrl+Alt+M\tMute wall")));
+    QVERIFY(lines.contains(QStringLiteral("?\tShow keyboard shortcuts")));
+    QVERIFY(lines.contains(QStringLiteral("Alt+1 … Alt+6\tChoose sound from pane 1–6")));
+    QVERIFY(shortcutHelp()->findChild<QWidget *>(QStringLiteral("wallShortcutHelpSurface")));
+    // Commands without a shortcut are left out.
+    for (const QString &name : {QStringLiteral("wall_clear"), QStringLiteral("wall_videos_only"), QStringLiteral("wall_restore_session")}) {
+        QAction *action = mWindow->actionCollection()->action(name);
+        QVERIFY(action && action->shortcut().isEmpty());
+        const QString text = KLocalizedString::removeAcceleratorMarker(action->text());
+        for (const QString &line : std::as_const(lines))
+            QVERIFY2(!line.endsWith(QLatin1Char('\t') + text), qPrintable(line));
+    }
+
+    // A shortcut changed in the shortcuts dialog shows its new key.
+    QAction *pause = mWindow->actionCollection()->action(QStringLiteral("wall_pause_all"));
+    const QString pauseText = KLocalizedString::removeAcceleratorMarker(pause->text());
+    QVERIFY(lines.contains(QStringLiteral("Ctrl+Alt+P\t") + pauseText));
+    pause->setShortcut(QKeySequence(QStringLiteral("Ctrl+Alt+Y")));
+    QTRY_VERIFY(shortcutHelpLines().contains(QStringLiteral("Ctrl+Alt+Y\t") + pauseText));
+    QVERIFY(!shortcutHelpLines().contains(QStringLiteral("Ctrl+Alt+P\t") + pauseText));
+    // Removing one takes the line away.
+    QAction *mute = mWindow->actionCollection()->action(QStringLiteral("wall_mute"));
+    mute->setShortcut(QKeySequence());
+    QTRY_VERIFY(!shortcutHelpLines().contains(QStringLiteral("Ctrl+Alt+M\tMute wall")));
+    // A broken series is listed key by key.
+    mWindow->actionCollection()->action(QStringLiteral("wall_source_3"))->setShortcut(QKeySequence(QStringLiteral("Ctrl+3")));
+    QTRY_VERIFY(shortcutHelpLines().contains(QStringLiteral("Ctrl+3\tChoose sound from pane 3")));
+    QVERIFY(shortcutHelpLines().contains(QStringLiteral("Alt+1\tChoose sound from pane 1")));
+    QVERIFY(shortcutHelpLines().contains(QStringLiteral("Alt+4 … Alt+6\tChoose sound from pane 4–6")));
+
+    // Commands that later work adds show up without touching the reference.
+    QAction extra(QStringLiteral("Split folder across panes"), mWindow);
+    extra.setObjectName(QStringLiteral("wall_split_folder"));
+    extra.setShortcut(QKeySequence(QStringLiteral("Ctrl+Alt+J")));
+    mWall->addShortcutReference(&extra);
+    QTRY_VERIFY(shortcutHelpLines().contains(QStringLiteral("Ctrl+Alt+J\tSplit folder across panes")));
+}
+
+void VideoWallTest::shortcutHelpLeavesKeysAndPointerToPanes()
+{
+    const auto players = mWall->panes();
+    auto video = players[1]->findChild<QVideoWidget *>();
+    video->setFocus();
+    QTRY_VERIFY(video->hasFocus());
+    mWindow->actionCollection()->action(QStringLiteral("wall_shortcut_help"))->trigger();
+    QWidget *help = shortcutHelp();
+    QTRY_VERIFY(help->isVisible());
+    // It takes no focus: plain keys keep acting on the focused pane.
+    QVERIFY(video->hasFocus());
+    QCOMPARE(help->focusPolicy(), Qt::NoFocus);
+    QTest::keyClick(video, Qt::Key_Space);
+    QTRY_COMPARE(players[1]->player()->playbackState(), QMediaPlayer::PausedState);
+    QCOMPARE(players[0]->player()->playbackState(), QMediaPlayer::PlayingState);
+    QTest::keyClick(video, Qt::Key_K);
+    QTRY_COMPARE(players[1]->player()->playbackState(), QMediaPlayer::PlayingState);
+    QVERIFY(help->isVisible());
+
+    // It sits in the bottom-right corner of the wall, over the panes, and
+    // the pointer passes through it to what lies beneath.
+    const QRect helpRect(help->mapTo(mWindow, QPoint()), help->size());
+    const QRect paneRect(players[1]->mapTo(mWindow, QPoint()), players[1]->size());
+    const QRect wallRect(mWall->mapTo(mWindow, QPoint()), mWall->size());
+    QVERIFY2(wallRect.contains(helpRect), qPrintable(QStringLiteral("%1 %2").arg(QDebug::toString(helpRect), QDebug::toString(wallRect))));
+    QVERIFY(wallRect.right() - helpRect.right() < 40 && wallRect.bottom() - helpRect.bottom() < 40);
+    QVERIFY(helpRect.width() < wallRect.width() * 3 / 4 && helpRect.height() < wallRect.height() * 3 / 4);
+    QVERIFY(helpRect.intersects(paneRect));
+    auto surface = help->findChild<QWidget *>(QStringLiteral("wallShortcutHelpSurface"));
+    QVERIFY(surface && surface->windowHandle());
+    QVERIFY(surface->windowHandle()->flags() & Qt::WindowTransparentForInput);
+    const QPoint inside = help->mapToGlobal(help->rect().center());
+    QWidget *under = QApplication::widgetAt(inside);
+    QVERIFY(under && under != help && under != surface);
+    QVERIFY(players[1] == under || players[1]->isAncestorOf(under));
+    // Only the reference's own window is native; the panes stay as they were.
+    QVERIFY(!help->internalWinId());
+}
+
+void VideoWallTest::shortcutHelpShowsOverPlayingVideo()
+{
+    const auto players = mWall->panes();
+    auto video = players[1]->findChild<QVideoWidget *>();
+    QTRY_VERIFY_WITH_TIMEOUT(video->videoSink()->videoFrame().isValid(), 10000);
+    mWindow->actionCollection()->action(QStringLiteral("wall_shortcut_help"))->trigger();
+    QWidget *help = shortcutHelp();
+    QTRY_VERIFY(help->isVisible());
+    QVERIFY(QRect(video->mapToGlobal(QPoint()), video->size()).intersects(QRect(help->mapToGlobal(QPoint()), help->size())));
+    // A pane added afterwards brings its own video window; the reference
+    // must still stack above it.
+    mWall->addUrls({mUrls[0]});
+    mWall->panes().last()->audioOutput()->setVolume(0);
+    QCOMPARE(mWall->paneCount(), 3);
+    QTRY_VERIFY_WITH_TIMEOUT(mWall->panes().last()->findChild<QVideoWidget *>()->videoSink()->videoFrame().isValid(), 10000);
+
+    // What the screen shows, native video windows included, not a widget grab.
+    QColor background = help->palette().color(QPalette::Window);
+    background.setAlpha(255);
+    const auto samples = [help] {
+        const int inset = 3;
+        return QList<QPoint>{QPoint(inset, help->height() / 2),
+                             QPoint(help->width() / 2, help->height() - 1 - inset),
+                             QPoint(help->width() - 1 - inset, help->height() - 1 - inset),
+                             QPoint(inset, help->height() - 1 - inset)};
+    };
+    const qint64 before = mWall->panes().last()->player()->position();
+    const QString screenshotDir = qEnvironmentVariable("GHAWREN_TEST_SCREENSHOTS");
+    const auto shownOnScreen = [&] {
+        const QImage screen = mWindow->screen()->grabWindow(0).toImage();
+        if (!screenshotDir.isEmpty()) {
+            QDir().mkpath(screenshotDir);
+            screen.save(screenshotDir + QStringLiteral("/shortcut-help-windowed.png"));
+        }
+        const qreal ratio = screen.devicePixelRatio();
+        for (const QPoint &point : samples()) {
+            const QPoint global = help->mapToGlobal(point) - mWindow->screen()->geometry().topLeft();
+            const QColor pixel = screen.pixelColor(qRound(global.x() * ratio), qRound(global.y() * ratio));
+            if (pixel != background)
+                return false;
+        }
+        return true;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(shownOnScreen(), 5000);
+    // And it stays on top while the videos keep presenting frames.
+    for (int round = 0; round < 3; ++round) {
+        QTest::qWait(250);
+        QVERIFY(shownOnScreen());
+    }
+    QVERIFY(mWall->panes().last()->player()->position() > before);
+    QCOMPARE(players[1]->player()->playbackState(), QMediaPlayer::PlayingState);
+}
+
+void VideoWallTest::shortcutHelpLeavesFullscreenChromeHidden()
+{
+    auto header = mWall->findChild<QWidget *>(QStringLiteral("videoWallHeader"));
+    auto chromeTimer = mWall->findChild<QTimer *>(QStringLiteral("wallChromeTimer"));
+    auto fullScreenButton = mWall->findChild<QToolButton *>(QStringLiteral("wallFullScreenButton"));
+    QAction *toggle = mWindow->actionCollection()->action(QStringLiteral("wall_shortcut_help"));
+    QVERIFY(header && chromeTimer && fullScreenButton && toggle);
+    chromeTimer->setInterval(150);
+    QTest::mouseClick(fullScreenButton, Qt::LeftButton);
+    QTRY_VERIFY(mWindow->isFullScreen());
+    QTRY_VERIFY(mWall->chromeHidden());
+    QVERIFY(!header->isVisible());
+
+    // Switching the reference on is no reason to bring the controls back.
+    toggle->trigger();
+    QWidget *help = shortcutHelp();
+    QTRY_VERIFY(help->isVisible());
+    QTest::qWait(400);
+    QVERIFY(mWall->chromeHidden());
+    QVERIFY(!header->isVisible());
+    // With the header gone, the reference sits in the window's corner (Xvfb
+    // has no window manager to give a fullscreen window the whole screen).
+    const QRect screen(mWindow->mapToGlobal(QPoint()), mWindow->size());
+    const QRect helpRect(help->mapToGlobal(QPoint()), help->size());
+    QVERIFY(screen.contains(helpRect));
+    QVERIFY2(screen.right() - helpRect.right() < 40 && screen.bottom() - helpRect.bottom() < 40,
+             qPrintable(QStringLiteral("%1 %2").arg(QDebug::toString(helpRect), QDebug::toString(screen))));
+
+    const QString screenshotDir = qEnvironmentVariable("GHAWREN_TEST_SCREENSHOTS");
+    if (!screenshotDir.isEmpty()) {
+        QVERIFY(QDir().mkpath(screenshotDir));
+        QVERIFY(mWindow->screen()->grabWindow(0).save(screenshotDir + QStringLiteral("/shortcut-help-fullscreen.png")));
+    }
+
+    // Controls that come back with the pointer leave the reference alone.
+    auto video = mWall->panes()[1]->findChild<QVideoWidget *>();
+    QTest::mouseMove(mWindow->windowHandle(), video->mapTo(mWindow, QPoint(30, 30)));
+    QTest::mouseMove(mWindow->windowHandle(), video->mapTo(mWindow, QPoint(60, 40)));
+    QTRY_VERIFY(!mWall->chromeHidden());
+    QVERIFY(help->isVisible());
+    QTRY_VERIFY(mWall->chromeHidden());
+    QVERIFY(help->isVisible());
+
+    toggle->trigger();
+    QVERIFY(!help->isVisible());
+    QTest::qWait(300);
+    QVERIFY(mWall->chromeHidden());
+    QVERIFY(!header->isVisible());
+}
+
+void VideoWallTest::questionMarkStillTypesIntoTextFields()
+{
+    QWidget *help = shortcutHelp();
+    auto browser = mWindow->findChild<BrowseMainPage *>();
+    QAction *find = mWindow->actionCollection()->action(QStringLiteral("wall_find"));
+    QVERIFY(help && browser && find);
+    find->trigger();
+    auto editor = browser->findChild<NameFilterWidget *>()->findChild<QLineEdit *>();
+    QVERIFY(editor);
+    QTRY_VERIFY(editor->hasFocus());
+    QTest::keyClicks(editor, QStringLiteral("a?"));
+    QCOMPARE(editor->text(), QStringLiteral("a?"));
+    sendNativeKey(mWindow->windowHandle(), Qt::Key_Question, Qt::ShiftModifier, UsSlashScanCode, XQuestionKeySym, XShiftMask, QStringLiteral("?"));
+    QCOMPARE(editor->text(), QStringLiteral("a??"));
+    QTest::qWait(100);
+    QVERIFY(!help->isVisible());
+    QTest::keyClick(editor, Qt::Key_Escape);
+
+    // The playlist window's search, too.
+    VideoPane *pane = mWall->panes().first();
+    pane->showPlaylist();
+    auto panel = pane->findChild<QDialog *>(QStringLiteral("panePlaylistPanel"));
+    QVERIFY(panel);
+    QVERIFY(QTest::qWaitForWindowExposed(panel));
+    auto filter = panel->findChild<QLineEdit *>(QStringLiteral("playlistFilter"));
+    QVERIFY(filter);
+    panel->activateWindow();
+    filter->setFocus();
+    QTRY_VERIFY(filter->hasFocus());
+    QTest::keyClicks(filter, QStringLiteral("?"));
+    QCOMPARE(filter->text(), QStringLiteral("?"));
+    sendNativeKey(panel->windowHandle(), Qt::Key_Question, Qt::ShiftModifier, UsSlashScanCode, XQuestionKeySym, XShiftMask, QStringLiteral("?"));
+    QCOMPARE(filter->text(), QStringLiteral("??"));
+    QTest::qWait(100);
+    QVERIFY(!help->isVisible());
+    panel->close();
 }
 
 QTEST_MAIN(VideoWallTest)

@@ -459,6 +459,8 @@ struct MainWindow::Private {
             command->setIcon(QIcon::fromTheme(icon));
             actionCollection->setDefaultShortcut(command, shortcut);
             mWallOnlyActions.append(command);
+            // Every wall command shows up in the wall's shortcut reference.
+            mVideoWallPage->addShortcutReference(command);
             return command;
         };
         for (const auto &definition : QList<QStringList>{
@@ -631,6 +633,14 @@ struct MainWindow::Private {
                                        QKeySequence(QStringLiteral("Ctrl+Alt+Return")));
         mWallFocusAction->setCheckable(true);
         mVideoWallPage->setAction(QStringLiteral("wall_focus_view"), mWallFocusAction);
+        // `?` is Shift+/ on a US layout and Shift+ß on a German one; both
+        // arrive as Key_Question. Text fields take it as text first.
+        auto shortcutHelp = wallCommand(QStringLiteral("wall_shortcut_help"),
+                                        i18n("Show keyboard shortcuts"),
+                                        QStringLiteral("input-keyboard"),
+                                        QKeySequence(Qt::Key_Question));
+        shortcutHelp->setToolTip(i18n("Keep a list of the wall's keys in its corner"));
+        mVideoWallPage->setAction(QStringLiteral("wall_shortcut_help"), shortcutHelp);
         connect(mWallFocusAction, &QAction::toggled, q, [this](bool enabled) {
             if (enabled) {
                 mFocusPreviousFullScreen = q->isFullScreen();

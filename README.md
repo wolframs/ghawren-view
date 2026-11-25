@@ -29,6 +29,7 @@ Open videos directly into the wall:
 - Click the **speaker** button or left-click a video's surface to choose its sound. Other panes stay muted; the wall can also be muted or have its volume changed.
 - Panes sit edge to edge, separated only by their 2-pixel borders. **Fullscreen** (header button or **F11**) hides the browser and gives the screen to the wall; the header and pane controls appear while the mouse moves and leave after a few seconds. Keys act without bringing them back; only moving the mouse, clicking or scrolling does, and **Tab** shows them so keyboard focus can move onto a control. **Escape** returns. **More ⋮ → Hide pane controls until the mouse moves** applies the same behaviour to the windowed wall.
 - **Double-click** a video, press **F**, or use the pane's maximize button to show that pane alone; repeat or press **Escape** for the grid.
+- Press **?** (or **More ⋮ → Show keyboard shortcuts**) to keep a list of the wall's keys in its bottom-right corner. It lists the current keys, including ones changed in Configure Keyboard Shortcuts, stays up in fullscreen while the other controls hide, and is remembered across restarts. Keys and clicks still go to the panes beneath it; press **?** again to hide it.
 - The same file can be added more than once and played at different positions.
 - **Pause all** and **Resume wall** preserve individual pause intent. Pressing play on one pane of a paused wall starts just that pane. Closing, clearing, or replacing panes offers single-level **Undo** and releases removed players immediately. Each new removal/replacement replaces the previous Undo snapshot.
 - Browsing another directory keeps playback. Leaving wall mode pauses it; returning offers explicit **Resume wall**. **Escape** leaves the wall only when pressed twice within three seconds; the first press shows the hint in the header.
@@ -75,6 +76,7 @@ Configure these commands in the app’s **Settings → Configure Keyboard Shortc
 | `Ctrl+Alt+S` | Shuffle the chosen audio pane’s playlist on or off |
 | `F11` | Fullscreen wall with auto-hiding controls |
 | `Ctrl+Alt+Q` | Open the chosen audio pane’s playlist |
+| `?` | Show or hide the keyboard shortcut list on the wall (a text field still types `?`) |
 
 Click a video (or press `Ctrl+Alt+N`) to give that pane the keyboard. These plain keys then act on it alone and are fixed:
 
@@ -94,7 +96,7 @@ Click a video (or press `Ctrl+Alt+N`) to give that pane the keyboard. These plai
 
 The button tooltips name the same keys. The chord commands above target the chosen **audio source**, independent of keyboard focus. Use `Alt+1` … `Alt+6` to choose it first. Desktop media Next/Previous and repeat controls use that same pane. Queue buttons and menus act on their own pane without changing the sound source.
 
-The wall's pane borders paint with opaque theme colours, avoiding reliance on translucent parent painting around Qt's native video surfaces. Wall icons are drawn in the palette's text colour, so they stay legible when the icon theme and the widget theme disagree about light and dark. The rest of the interface continues to use the desktop's widget style.
+The wall's pane borders paint with opaque theme colours, avoiding reliance on translucent parent painting around Qt's native video surfaces. Each pane's video is a native child window (Qt's `QVideoWidget` embeds a `QVideoWindow`), so the shortcut list is an opaque native window of its own, recreated above any video window that appears after it; a plain widget would stay hidden behind playing video. Wall icons are drawn in the palette's text colour, so they stay legible when the icon theme and the widget theme disagree about light and dark. The rest of the interface continues to use the desktop's widget style.
 
 `Delete` typed on a pane or in a playlist window never reaches the browser's file-deletion command.
 
@@ -120,7 +122,7 @@ Run the separate MPRIS integration target when QtDBus is available:
 ./scripts/test-wall-mpris.sh
 ```
 
-The Qt integration tests generate real media with FFmpeg and check decoded frames, simultaneous independent playback, pause intent, seek input, audio routing and mute, filter/navigation behavior, retry, Undo and session recovery, temporary layout changes, the fullscreen wall's idle-hidden controls, keys that act without revealing them, and Escape handling. A painting regression checks opaque backgrounds and selected-pane borders using a translucent palette during playback and hover. Playlist checks cover real track endings in all repeat modes, shuffle rounds, reordering and insertion, duplicate entries, grouped drops and full-wall append, paused navigation, shortcuts, Undo and recovery. The MPRIS suite checks remote playback, playlist navigation/repeat, stale track IDs, seek, metadata, volume and service lifecycle. Test audio volume is zero.
+The Qt integration tests generate real media with FFmpeg and check decoded frames, simultaneous independent playback, pause intent, seek input, audio routing and mute, filter/navigation behavior, retry, Undo and session recovery, temporary layout changes, the fullscreen wall's idle-hidden controls, keys that act without revealing them, and Escape handling, and the shortcut list (toggling by `?` on US and German layouts, live shortcuts, a screen grab over playing video, focus and pointer passing through, `?` still typed in text fields). A painting regression checks opaque backgrounds and selected-pane borders using a translucent palette during playback and hover. Playlist checks cover real track endings in all repeat modes, shuffle rounds, reordering and insertion, duplicate entries, grouped drops and full-wall append, paused navigation, shortcuts, Undo and recovery. The MPRIS suite checks remote playback, playlist navigation/repeat, stale track IDs, seek, metadata, volume and service lifecycle. Test audio volume is zero.
 
 The video-wall script runs in an isolated Xvfb display and D-Bus session with its own settings. The rendered window screenshot is saved to `build/acceptance/video-wall.png`; logs are in `build/video-wall-tests.txt` and `build/video-wall-tests-runtime.log`.
 
@@ -130,7 +132,7 @@ Reproduce rendered UI states with synthetic media:
 ./scripts/capture-video-wall.sh
 ```
 
-The capture helper uses isolated settings and writes seventeen screenshots plus its validation log to `build/acceptance/ux`. `QT_STYLE_OVERRIDE` and `QT_SCALE_FACTOR` can select a style and scaling; copy any custom theme configuration into `build/capture-state/config` first. The checked-in [implementation screenshots](docs/ux-review/2026-10-08/implementation-screenshots/) use Layan/Kvantum at 125%.
+The capture helper uses isolated settings and writes nineteen screenshots plus its validation log to `build/acceptance/ux`. `QT_STYLE_OVERRIDE` and `QT_SCALE_FACTOR` can select a style and scaling; copy any custom theme configuration into `build/capture-state/config` first. The checked-in [implementation screenshots](docs/ux-review/2026-10-08/implementation-screenshots/) use Layan/Kvantum at 125%.
 
 Find out where the window stops responding:
 

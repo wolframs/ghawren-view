@@ -1431,52 +1431,115 @@ void VideoPane::dropEvent(QDropEvent *event)
         event->acceptProposedAction();
     }
 }
+// One line of the shortcut reference. Every key in a row runs the handler for
+// its position, or the last one; the first `shown` keys are listed.
+struct VideoPane::PaneKey {
+    QList<int> keys;
+    int shown;
+    KLocalizedString action;
+    QList<void (*)(VideoPane *)> run;
+};
+const QList<VideoPane::PaneKey> &VideoPane::paneKeys()
+{
+    static const QList<PaneKey> keys{
+        {{Qt::Key_Space, Qt::Key_K},
+         2,
+         ki18n("Play or pause"),
+         {[](VideoPane *pane) {
+             if (!pane->mFailed)
+                 pane->togglePlayback();
+         }}},
+        {{Qt::Key_Left, Qt::Key_Right},
+         2,
+         ki18n("Seek 5 seconds back / forward"),
+         {[](VideoPane *pane) {
+              pane->seekBy(-5000);
+          },
+          [](VideoPane *pane) {
+              pane->seekBy(5000);
+          }}},
+        {{Qt::Key_Home},
+         1,
+         ki18n("Back to the start"),
+         {[](VideoPane *pane) {
+             pane->seekBy(-pane->mPlayer->position());
+         }}},
+        {{Qt::Key_L},
+         1,
+         ki18n("Loop this video"),
+         {[](VideoPane *pane) {
+             pane->setRepeatMode(pane->mRepeatMode == RepeatOne ? NoRepeat : RepeatOne);
+         }}},
+        {{Qt::Key_R},
+         1,
+         ki18n("Repeat the playlist"),
+         {[](VideoPane *pane) {
+             pane->setRepeatMode(pane->mRepeatMode == RepeatPlaylist ? NoRepeat : RepeatPlaylist);
+         }}},
+        {{Qt::Key_S},
+         1,
+         ki18n("Shuffle the playlist"),
+         {[](VideoPane *pane) {
+             pane->setShuffle(!pane->mShuffle);
+         }}},
+        {{Qt::Key_N, Qt::Key_P},
+         2,
+         ki18n("Next / previous video"),
+         {[](VideoPane *pane) {
+              pane->nextTrack();
+          },
+          [](VideoPane *pane) {
+              pane->previousTrack();
+          }}},
+        {{Qt::Key_Q},
+         1,
+         ki18n("Open the playlist"),
+         {[](VideoPane *pane) {
+             pane->showPlaylist();
+         }}},
+        {{Qt::Key_M},
+         1,
+         ki18n("Listen to this pane"),
+         {[](VideoPane *pane) {
+             Q_EMIT pane->audioRequested();
+         }}},
+        {{Qt::Key_F, Qt::Key_Return, Qt::Key_Enter},
+         2,
+         ki18n("Maximize, or back to the grid"),
+         {[](VideoPane *pane) {
+             Q_EMIT pane->enlargeRequested();
+         }}},
+        // VideoWallPage handles Escape for the whole wall; listed here so the
+        // reference keeps the README's order.
+        {{Qt::Key_Escape}, 1, ki18n("Leave fullscreen, then the maximized pane; twice: browse"), {}},
+    };
+    return keys;
+}
+const VideoPane::PaneKey *VideoPane::paneKey(int key)
+{
+    for (const auto &row : paneKeys())
+        if (!row.run.isEmpty() && row.keys.contains(key))
+            return &row;
+    return nullptr;
+}
+QList<VideoPane::KeyReference> VideoPane::keyReference()
+{
+    QList<KeyReference> result;
+    for (const auto &row : paneKeys()) {
+        QStringList keys;
+        for (int i = 0; i < row.shown; ++i)
+            keys.append(QKeySequence(row.keys[i]).toString(QKeySequence::NativeText));
+        result.append({keys.join(QStringLiteral(" / ")), row.action.toString()});
+    }
+    return result;
+}
 bool VideoPane::handleKey(int key)
 {
-    switch (key) {
-    case Qt::Key_Space:
-    case Qt::Key_K:
-        if (!mFailed)
-            togglePlayback();
-        return true;
-    case Qt::Key_Left:
-        seekBy(-5000);
-        return true;
-    case Qt::Key_Right:
-        seekBy(5000);
-        return true;
-    case Qt::Key_Home:
-        seekBy(-mPlayer->position());
-        return true;
-    case Qt::Key_L:
-        setRepeatMode(mRepeatMode == RepeatOne ? NoRepeat : RepeatOne);
-        return true;
-    case Qt::Key_R:
-        setRepeatMode(mRepeatMode == RepeatPlaylist ? NoRepeat : RepeatPlaylist);
-        return true;
-    case Qt::Key_S:
-        setShuffle(!mShuffle);
-        return true;
-    case Qt::Key_N:
-        nextTrack();
-        return true;
-    case Qt::Key_P:
-        previousTrack();
-        return true;
-    case Qt::Key_Q:
-        showPlaylist();
-        return true;
-    case Qt::Key_M:
-        Q_EMIT audioRequested();
-        return true;
-    case Qt::Key_F:
-    case Qt::Key_Return:
-    case Qt::Key_Enter:
-        Q_EMIT enlargeRequested();
-        return true;
-    default:
+    const auto row = paneKey(key);
+    if (!row)
         return false;
-    }
+    row->run.value(row->keys.indexOf(key), row->run.last())(this);
+    return true;
 }
 bool VideoPane::eventFilter(QObject *watched, QEvent *event)
 {
@@ -1515,9 +1578,7 @@ bool VideoPane::eventFilter(QObject *watched, QEvent *event)
                 return QFrame::eventFilter(watched, event);
             if (event->type() == QEvent::KeyPress)
                 return handleKey(keyEvent->key());
-            static const QList<int> keys{Qt::Key_Space, Qt::Key_K, Qt::Key_Left,  Qt::Key_Right,  Qt::Key_Home, Qt::Key_L, Qt::Key_R,     Qt::Key_S,
-                                         Qt::Key_N,     Qt::Key_P, Qt::Key_Q,     Qt::Key_M,      Qt::Key_F,    Qt::Key_Return, Qt::Key_Enter};
-            if (keys.contains(keyEvent->key())) {
+            if (paneKey(keyEvent->key())) {
                 event->accept();
                 return true;
             }

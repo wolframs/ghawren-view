@@ -200,8 +200,18 @@ void VideoWallCapture::captureLayouts()
     wall->togglePauseAll();
     capture(window, wall, QStringLiteral("14-narrow-playlists.png"));
 
-    // Fullscreen wall: controls first, then the idle state without them.
+    // The keyboard reference over playing video.
     window.resize(1500, 900);
+    for (VideoPane *pane : wall->panes())
+        pane->setPlaybackIntent(true);
+    QAction *shortcutHelp = window.actionCollection()->action(QStringLiteral("wall_shortcut_help"));
+    QVERIFY(shortcutHelp);
+    shortcutHelp->setChecked(true);
+    capture(window, wall, QStringLiteral("19-shortcut-help.png"));
+    shortcutHelp->setChecked(false);
+    wall->pauseAll();
+
+    // Fullscreen wall: controls first, then the idle state without them.
     QAction *fullScreen = window.actionCollection()->action(QStringLiteral("fullscreen"));
     QVERIFY(fullScreen);
     fullScreen->trigger();
@@ -210,6 +220,13 @@ void VideoWallCapture::captureLayouts()
     capture(window, wall, QStringLiteral("17-fullscreen-controls.png"));
     QTRY_VERIFY_WITH_TIMEOUT(wall->chromeHidden(), 10000);
     capture(window, wall, QStringLiteral("18-fullscreen-idle.png"));
+    // The reference stays while the controls are gone.
+    wall->togglePauseAll();
+    shortcutHelp->setChecked(true);
+    QVERIFY(wall->chromeHidden());
+    capture(window, wall, QStringLiteral("20-fullscreen-shortcut-help.png"));
+    QVERIFY(wall->chromeHidden());
+    shortcutHelp->setChecked(false);
     fullScreen->trigger();
     QTRY_VERIFY(!window.isFullScreen());
 }

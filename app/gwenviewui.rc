@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <!DOCTYPE gui SYSTEM "kpartgui.dtd">
-<gui name="ghawren-view" version="75">
+<gui name="ghawren-view" version="76">
 
 <MenuBar>
     <Menu name="file" >
@@ -52,6 +52,8 @@
             <Action name="wall_source_4" />
             <Action name="wall_source_5" />
             <Action name="wall_source_6" />
+            <Separator/>
+            <Action name="wall_shortcut_help" />
         </Menu>
         <Separator/>
         <Action name="view_toggle_spotlightmode" />

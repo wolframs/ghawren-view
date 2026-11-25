@@ -62,6 +62,9 @@ public:
     {
         return mChromeHidden;
     }
+    // Lists a command in the shortcut reference under "Wall". Actions given
+    // to setAction() and setAddAction() are listed already.
+    void addShortcutReference(QAction *action);
     void setSelectedBrowserUrl(const QUrl &url)
     {
         mSelectedBrowserUrl = url;
@@ -87,6 +90,9 @@ public Q_SLOTS:
     // while the pointer moves.
     void setImmersive(bool immersive);
     void setAutoHideControls(bool autoHide);
+    // A key reference in the wall's corner; independent of the auto-hiding
+    // controls and remembered across restarts.
+    void setShortcutHelpVisible(bool visible);
 Q_SIGNALS:
     void exitFullScreenRequested();
     void paneCountChanged(int count);
@@ -131,6 +137,9 @@ private:
     void restoreSession();
     void revealChrome();
     void hideChromeIfIdle();
+    void scheduleShortcutHelpUpdate();
+    void updateShortcutHelp();
+    void placeShortcutHelp();
     bool autoHide() const
     {
         return mImmersive || mAutoHide;
@@ -167,6 +176,11 @@ private:
     QList<VideoPane *> mPanes;
     VideoPane *mAudioPane = nullptr;
     QHash<QString, QPointer<QAction>> mActions;
+    // Wall commands in registration order, for the shortcut reference.
+    QList<QPointer<QAction>> mShortcutActions;
+    QWidget *mShortcutHelp = nullptr;
+    bool mShowShortcutHelp = false;
+    bool mShortcutHelpPending = false;
     QList<Snapshot> mUndo;
     QList<Snapshot> mSavedSession;
     QPointer<VideoPane> mUndoReplacement;

@@ -76,6 +76,17 @@ public:
     void stop();
     QMediaPlayer *player() const;
     QAudioOutput *audioOutput() const;
+    // The fixed plain keys a focused pane answers, one row per reference
+    // line, from the same table that handles them.
+    struct KeyReference {
+        QString keys;
+        QString action;
+        bool operator==(const KeyReference &other) const
+        {
+            return keys == other.keys && action == other.action;
+        }
+    };
+    static QList<KeyReference> keyReference();
 Q_SIGNALS:
     void playlistChanged();
     void currentTrackChanged();
@@ -103,6 +114,9 @@ private:
     int followingIndex(bool advance);
     int precedingIndex() const;
     void rebuildShuffleOrder();
+    struct PaneKey;
+    static const QList<PaneKey> &paneKeys();
+    static const PaneKey *paneKey(int key);
     bool handleKey(int key);
     void updateTime();
     void updateState();

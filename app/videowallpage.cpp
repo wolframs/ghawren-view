@@ -27,7 +27,9 @@
 #include <QMimeData>
 #include <QMimeDatabase>
 #include <QPainter>
+#include <QPlatformSurfaceEvent>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QSplitter>
@@ -37,6 +39,7 @@
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QVideoWidget>
+#include <QWindow>
 #include <algorithm>
 #include <functional>
 
@@ -114,6 +117,321 @@ protected:
         painter.fillRect(rect(), background);
     }
 };
+// The key reference in the wall's corner. Each QVideoWidget presents through
+// an embedded native window (a QVideoWindow in a window container), and an
+// ordinary sibling widget cannot paint over it. The reference therefore paints
+// into a native child window of its own, opaque and left out of input: the
+// pointer and the keyboard go to what lies beneath.
+// Stacking: a new native child window starts above its siblings, on X11 and
+// as a Wayland subsurface alike, while raising one later works only on X11
+// (Qt's Wayland windows ignore raise() for subsurfaces). So the reference
+// recreates its window whenever a video window appears after it.
+// The native child sits in this plain host so that Qt's rule of making a
+// native widget's siblings native too stops at the host, away from the panes.
+// The host must still be the wall's topmost child widget: Qt composes the
+// window's widgets in one buffer and copies the native child's rectangle out
+// of it, so a pane widget stacked above the host would show inside the
+// reference.
+class ShortcutHelp : public QWidget
+{
+public:
+    struct Group {
+        QString title;
+        QList<VideoPane::KeyReference> rows;
+        bool operator==(const Group &other) const
+        {
+            return title == other.title && rows == other.rows;
+        }
+    };
+    explicit ShortcutHelp(QWidget *parent)
+        : QWidget(parent)
+    {
+        setObjectName(QStringLiteral("wallShortcutHelp"));
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+        setAttribute(Qt::WA_ShowWithoutActivating);
+        setFocusPolicy(Qt::NoFocus);
+        setAccessibleName(i18n("Keyboard shortcuts"));
+        hide();
+    }
+    void setContent(const QString &title, const QString &hint, const QList<Group> &groups)
+    {
+        if (title == mTitle && hint == mHint && groups == mGroups)
+            return;
+        mTitle = title;
+        mHint = hint;
+        mGroups = groups;
+        QStringList lines;
+        for (const auto &group : std::as_const(mGroups)) {
+            lines.append(group.title);
+            for (const auto &row : group.rows)
+                lines.append(row.keys + QLatin1Char('\t') + row.action);
+        }
+        setAccessibleDescription(lines.join(QLatin1Char('\n')));
+        relayout();
+    }
+    // Lays the reference out in the bottom-right corner of `area`.
+    void place(const QRect &area)
+    {
+        if (area == mArea)
+            return;
+        mArea = area;
+        relayout();
+    }
+    void present()
+    {
+        if (!mSurface || mStale)
+            createSurface();
+        show();
+        raise();
+    }
+    // Another native window was created; ours must come back on top.
+    void surfaceCreated(QWindow *window)
+    {
+        if (mSurface && window == mSurface->windowHandle())
+            return;
+        mStale = true;
+        scheduleRestack();
+    }
+
+protected:
+    // The wall page itself may have been hidden while panes were added.
+    void showEvent(QShowEvent *event) override
+    {
+        QWidget::showEvent(event);
+        scheduleRestack();
+    }
+
+private:
+    void scheduleRestack()
+    {
+        if (!mStale || !mSurface || !isVisible() || mRestackPending)
+            return;
+        mRestackPending = true;
+        QTimer::singleShot(0, this, [this] {
+            mRestackPending = false;
+            if (isVisible() && mStale) {
+                raise();
+                createSurface();
+            }
+        });
+    }
+    class Surface : public QWidget
+    {
+    public:
+        using QWidget::QWidget;
+        std::function<void(QPainter &)> paint;
+
+    protected:
+        void paintEvent(QPaintEvent *) override
+        {
+            QPainter painter(this);
+            paint(painter);
+        }
+    };
+    void createSurface()
+    {
+        mStale = false;
+        delete mSurface;
+        mSurface = new Surface(this);
+        mSurface->setObjectName(QStringLiteral("wallShortcutHelpSurface"));
+        mSurface->setWindowFlag(Qt::WindowTransparentForInput);
+        mSurface->setAttribute(Qt::WA_TransparentForMouseEvents);
+        mSurface->setAttribute(Qt::WA_ShowWithoutActivating);
+        mSurface->setAttribute(Qt::WA_NativeWindow);
+        mSurface->setAttribute(Qt::WA_DontCreateNativeAncestors);
+        mSurface->setAttribute(Qt::WA_OpaquePaintEvent);
+        mSurface->setFocusPolicy(Qt::NoFocus);
+        mSurface->paint = [this](QPainter &painter) {
+            paintReference(painter);
+        };
+        mSurface->setGeometry(rect());
+        mSurface->show();
+    }
+    void paintReference(QPainter &painter)
+    {
+        QColor background = palette().color(QPalette::Window);
+        background.setAlpha(255);
+        QColor text = palette().color(QPalette::WindowText);
+        text.setAlpha(255);
+        QColor border = palette().color(QPalette::Mid);
+        border.setAlpha(255);
+        painter.fillRect(rect(), background);
+        painter.setPen(border);
+        painter.drawRect(rect().adjusted(0, 0, -1, -1));
+        painter.setPen(text);
+        QFont bold = mFont;
+        bold.setBold(true);
+        for (const auto &cell : std::as_const(mCells)) {
+            if (cell.rule) {
+                painter.setPen(border);
+                painter.drawLine(cell.rect.topLeft(), cell.rect.topRight());
+                painter.setPen(text);
+                continue;
+            }
+            painter.setFont(cell.bold ? bold : mFont);
+            painter.drawText(cell.rect, cell.flags, cell.text);
+        }
+    }
+    struct Cell {
+        QRect rect;
+        QString text;
+        bool bold = false;
+        bool rule = false;
+        int flags = Qt::AlignLeft | Qt::AlignTop;
+    };
+    // The fewest columns that keep the reference in the lower part of the
+    // wall; more columns only while they fit its width, smaller text last.
+    void relayout()
+    {
+        if (!parentWidget() || mArea.isEmpty())
+            return;
+        const QFont base = parentWidget()->font();
+        const int margin = QFontMetrics(base).height() * 3 / 4;
+        const QSize available = mArea.size() - QSize(2 * margin, 2 * margin);
+        int chosenStep = 0;
+        int chosenColumns = 1;
+        bool found = false;
+        for (int step = 0; step < 4 && !found; ++step) {
+            mFont = base;
+            if (step > 0 && base.pointSizeF() > 0)
+                mFont.setPointSizeF(base.pointSizeF() * (1.0 - 0.1 * step));
+            int fitting = 0;
+            for (int columns = 1; columns <= 4; ++columns) {
+                const QSize size = layOut(columns);
+                if (size.width() > available.width())
+                    break;
+                if (size.height() <= available.height())
+                    fitting = columns;
+                if (size.height() <= available.height() * 3 / 5)
+                    break;
+            }
+            if (fitting > 0 || step == 3) {
+                chosenStep = step;
+                chosenColumns = qMax(1, fitting);
+                found = true;
+            }
+        }
+        mFont = base;
+        if (chosenStep > 0 && base.pointSizeF() > 0)
+            mFont.setPointSizeF(base.pointSizeF() * (1.0 - 0.1 * chosenStep));
+        const QSize size = layOut(chosenColumns).boundedTo(mArea.size());
+        setGeometry(QRect(QPoint(qMax(mArea.left(), mArea.right() + 1 - margin - size.width()), qMax(mArea.top(), mArea.bottom() + 1 - margin - size.height())),
+                          size));
+        if (mSurface) {
+            mSurface->setGeometry(rect());
+            mSurface->update();
+        }
+    }
+    QSize layOut(int columnCount)
+    {
+        mCells.clear();
+        QFont bold = mFont;
+        bold.setBold(true);
+        const QFontMetrics plain(mFont);
+        const QFontMetrics strong(bold);
+        const int pad = plain.height() * 3 / 4;
+        const int gap = strong.horizontalAdvance(QLatin1Char('M'));
+        const int columnGap = 2 * gap;
+        const int rowGap = qMax(2, plain.height() / 6);
+        const int actionLimit = 34 * plain.averageCharWidth();
+        const int titleHeight = strong.height();
+        const int top = pad + titleHeight + pad / 2 + 1 + pad / 2;
+
+        struct Row {
+            QString keys;
+            QString action;
+            bool heading;
+            int height;
+            int keyWidth;
+            int actionWidth;
+        };
+        QList<Row> rows;
+        int total = 0;
+        for (const auto &group : std::as_const(mGroups)) {
+            if (group.rows.isEmpty())
+                continue;
+            rows.append({QString(), group.title, true, strong.height() + rowGap * (rows.isEmpty() ? 1 : 4), 0, strong.horizontalAdvance(group.title)});
+            for (const auto &entry : group.rows) {
+                const int actionHeight = plain.boundingRect(QRect(0, 0, actionLimit, 10000), Qt::TextWordWrap, entry.action).height();
+                rows.append({entry.keys,
+                             entry.action,
+                             false,
+                             qMax(strong.height(), actionHeight) + rowGap,
+                             strong.horizontalAdvance(entry.keys),
+                             qMin(actionLimit, plain.horizontalAdvance(entry.action) + 1)});
+            }
+        }
+        for (const auto &row : std::as_const(rows))
+            total += row.height;
+        // Balanced columns in reading order; a heading never ends a column.
+        const int target = (total + columnCount - 1) / columnCount;
+        QList<QList<Row>> columns(1);
+        int columnHeight = 0;
+        for (int i = 0; i < rows.size(); ++i) {
+            const bool full = columnHeight > 0 && columnHeight + rows[i].height / 2 > target;
+            const bool orphan = rows[i].heading && i + 1 < rows.size() && columnHeight + rows[i].height + rows[i + 1].height > target;
+            if (int(columns.size()) < columnCount && columnHeight > 0 && (full || orphan)) {
+                columns.append(QList<Row>());
+                columnHeight = 0;
+            }
+            Row row = rows[i];
+            // A heading at the top of a column needs no space above it.
+            if (row.heading && columnHeight == 0)
+                row.height = strong.height() + rowGap;
+            columns.last().append(row);
+            columnHeight += row.height;
+        }
+        int x = pad;
+        int height = 0;
+        for (const auto &column : std::as_const(columns)) {
+            int keyWidth = 0;
+            int actionWidth = 0;
+            for (const auto &row : column)
+                if (!row.heading) {
+                    keyWidth = qMax(keyWidth, row.keyWidth);
+                    actionWidth = qMax(actionWidth, row.actionWidth);
+                }
+            for (const auto &row : column)
+                if (row.heading)
+                    actionWidth = qMax(actionWidth, row.actionWidth - keyWidth - gap);
+            int y = top;
+            for (const auto &row : column) {
+                if (row.heading) {
+                    mCells.append({QRect(x, y + row.height - rowGap - strong.height(), keyWidth + gap + actionWidth, strong.height()), row.action, true});
+                } else {
+                    mCells.append({QRect(x, y, keyWidth, row.height), row.keys, true});
+                    mCells.append({QRect(x + keyWidth + gap, y, actionWidth, row.height),
+                                   row.action,
+                                   false,
+                                   false,
+                                   int(Qt::AlignLeft | Qt::AlignTop | Qt::TextWordWrap)});
+                }
+                y += row.height;
+            }
+            height = qMax(height, y - top);
+            x += keyWidth + gap + actionWidth + columnGap;
+        }
+        const int titleWidth = strong.horizontalAdvance(mTitle) + (mHint.isEmpty() ? 0 : columnGap + plain.horizontalAdvance(mHint));
+        const int width = qMax(x - columnGap + pad, titleWidth + 2 * pad);
+        mCells.prepend({QRect(pad, pad, width - 2 * pad, titleHeight), mTitle, true});
+        if (!mHint.isEmpty())
+            mCells.append({QRect(pad, pad, width - 2 * pad, titleHeight), mHint, false, false, int(Qt::AlignRight | Qt::AlignVCenter)});
+        Cell rule;
+        rule.rect = QRect(pad, pad + titleHeight + pad / 2, width - 2 * pad, 1);
+        rule.rule = true;
+        mCells.append(rule);
+        return QSize(width, top + height + pad - rowGap);
+    }
+    Surface *mSurface = nullptr;
+    QString mTitle;
+    QString mHint;
+    QList<Group> mGroups;
+    QList<Cell> mCells;
+    QRect mArea;
+    QFont mFont;
+    bool mStale = false;
+    bool mRestackPending = false;
+};
 }
 
 VideoWallPage::VideoWallPage(QWidget *parent)
@@ -182,6 +500,7 @@ VideoWallPage::VideoWallPage(QWidget *parent)
     mBrowserVisible = config.readEntry("BrowserVisible", true);
     mAutoHide = config.readEntry("AutoHideControls", false);
     mLoopNewVideos = config.readEntry("LoopNewVideos", true);
+    mShowShortcutHelp = config.readEntry("ShowShortcutHelp", false);
     auto layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->addWidget(mSplitter);
@@ -319,6 +638,8 @@ VideoWallPage::VideoWallPage(QWidget *parent)
     mGrid->setContentsMargins(0, 0, 0, 0);
     mGrid->setSpacing(0);
     wallLayout->addLayout(mGrid, 1);
+    mShortcutHelp = new ShortcutHelp(mWall);
+    mWall->installEventFilter(this);
     mSaveTimer->setSingleShot(true);
     mSaveTimer->setInterval(1000);
     connect(mSaveTimer, &QTimer::timeout, this, &VideoWallPage::saveSession);
@@ -390,6 +711,7 @@ void VideoWallPage::setActive(bool active)
 }
 void VideoWallPage::setAddAction(QAction *action)
 {
+    addShortcutReference(action);
     action->setIcon(wallIcon(action->icon()));
     mAddButton->setDefaultAction(action);
     mAddMenu->insertAction(mAddMenu->actions().value(0), action);
@@ -406,6 +728,7 @@ void VideoWallPage::setAddAction(QAction *action)
 void VideoWallPage::setAction(const QString &key, QAction *action)
 {
     mActions.insert(key, action);
+    addShortcutReference(action);
     if (key == QStringLiteral("wall_pause_all")) {
         disconnect(mPauseButton, nullptr, this, nullptr);
         mPauseButton->setDefaultAction(action);
@@ -439,6 +762,16 @@ void VideoWallPage::setAction(const QString &key, QAction *action)
     } else if (key == QStringLiteral("wall_restore_session")) {
         mWallMenu->addAction(action);
         connect(action, &QAction::triggered, this, &VideoWallPage::restoreSession);
+    } else if (key == QStringLiteral("wall_shortcut_help")) {
+        action->setCheckable(true);
+        action->setChecked(mShowShortcutHelp);
+        // Beside the other display switches.
+        const auto entries = mWallMenu->actions();
+        const auto loopNew = std::find_if(entries.cbegin(), entries.cend(), [](QAction *entry) {
+            return entry->objectName() == QStringLiteral("wallLoopNewVideosAction");
+        });
+        mWallMenu->insertAction(loopNew != entries.cend() && loopNew + 1 != entries.cend() ? *(loopNew + 1) : nullptr, action);
+        connect(action, &QAction::toggled, this, &VideoWallPage::setShortcutHelpVisible);
     }
     if (key == QStringLiteral("fullscreen")) {
         // The window's action swaps its own icon and label; mirror its state.
@@ -871,6 +1204,8 @@ void VideoWallPage::updateLayout()
         mGrid->addWidget(mVacant, mPanes.size() / columns, mPanes.size() % columns);
     mRestoreGridButton->setVisible(enlarged);
     updateStatus();
+    if (mShowShortcutHelp)
+        updateShortcutHelp();
     if (mReportedEnlarged != enlarged) {
         mReportedEnlarged = enlarged;
         Q_EMIT enlargedChanged(enlarged);
@@ -1255,6 +1590,106 @@ void VideoWallPage::setAutoHideControls(bool autoHide)
         action->setChecked(autoHide);
     revealChrome();
 }
+void VideoWallPage::addShortcutReference(QAction *action)
+{
+    if (!action || mShortcutActions.contains(action))
+        return;
+    mShortcutActions.append(action);
+    // Shortcuts edited in Configure Keyboard Shortcuts arrive as changes.
+    connect(action, &QAction::changed, this, &VideoWallPage::scheduleShortcutHelpUpdate);
+    scheduleShortcutHelpUpdate();
+}
+void VideoWallPage::setShortcutHelpVisible(bool visible)
+{
+    if (auto action = mActions.value(QStringLiteral("wall_shortcut_help")))
+        action->setChecked(visible);
+    if (mShowShortcutHelp == visible)
+        return;
+    mShowShortcutHelp = visible;
+    KConfigGroup c(KSharedConfig::openConfig(), QStringLiteral("VideoWall"));
+    c.writeEntry("ShowShortcutHelp", visible);
+    // Deliberately not revealChrome(): the reference is no pointer activity.
+    updateShortcutHelp();
+}
+void VideoWallPage::scheduleShortcutHelpUpdate()
+{
+    // Status updates touch action icons often; rebuild once per event loop
+    // turn, and only while the reference is up.
+    if (!mShowShortcutHelp || mShortcutHelpPending)
+        return;
+    mShortcutHelpPending = true;
+    QTimer::singleShot(0, this, [this] {
+        mShortcutHelpPending = false;
+        updateShortcutHelp();
+    });
+}
+void VideoWallPage::updateShortcutHelp()
+{
+    auto help = static_cast<ShortcutHelp *>(mShortcutHelp);
+    if (!mShowShortcutHelp) {
+        help->hide();
+        return;
+    }
+    const auto keysOf = [](const QAction *action) {
+        QStringList keys;
+        for (const auto &shortcut : action->shortcuts())
+            if (!shortcut.isEmpty())
+                keys.append(shortcut.toString(QKeySequence::NativeText));
+        return keys.join(QStringLiteral(" / "));
+    };
+    const auto textOf = [](const QAction *action) {
+        return KLocalizedString::removeAcceleratorMarker(action->text());
+    };
+    QList<VideoPane::KeyReference> wall;
+    QList<QAction *> actions;
+    for (const auto &action : std::as_const(mShortcutActions))
+        if (action && !keysOf(action).isEmpty())
+            actions.append(action);
+    // A numbered series such as "Choose sound from pane 1" … "6" on Alt+1 …
+    // Alt+6 takes one line while its keys still count up with the numbers.
+    static const QRegularExpression numbered(QStringLiteral("^(.*_)(\\d+)$"));
+    for (int i = 0; i < actions.size(); ++i) {
+        const auto action = actions[i];
+        int last = i;
+        const auto match = numbered.match(action->objectName());
+        const int first = match.captured(2).toInt();
+        const QString firstText = textOf(action);
+        if (match.hasMatch() && action->shortcuts().size() == 1 && action->shortcut().count() == 1 && firstText.endsWith(QString::number(first))) {
+            const auto modifiers = action->shortcut()[0].keyboardModifiers();
+            const auto isStep = [&](const QAction *candidate, int number) {
+                return candidate->objectName() == match.captured(1) + QString::number(number) && candidate->shortcuts().size() == 1
+                    && candidate->shortcut().count() == 1 && candidate->shortcut()[0] == QKeyCombination(modifiers, Qt::Key(Qt::Key_0 + number))
+                    && textOf(candidate) == firstText.chopped(QString::number(first).size()) + QString::number(number);
+            };
+            if (first >= 0 && first <= 9 && isStep(action, first))
+                while (last + 1 < actions.size() && first + last + 1 - i <= 9 && isStep(actions[last + 1], first + last + 1 - i))
+                    ++last;
+        }
+        if (last > i + 1) {
+            wall.append({i18nc("@info range of shortcuts", "%1 … %2", keysOf(action), keysOf(actions[last])),
+                         firstText.chopped(QString::number(first).size()) + i18nc("@info range of numbers", "%1–%2", first, first + last - i)});
+            i = last;
+        } else {
+            wall.append({keysOf(action), textOf(action)});
+        }
+    }
+    QString hint;
+    if (auto toggle = mActions.value(QStringLiteral("wall_shortcut_help")); toggle && !keysOf(toggle).isEmpty())
+        hint = i18n("%1 hides this", keysOf(toggle));
+    help->setContent(i18n("Keyboard shortcuts"),
+                     hint,
+                     {{i18n("Focused pane"), VideoPane::keyReference()}, {i18nc("@title shortcuts that act on the whole wall", "Wall"), wall}});
+    placeShortcutHelp();
+    // Also after a layout change: new panes are new child widgets on top.
+    help->present();
+}
+void VideoWallPage::placeShortcutHelp()
+{
+    QRect area = mWall->rect();
+    if (mHeader->isVisibleTo(mWall))
+        area.setTop(mHeader->geometry().bottom() + 1);
+    static_cast<ShortcutHelp *>(mShortcutHelp)->place(area);
+}
 void VideoWallPage::revealChrome()
 {
     if (mChromeHidden) {
@@ -1300,6 +1735,20 @@ bool VideoWallPage::eventFilter(QObject *watched, QEvent *event)
 {
     if (watched == mHeader && event->type() == QEvent::Resize)
         updateHeader();
+    if (mShowShortcutHelp && ((watched == mWall && event->type() == QEvent::Resize)
+                              || (watched == mHeader && (event->type() == QEvent::Show || event->type() == QEvent::Hide))))
+        placeShortcutHelp();
+    // A pane's video window, created after the reference's, covers it.
+    if (event->type() == QEvent::PlatformSurface
+        && static_cast<QPlatformSurfaceEvent *>(event)->surfaceEventType() == QPlatformSurfaceEvent::SurfaceCreated) {
+        if (auto created = qobject_cast<QWindow *>(watched); created && created->parent() && window()->windowHandle()) {
+            QWindow *root = created;
+            while (root->parent())
+                root = root->parent();
+            if (root == window()->windowHandle())
+                static_cast<ShortcutHelp *>(mShortcutHelp)->surfaceCreated(created);
+        }
+    }
     switch (event->type()) {
     case QEvent::MouseMove:
     case QEvent::MouseButtonPress:
