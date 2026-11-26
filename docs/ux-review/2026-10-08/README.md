@@ -2,7 +2,7 @@
 
 The intended daily workflow is **browse files while two to four videos keep playing**, inside a native Gwenview explorer. Videos remain independent; one chosen pane supplies sound. This review turns that working prototype into a concrete improvement backlog.
 
-[Large playlist panel](PLAYLIST_PANEL.md) · [Per-pane playlists and acceptance](PLAYLISTS.md) · [Prioritized backlog](UX_BACKLOG.md) · [Decision record](DECISIONS.md) · [Conversation and provenance](conversation/)
+[Large playlist panel](PLAYLIST_PANEL.md) · [Per-pane playlists and acceptance](PLAYLISTS.md) · [Prioritized backlog](UX_BACKLOG.md) · [Decision record](DECISIONS.md)
 
 ## Evidence
 
@@ -10,7 +10,6 @@ The primary captures show the current application, including the opaque wall/bac
 
 | Capture | What it establishes |
 | --- | --- |
-| [01 — Live desktop](screenshots/01-live-desktop.png) | Three real videos in Wolfram's Wayland/Kvantum window; narrow browser, long names, transport controls, and the vacant fourth grid slot. |
 | [02 — Empty wall](screenshots/02-empty-wall.png) | Initial instructions, placement of Add selected, and available browsing space. |
 | [03 — Single pane](screenshots/03-single-pane.png) | Baseline frame area and control density. |
 | [04 — Two panes](screenshots/04-two-panes.png) | Two landscape sources and a deliberately long filename. |
@@ -26,25 +25,24 @@ The [older two-pane](screenshots/baseline-two-test-feeds.png) and [six-pane](scr
 
 - Codex inspected the running window and the relevant implementation, then held three sequential critique rounds with `claude -p --model claude-opus-5-5`, resuming the same conversation.
 - Claude was given the built-in `Read` tool only, with explicit Read permission, no MCP tools, no browser integration, and no edit or command tools. The session metadata verifies the requested Opus model returned the review responses.
-- Claude's image Read results were checked in the local session transcript. [The receipt](conversation/read-receipt.json) records the paths and image-result count without duplicating base64 image payloads.
-- The live screenshot used Spectacle on the targeted application after briefly activating it. A temporary KWin script restored the previously active window and was unloaded.
+- Claude's image Read results were checked in the local session transcript.
+- Round one also used a screenshot of the live desktop window, taken with Spectacle. It showed private files and is not published.
 - Controlled captures used a separate Qt application linked to the current Gwenview application library, on Xvfb/xcb with copied Layan/Kvantum configuration, the KDE icon setup, and 125% scaling. Synthetic landscape and portrait clips were generated with FFmpeg; a long filename and invalid-file fixture exercised specific states. Fixture audio was absent and output volume was zero.
 - The controlled-capture log verified decoded frames for valid sources and a format error for the deliberately invalid source. It is in `build/ux-review/capture-runtime.log`; the temporary capture source and build helper are in `build/ux-review/`.
-- Image dimensions, hashes, and provenance are recorded in [the screenshot manifest](conversation/screenshot-manifest.json).
 
 These are real rendered-state captures, not mockups. Static screenshots do not prove seek performance, screen-reader quality, drag delivery over Wayland child surfaces, or long-session GPU stability. The backlog distinguishes screenshot observations, source findings, and interaction hypotheses. The earlier native Wayland playback/painting checks and user-confirmed flicker fix are separate evidence.
 
 ## Discussion
 
-Each prompt records Codex's corrections and the user's constraints, rather than accepting every first-round suggestion.
+The three critique rounds are summarised below. Their prompts, replies and session metadata were working files and are not published; the [backlog](UX_BACKLOG.md) and [decision record](DECISIONS.md) carry their conclusions.
 
-| Round | Purpose | Codex | Claude |
-| --- | --- | --- | --- |
-| 1 | Critique the live window and initial two/six-pane captures | [Prompt](conversation/01-codex-prompt.txt) | [Reply](conversation/01-claude-response.md) |
-| 2 | Examine empty, narrow, mixed-aspect and error states; challenge estimates and interaction rules | [Prompt](conversation/02-codex-prompt.txt) | [Reply](conversation/02-claude-response.md) |
-| 3 | Consolidate around browsing with two to four playing videos; settle recovery, audio and integration boundaries | [Prompt](conversation/03-codex-prompt.txt) | [Reply](conversation/03-claude-response.md) |
+| Round | Purpose |
+| --- | --- |
+| 1 | Critique the live window and initial two/six-pane captures |
+| 2 | Examine empty, narrow, mixed-aspect and error states; challenge estimates and interaction rules |
+| 3 | Consolidate around browsing with two to four playing videos; settle recovery, audio and integration boundaries |
 
-Raw result JSON files retain CLI model, session, timing, usage, and permission-denial metadata. [Session metadata](conversation/session.json) identifies the invocation and round results. No product feature has been represented as implemented merely because it was recommended here.
+No product feature has been represented as implemented merely because it was recommended here.
 
 ## Implementation
 

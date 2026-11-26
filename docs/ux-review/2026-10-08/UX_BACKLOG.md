@@ -159,4 +159,4 @@ Independent players and positions; duplicate sources; the six-entry limit; GPU/n
 
 Relevant implementation: [pane controls](../../../app/videopane.cpp), [wall layout/controller](../../../app/videowallpage.cpp), [window integration](../../../app/mainwindow.cpp), [name filtering](../../../app/filtercontroller.cpp), [thumbnail delegate](../../../lib/thumbnailview/previewitemdelegate.cpp), [kind-filter model](../../../lib/semanticinfo/sorteddirmodel.cpp), and [MPRIS adaptor](../../../lib/mpris2/mprismediaplayer2player.cpp).
 
-The [decision record](DECISIONS.md) explains the choices and corrections; the [review index](README.md) links the complete dialogue and screenshot provenance. Where Codex's final synthesis differs from Opus's suggested order or estimate, this backlog is the working recommendation.
+The [decision record](DECISIONS.md) explains the choices and corrections; the [review index](README.md) records how the review was run and what each screenshot shows. Where Codex's final synthesis differs from Opus's suggested order or estimate, this backlog is the working recommendation.

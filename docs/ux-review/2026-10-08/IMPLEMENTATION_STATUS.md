@@ -89,4 +89,4 @@ The subsequent [per-pane playlist delivery](PLAYLISTS.md) adds grouped drops, ap
 - Translated-font sizing and Orca operation remain unverified. The six-pane/default and four-pane/narrow Layan layouts were inspected; the browser count clipping is fixed. Arbitrary translations and font sizes remain open.
 - Backend-specific playback-rate, non-seekable restoration, and native Wayland rendering require runtime checks beyond the Xvfb/FFmpeg suite.
 
-The original review dialogue and screenshots are preserved in the review bundle. This status document records the implementation handoff without rewriting that evidence or changing the candidate backlog.
+The original review and its screenshots are preserved in the review bundle. This status document records the implementation handoff without rewriting that evidence or changing the candidate backlog.
