@@ -2,6 +2,8 @@
 
 ## 2026-11-26 — pick panes with one key
 
+- Previous / play / next draw their icons at 24 px. Ringed theme icons broke up into grey steps at 16 px on a 125% screen; at 24 px the ring stays whole, and the bar keeps its height.
+- KDE no longer adds Alt accelerators to wall buttons. It had underlined a digit in the playlist count ("1/11_0_") and given only the first pane Alt+L, Alt+R, Alt+H and Alt+X.
 - On the wall, **1**–**6** pick a pane: it gets the keys and the sound at once. **Tab** / **Shift+Tab** (or **PgDown** / **PgUp**) pick the next / previous pane, wrapping around; a maximized wall flips to the picked pane. **B** goes to the browser and **Tab** in its file list comes back. None of these bring hidden controls back.
 - **Ctrl+Tab** now does what plain Tab did: show the controls and move onto them. **Ctrl+Alt+N** picks the next pane; **Alt+1**–**Alt+6** still change only the sound, from anywhere.
 - Digits typed in the browser stay type-ahead search; text fields keep typing. The shortcut list leads with the new keys. Reasons: [pane-keys.md](docs/ux-review/2026-11-25/pane-keys.md).

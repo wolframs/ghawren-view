@@ -122,6 +122,7 @@ private Q_SLOTS:
     void shortcutHelpLeavesFullscreenChromeHidden();
     void questionMarkStillTypesIntoTextFields();
     void wallShortcutsAreUnambiguous();
+    void wallButtonsGetNoAutomaticAccelerators();
     void digitsPickPaneForKeysAndSound();
     void digitForEmptySlotChangesNothing();
     void tabAndPagingKeysCyclePanes();
@@ -3283,6 +3284,36 @@ void VideoWallTest::largeFolderSplitCreatesOnlyPanePlayers()
     QCOMPARE(order, sorted);
     // Queued entries are only URLs: one player per pane.
     QCOMPARE(mWall->findChildren<QMediaPlayer *>().count(), 6);
+}
+
+void VideoWallTest::wallButtonsGetNoAutomaticAccelerators()
+{
+    // KDE's accelerator manager rewrote "1/110" as "1/11&0" and gave only
+    // the first pane Alt+L, Alt+R and Alt+H; the wall has its own keys.
+    QList<QUrl> queue;
+    for (int i = 0; i < 110; ++i)
+        queue << mUrls[i % mUrls.size()];
+    mWall->panes()[0]->setPlaylist(queue, 0);
+    mWall->panes()[1]->setPlaylist({mUrls[0], mUrls[1]}, 1);
+    QTest::qWait(300);
+    // The browser beside the wall keeps Gwenview's own accelerators.
+    QList<QWidget *> parts{mWall->findChild<QWidget *>(QStringLiteral("videoWallHeader"))};
+    for (auto pane : mWall->panes())
+        parts << pane;
+    QStringList marked;
+    for (auto part : std::as_const(parts)) {
+        QVERIFY(part);
+        for (auto button : part->findChildren<QAbstractButton *>())
+            if (button->text().contains(QLatin1Char('&')))
+                marked << button->objectName() + QStringLiteral("=") + button->text();
+    }
+    QVERIFY2(marked.isEmpty(), qPrintable(marked.join(QStringLiteral(", "))));
+    auto playlist = mWall->panes()[0]->findChild<QToolButton *>(QStringLiteral("playlistButton"));
+    QVERIFY(playlist);
+    QCOMPARE(playlist->text(), QStringLiteral("1/110"));
+    // Transport icons at a size where ringed theme glyphs stay whole.
+    for (const char *name : {"previousTrackButton", "playPauseButton", "nextTrackButton"})
+        QCOMPARE(mWall->panes()[0]->findChild<QToolButton *>(QLatin1String(name))->iconSize(), QSize(24, 24));
 }
 
 QTEST_MAIN(VideoWallTest)

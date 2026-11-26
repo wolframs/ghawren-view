@@ -4,6 +4,7 @@
 #include "videowallpage.h"
 #include "videopane.h"
 
+#include <KAcceleratorManager>
 #include <KConfigGroup>
 #include <KSharedConfig>
 #include <KSqueezedTextLabel>
@@ -461,6 +462,10 @@ VideoWallPage::VideoWallPage(QWidget *parent)
 {
     setObjectName(QStringLiteral("videoWallPage"));
     setAcceptDrops(true);
+    // KDE adds Alt accelerators to button texts on its own: "1/11&0" on a
+    // playlist button, Alt+L for the first pane's Loop only. The wall has
+    // its own keys.
+    KAcceleratorManager::setNoAccel(mWall);
     mHeader->installEventFilter(this);
     // Pointer activity anywhere in the wall brings hidden controls back.
     qApp->installEventFilter(this);

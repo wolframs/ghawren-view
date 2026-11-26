@@ -3,15 +3,22 @@
 # nested KWin (virtual framebuffer), its own D-Bus session and settings, two
 # synthetic videos, and Spectacle for the capture.
 #
-# Usage: scripts/capture-wayland.sh [--shortcut-help] [output.png] [-- app arguments]
+# Usage: scripts/capture-wayland.sh [--shortcut-help] [--desktop-look] [output.png] [-- app arguments]
+# --desktop-look copies the desktop's kdeglobals (icon theme, colours, fonts) into
+# the isolated settings; QT_SCALE_FACTOR passes through to the app.
 set -eu
 task_project_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 trap '"$task_project_dir/scripts/reap-test-daemons.sh"' EXIT
 task_help=false
-if [ "${1:-}" = --shortcut-help ]; then
-    task_help=true
+task_look=false
+while :; do
+    case "${1:-}" in
+        --shortcut-help) task_help=true ;;
+        --desktop-look) task_look=true ;;
+        *) break ;;
+    esac
     shift
-fi
+done
 task_output=$task_project_dir/build/acceptance/wayland/wall.png
 if [ "$#" -gt 0 ] && [ "$1" != -- ]; then
     task_output=$1
@@ -31,6 +38,11 @@ done
 task_state=$task_project_dir/build/wayland-capture-state
 rm -rf "$task_state"
 mkdir -p "$task_state/config" "$task_state/data" "$task_state/cache" "$task_state/media" "$(dirname -- "$task_output")"
+if $task_look && [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/kdeglobals" ]; then
+    cp "${XDG_CONFIG_HOME:-$HOME/.config}/kdeglobals" "$task_state/config/kdeglobals"
+    # Icon themes installed per user live in the desktop's data directory.
+    export XDG_DATA_DIRS="${HOME}/.local/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+fi
 if $task_help; then
     printf '[VideoWall]\nShowShortcutHelp=true\n' > "$task_state/config/ghawren-viewrc"
 fi

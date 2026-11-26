@@ -371,6 +371,10 @@ VideoPane::VideoPane(const QUrl &url, QWidget *parent, bool initialPlaying)
     setButtonIcon(mNextButton, {"media-skip-forward"}, QStringLiteral("⏭"));
     connect(mNextButton, &QToolButton::clicked, this, &VideoPane::nextTrack);
     controls->addWidget(mNextButton);
+    // Icon themes draw transport glyphs such as ringed play buttons for 24 px
+    // and up; at 16 px their thin rings break up into grey steps.
+    for (auto button : {mPreviousButton, mPlayButton, mNextButton})
+        button->setIconSize(QSize(24, 24));
     mSeekSlider->setObjectName(QStringLiteral("seekSlider"));
     mSeekSlider->setRange(0, 10000);
     mSeekSlider->setEnabled(false);
