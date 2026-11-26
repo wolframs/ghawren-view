@@ -1,0 +1,76 @@
+# Developing Ghawren View
+
+Read this before building, testing or capturing screenshots; update it in the same commit as the scripts it describes.
+What the app does for its users is in the [README](../README.md).
+
+## Build
+
+```sh
+./scripts/build-local.sh
+```
+
+The helper uses the installed Qt/KDE runtime libraries. On Ubuntu/Kubuntu it downloads missing development packages into the ignored `build-deps/` directory, without installing packages or requiring root. CMake needs the regular Gwenview development dependencies; see [the upstream README](../README.upstream.md).
+
+The local build disables optional image annotations and the Baloo metadata backend because their development packages are absent. Those options can be enabled with the corresponding dependencies installed.
+
+The executable is `build/bin/ghawren-view`. It uses its own `ghawren-viewrc` settings and runs alongside an installed Gwenview.
+
+## Tests
+
+```sh
+./scripts/test-video-wall.sh
+./scripts/test-wall-mpris.sh      # needs QtDBus
+```
+
+The Qt integration tests generate real media with FFmpeg and check decoded frames, simultaneous independent playback, pause intent, seek input, audio routing and mute, filter/navigation behavior, retry, Undo and session recovery, temporary layout changes, the fullscreen wall's idle-hidden controls, keys that act without revealing them, picking panes by digit, Tab and the paging keys (wrap-around, empty slots, the maximized pane, controls and text fields keeping their keys, the browser jump), Escape handling, the shortcut list (toggling by `?` on US and German layouts, live shortcuts, a screen grab over playing video, focus and pointer passing through, `?` still typed in text fields, its place in the wall's corner), the controls in the toolbar row (one row, the panes' gained height, the path bar's previous / next, Browse and View toolbars unchanged, labels by width alone with the status line never cut while a label can go, back above the panes in fullscreen or with the toolbar hidden, a toolbar rebuild), and that no two enabled commands share a key. A painting regression checks opaque backgrounds and selected-pane borders using a translucent palette during playback and hover. Folder splitting checks chunk sizes and order, disabled counts, adding beside and replacing the wall with Undo, the context menus, Browse, and a 240-video folder. Playlist checks cover real track endings in all repeat modes, shuffle rounds, reordering and insertion, duplicate entries, grouped drops and full-wall append, paused navigation, shortcuts, Undo and recovery. The MPRIS suite checks remote playback, playlist navigation/repeat, stale track IDs, seek, metadata, volume and service lifecycle. Test audio volume is zero.
+
+Both scripts run in an isolated Xvfb display and D-Bus session with their own settings and temporary directory under `build/`. The rendered window screenshot is saved to `build/acceptance/video-wall.png`, with the split menus and their result in `build/acceptance/split-folder-*.png`; logs are in `build/video-wall-tests.txt` and `build/video-wall-tests-runtime.log`. Do not pipe a running test script through `grep`: D-Bus-activated daemons inherit the pipe and keep it open; read the result files afterwards.
+
+## Screenshots
+
+Rendered UI states with synthetic media, under Xvfb:
+
+```sh
+./scripts/capture-video-wall.sh
+```
+
+It uses isolated settings and writes nineteen screenshots plus its validation log to `build/acceptance/ux`. `QT_STYLE_OVERRIDE` and `QT_SCALE_FACTOR` select a style and scaling; copy any custom theme configuration into `build/capture-state/config` first.
+
+The wall on native Wayland, without opening anything on the desktop:
+
+```sh
+./scripts/capture-wayland.sh --shortcut-help
+```
+
+It runs the app on a headless nested KWin with its own D-Bus session and settings and saves a Spectacle screenshot to `build/acceptance/wayland/wall.png` (or the path given). Options:
+
+- `--media DIR` opens every video in DIR as its own pane instead of two synthetic clips.
+- `--shortcut-help` starts with the shortcut list shown.
+- `--screen WxH`, `--window WxH` size the virtual screen and the window; `--settle N` waits N seconds before the shot.
+- `--desktop-look` copies the desktop's `kdeglobals` and Kvantum settings into the isolated settings (global-theme defaults already come through `XDG_CONFIG_DIRS`).
+- `--kwin-scale 1.25` scales on the compositor side, as a fractionally scaled desktop does; `QT_SCALE_FACTOR=1.25` scales inside the app instead. The shortcut list's native window is clipped under `QT_SCALE_FACTOR` but not under compositor scaling.
+- App arguments follow `--`, for example `-- -f` for fullscreen.
+
+It is a separate compositor, not the running session: KWin settings and Kvantum's timing-dependent translucency can differ. Native video surfaces stack differently on Wayland than on Xvfb, so this is the check for anything drawn over the videos.
+
+The README's screenshots in `docs/screenshots/` were made this way with the author's music-visualizer clips and the desktop's Kvantum look.
+
+## Responsiveness
+
+```sh
+./scripts/measure-navigation.sh ~/Videos/some-folder ~/Videos
+```
+
+It visits the folders in order on the current desktop, with your settings and an empty thumbnail cache, and prints each stall. Set `GHAWREN_STALL_STACKS=/tmp/stacks.log` to keep the main thread's stack for every stall. The app itself does the same when started with `GHAWREN_STALL_LOG=80` (threshold in milliseconds).
+
+## Implementation notes
+
+- The wall's pane borders paint with opaque theme colours, avoiding reliance on translucent parent painting around Qt's native video surfaces.
+- Each pane's video is a native child window (Qt's `QVideoWidget` embeds a `QVideoWindow`), so the shortcut list is an opaque native window of its own, recreated above any video window that appears after it; a plain widget would stay hidden behind playing video.
+- Wall icons are drawn in the palette's text colour, so they stay legible when the icon theme and the widget theme disagree about light and dark. The rest of the interface uses the desktop's widget style.
+- `Delete` typed on a pane or in a playlist window never reaches the browser's file-deletion command.
+- The wall's controls share the main toolbar row through a `wall_header` toolbar entry; fullscreen, a hidden toolbar or a removed entry put them back above the panes.
+
+## History
+
+The [2026-10-08 UX review](ux-review/2026-10-08/README.md) contains the prioritized [52-item backlog](ux-review/2026-10-08/UX_BACKLOG.md), screenshot evidence, and three critique rounds. The [implementation status](ux-review/2026-10-08/IMPLEMENTATION_STATUS.md) records delivered behavior and open acceptance work. Release notes are in the [changelog](../CHANGELOG.md).
