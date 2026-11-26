@@ -2,6 +2,7 @@
 
 ## 2026-11-26 — pick panes with one key
 
+- In windowed wall mode the wall's controls share the toolbar row: one row instead of two, about a row more height for the videos. Buttons keep their labels while there is room, then Add selected alone, then icons only; the choice depends on width alone, so it does not flicker. Fullscreen puts the header back above the panes with the same auto-hide. The previous/next-file arrows move to the browser's path bar on the wall; Browse and View keep their toolbar. The toolbar entry can be moved or removed in Configure Toolbars (without it, the wall falls back to two rows).
 - Previous / play / next draw their icons at 24 px. Ringed theme icons broke up into grey steps at 16 px on a 125% screen; at 24 px the ring stays whole, and the bar keeps its height.
 - KDE no longer adds Alt accelerators to wall buttons. It had underlined a digit in the playlist count ("1/11_0_") and given only the first pane Alt+L, Alt+R, Alt+H and Alt+X.
 - On the wall, **1**–**6** pick a pane: it gets the keys and the sound at once. **Tab** / **Shift+Tab** (or **PgDown** / **PgUp**) pick the next / previous pane, wrapping around; a maximized wall flips to the picked pane. **B** goes to the browser and **Tab** in its file list comes back. None of these bring hidden controls back.
