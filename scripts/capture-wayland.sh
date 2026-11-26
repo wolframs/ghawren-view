@@ -40,6 +40,13 @@ rm -rf "$task_state"
 mkdir -p "$task_state/config" "$task_state/data" "$task_state/cache" "$task_state/media" "$(dirname -- "$task_output")"
 if $task_look && [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/kdeglobals" ]; then
     cp "${XDG_CONFIG_HOME:-$HOME/.config}/kdeglobals" "$task_state/config/kdeglobals"
+    # Kvantum keeps its theme choice in its own config directory, so a copied
+    # kdeglobals alone renders Kvantum flat grey. Global-theme values come from
+    # ~/.config/kdedefaults through the inherited XDG_CONFIG_DIRS.
+    # KDE look pitfalls: ~/Projects/lol-kde/docs/kde-notes.md.
+    if [ -d "${XDG_CONFIG_HOME:-$HOME/.config}/Kvantum" ]; then
+        cp -r "${XDG_CONFIG_HOME:-$HOME/.config}/Kvantum" "$task_state/config/Kvantum"
+    fi
     # Icon themes installed per user live in the desktop's data directory.
     export XDG_DATA_DIRS="${HOME}/.local/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
 fi

@@ -155,7 +155,7 @@ See the wall on native Wayland without opening anything on the desktop:
 ./scripts/capture-wayland.sh --shortcut-help
 ```
 
-It runs the app with two synthetic videos on a headless nested KWin, with its own D-Bus session and settings, and saves a Spectacle screenshot to `build/acceptance/wayland/wall.png` (or the path given). `--shortcut-help` starts with the shortcut list shown; `--desktop-look` brings in the desktop's icon theme, colours and fonts, and `QT_SCALE_FACTOR=1.25` matches a 125% desktop. Native video surfaces stack differently on Wayland than on Xvfb, so this is the check for anything drawn over the videos.
+It runs the app with two synthetic videos on a headless nested KWin, with its own D-Bus session and settings, and saves a Spectacle screenshot to `build/acceptance/wayland/wall.png` (or the path given). `--shortcut-help` starts with the shortcut list shown; `--desktop-look` copies the desktop's `kdeglobals` and Kvantum settings into the isolated settings (global-theme defaults already come through `XDG_CONFIG_DIRS`), and `QT_SCALE_FACTOR=1.25` approximates a 125% desktop. It is a separate compositor, not the running session: KWin settings, compositor-side fractional scaling and Kvantum's timing-dependent translucency can differ. KDE's look is a cascade with several traps; `~/Projects/lol-kde/docs/kde-notes.md` records them. Native video surfaces stack differently on Wayland than on Xvfb, so this is the check for anything drawn over the videos.
 
 Find out where the window stops responding:
 
