@@ -38,9 +38,11 @@
 #include <QStyle>
 #include <QStyleOptionToolButton>
 #include <QTimer>
+#include <QToolBar>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QVideoWidget>
+#include <QWidgetAction>
 #include <QWindow>
 #include <algorithm>
 #include <functional>
@@ -434,6 +436,129 @@ private:
     bool mStale = false;
     bool mRestackPending = false;
 };
+// Holds the wall's header inside a toolbar. It has no layout of its own: the
+// toolbar sizes it from the fully collapsed header, never from the labels the
+// header shows at the moment, so choosing labels from the width cannot change
+// that width (no flicker at the threshold).
+class HeaderHost : public QWidget
+{
+public:
+    std::function<QSize()> hint;
+    // Runs while the header is still a child: a toolbar deleted with the
+    // window takes its widgets along.
+    std::function<void(QWidget *)> dying;
+    explicit HeaderHost(QWidget *parent)
+        : QWidget(parent)
+    {
+        setObjectName(QStringLiteral("wallHeaderHost"));
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    }
+    ~HeaderHost() override
+    {
+        if (dying)
+            dying(this);
+    }
+    QSize sizeHint() const override
+    {
+        return hint ? hint() : QSize();
+    }
+    QSize minimumSizeHint() const override
+    {
+        return sizeHint();
+    }
+
+protected:
+    bool event(QEvent *event) override
+    {
+        // The toolbar makes the widgets it is given fixed; this one takes
+        // the row's free room.
+        if ((event->type() == QEvent::Polish || event->type() == QEvent::Show || event->type() == QEvent::ParentChange)
+            && sizePolicy().horizontalPolicy() != QSizePolicy::Expanding)
+            setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+        return QWidget::event(event);
+    }
+    void resizeEvent(QResizeEvent *event) override
+    {
+        QWidget::resizeEvent(event);
+        for (auto child : findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly))
+            child->setGeometry(rect());
+    }
+};
+// The toolbar entry for the header. XMLGUI plugs it; rebuilding a toolbar
+// deletes its host, so the header is taken back first.
+class HeaderAction : public QWidgetAction
+{
+public:
+    std::function<void(QWidget *)> created;
+    std::function<void(QWidget *)> deleting;
+    std::function<QSize()> hint;
+    using QWidgetAction::QWidgetAction;
+
+protected:
+    QWidget *createWidget(QWidget *parent) override
+    {
+        if (!qobject_cast<QToolBar *>(parent))
+            return nullptr;
+        auto host = new HeaderHost(parent);
+        host->hint = hint;
+        host->dying = deleting;
+        created(host);
+        return host;
+    }
+    void deleteWidget(QWidget *widget) override
+    {
+        deleting(widget);
+        QWidgetAction::deleteWidget(widget);
+    }
+};
+// Hidden by hide() or setVisible(false), not merely not shown yet.
+bool explicitlyHidden(const QWidget *widget)
+{
+    return widget->isHidden() && widget->testAttribute(Qt::WA_WState_ExplicitShowHide);
+}
+// A tool button's size hint for the given style, as QToolButton::sizeHint()
+// computes it, so the header can measure labels it does not show.
+int toolButtonWidth(const QToolButton *button, Qt::ToolButtonStyle style, const QString &text)
+{
+    if (button->icon().isNull())
+        style = Qt::ToolButtonTextOnly;
+    QStyleOptionToolButton option;
+    option.initFrom(button);
+    option.subControls = QStyle::SC_ToolButton;
+    option.toolButtonStyle = style;
+    option.icon = button->icon();
+    option.iconSize = button->iconSize();
+    option.text = text;
+    option.features = QStyleOptionToolButton::None;
+    if (button->menu())
+        option.features |= QStyleOptionToolButton::HasMenu;
+    if (button->popupMode() == QToolButton::MenuButtonPopup)
+        option.features |= QStyleOptionToolButton::MenuButtonPopup;
+    if (button->autoRaise())
+        option.state |= QStyle::State_AutoRaise;
+    const QFontMetrics metrics = button->fontMetrics();
+    int width = 0;
+    int height = 0;
+    if (style != Qt::ToolButtonTextOnly) {
+        width = option.iconSize.width();
+        height = option.iconSize.height();
+    }
+    if (style != Qt::ToolButtonIconOnly) {
+        QSize textSize = metrics.size(Qt::TextShowMnemonic, text);
+        textSize.rwidth() += 2 * metrics.horizontalAdvance(QLatin1Char(' '));
+        if (style == Qt::ToolButtonTextBesideIcon) {
+            width += 4 + textSize.width();
+            height = qMax(height, textSize.height());
+        } else {
+            width = textSize.width();
+            height = textSize.height();
+        }
+    }
+    option.rect.setSize(QSize(width, height));
+    if (button->popupMode() == QToolButton::MenuButtonPopup)
+        width += button->style()->pixelMetric(QStyle::PM_MenuButtonIndicator, &option, button);
+    return button->style()->sizeFromContents(QStyle::CT_ToolButton, &option, QSize(width, height), button).width();
+}
 }
 
 VideoWallPage::VideoWallPage(QWidget *parent)
@@ -466,6 +591,8 @@ VideoWallPage::VideoWallPage(QWidget *parent)
     // playlist button, Alt+L for the first pane's Loop only. The wall has
     // its own keys.
     KAcceleratorManager::setNoAccel(mWall);
+    // The header too, which spends windowed time in the main toolbar.
+    KAcceleratorManager::setNoAccel(mHeader);
     mHeader->installEventFilter(this);
     // Pointer activity anywhere in the wall brings hidden controls back.
     qApp->installEventFilter(this);
@@ -515,7 +642,8 @@ VideoWallPage::VideoWallPage(QWidget *parent)
         saveSplitter();
     });
     // Videos run edge to edge: the header is the only chrome around the grid.
-    auto wallLayout = new QVBoxLayout(mWall);
+    mWallLayout = new QVBoxLayout(mWall);
+    auto wallLayout = mWallLayout;
     wallLayout->setContentsMargins(0, 0, 0, 0);
     wallLayout->setSpacing(0);
     mHeader->setObjectName(QStringLiteral("videoWallHeader"));
@@ -537,6 +665,7 @@ VideoWallPage::VideoWallPage(QWidget *parent)
     mPauseButton->setObjectName(QStringLiteral("pauseAllButton"));
     connect(mPauseButton, &QToolButton::clicked, this, &VideoWallPage::togglePauseAll);
     button(mMuteButton, i18n("Mute wall"), QStringLiteral("audio-volume-muted"));
+    mMuteButton->setObjectName(QStringLiteral("wallMuteButton"));
     mMuteButton->setCheckable(true);
     mMuteButton->setChecked(mMuted);
     connect(mMuteButton, &QToolButton::toggled, this, &VideoWallPage::setMuted);
@@ -561,6 +690,7 @@ VideoWallPage::VideoWallPage(QWidget *parent)
     mStatus->setAlignment(Qt::AlignCenter);
     header->addWidget(mStatus, 1);
     button(mUndoButton, i18n("Undo"), QStringLiteral("edit-undo"));
+    mUndoButton->setObjectName(QStringLiteral("wallUndoButton"));
     connect(mUndoButton, &QToolButton::clicked, this, &VideoWallPage::undo);
     button(mRestoreGridButton, i18n("Restore grid"), QStringLiteral("view-grid"));
     mRestoreGridButton->setObjectName(QStringLiteral("restoreGridButton"));
@@ -605,7 +735,24 @@ VideoWallPage::VideoWallPage(QWidget *parent)
     more->setPopupMode(QToolButton::InstantPopup);
     header->addWidget(more);
     mClearButton->hide();
+    mHeaderIconSize = mPauseButton->iconSize();
     wallLayout->addWidget(mHeader);
+    // The main window shows the header in its toolbar row; see placeHeader().
+    auto headerAction = new HeaderAction(this);
+    headerAction->setObjectName(QStringLiteral("wallHeaderAction"));
+    headerAction->setText(i18n("Video Wall Controls"));
+    headerAction->hint = [this] {
+        return QSize(headerWidth(2), mHeader->sizeHint().height() - mHeader->layout()->contentsMargins().top() - mHeader->layout()->contentsMargins().bottom());
+    };
+    headerAction->created = [this](QWidget *host) {
+        setHeaderHost(host);
+    };
+    headerAction->deleting = [self = QPointer<VideoWallPage>(this)](QWidget *host) {
+        if (self && host == self->mHeaderHost)
+            self->setHeaderHost(nullptr);
+    };
+    connect(headerAction, &QAction::visibleChanged, this, &VideoWallPage::placeHeader);
+    mHeaderAction = headerAction;
     mNoticeTimer->setSingleShot(true);
     connect(mNoticeTimer, &QTimer::timeout, this, [this] {
         mNoticeText.clear();
@@ -663,6 +810,10 @@ VideoWallPage::VideoWallPage(QWidget *parent)
 }
 VideoWallPage::~VideoWallPage()
 {
+    // Bring the header home before its toolbar entry goes.
+    auto headerAction = std::exchange(mHeaderAction, nullptr);
+    placeHeader();
+    delete headerAction;
     saveSplitter();
     if (mSessionActivated) {
         mSessionDirty = true;
@@ -1122,7 +1273,7 @@ std::function<void()> VideoWallPage::wallKey(QObject *watched, const QKeyEvent *
             };
         return {};
     }
-    if (focus != this && focus != mWall && !mWall->isAncestorOf(focus))
+    if (focus != this && focus != mWall && !mWall->isAncestorOf(focus) && !inHeader(focus))
         return {};
     // Text fields type digits and letters.
     if (focus->testAttribute(Qt::WA_InputMethodEnabled))
@@ -1455,47 +1606,143 @@ void VideoWallPage::setFill(VideoPane *pane, bool fill)
     if (auto video = pane->findChild<QVideoWidget *>())
         video->setAspectRatioMode(fill ? Qt::KeepAspectRatioByExpanding : Qt::KeepAspectRatio);
 }
-void VideoWallPage::updateHeader()
+int VideoWallPage::headerWidth(int collapse) const
 {
-    // Measure the expanded header, independently of its current style, so
-    // fonts, translations and the user's widget theme set the compact point.
-    // Reserve room for pane count/source text before optional button labels.
-    int expandedWidth = 160 + 90 + 16;
-    int spacing = mHeader->style()->pixelMetric(QStyle::PM_LayoutHorizontalSpacing);
+    // Measured independently of the labels shown now, so fonts, translations
+    // and the user's widget theme set the points where labels go.
+    int spacing = mHeader->layout()->spacing();
+    if (spacing < 0)
+        spacing = mHeader->style()->pixelMetric(QStyle::PM_LayoutHorizontalSpacing);
     if (spacing < 0)
         spacing = 6;
-    int visibleControls = 1; // volume
+    int width = collapse > 0 ? 60 : 90; // volume
+    int controls = 2; // volume and status
     for (auto button : mHeader->findChildren<QToolButton *>(QString(), Qt::FindDirectChildrenOnly)) {
-        if (button->isHidden())
+        if (explicitlyHidden(button))
             continue;
-        ++visibleControls;
-        if (button != mAddButton && button != mPauseButton && button != mMuteButton && button != mUndoButton && button != mRestoreGridButton
-            && button != mFocusButton) {
-            expandedWidth += button->sizeHint().width();
+        ++controls;
+        const bool collapsible =
+            button == mAddButton || button == mPauseButton || button == mMuteButton || button == mUndoButton || button == mRestoreGridButton || button == mFocusButton;
+        if (!collapsible) {
+            width += button->sizeHint().width();
             continue;
         }
-        QStyleOptionToolButton option;
-        option.initFrom(button);
-        option.toolButtonStyle = Qt::ToolButtonTextBesideIcon;
-        option.icon = button->icon();
-        option.iconSize = button->iconSize();
-        option.text = button->text();
-        QString text = option.text;
-        text.remove(QLatin1Char('&'));
-        int width = button->fontMetrics().horizontalAdvance(text);
-        if (!option.icon.isNull())
-            width += option.iconSize.width() + 4;
-        const QSize content(width, qMax(button->fontMetrics().height(), option.iconSize.height()));
-        expandedWidth += button->style()->sizeFromContents(QStyle::CT_ToolButton, &option, content, button).width();
+        // Labels that swap with the state count at their longest, so pausing
+        // or going fullscreen does not move the point where labels go.
+        QStringList texts{button->text()};
+        if (button == mPauseButton)
+            texts << i18n("Pause all") << i18n("Resume wall");
+        else if (button == mFocusButton)
+            texts << i18n("Fullscreen") << i18n("Exit fullscreen");
+        // Add selected keeps its label longest.
+        const bool labelled = collapse == 0 || (collapse == 1 && button == mAddButton);
+        int widest = 0;
+        for (const QString &text : std::as_const(texts))
+            widest = qMax(widest, toolButtonWidth(button, labelled ? Qt::ToolButtonTextBesideIcon : Qt::ToolButtonIconOnly, KLocalizedString::removeAcceleratorMarker(text)));
+        width += widest;
     }
-    expandedWidth += visibleControls * spacing;
-    const bool compact = mHeader->width() < expandedWidth;
-    for (auto button : {mPauseButton, mMuteButton, mUndoButton, mRestoreGridButton})
-        button->setToolButtonStyle(compact && !button->icon().isNull() ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextBesideIcon);
+    width += (controls - 1) * spacing;
+    // While labels can still go, the status line keeps room for a typical
+    // line; a fixed sample rather than the live text, so that notices coming
+    // and going do not move the labels.
+    if (collapse < 2) {
+        const QString sample = i18n("%1/%2 panes", MaxPaneCount, MaxPaneCount)
+            + i18n(" · Source %1: %2 · %3", MaxPaneCount, QStringLiteral("holiday-clip-01.mp4"), i18n("Playing"));
+        width += mStatus->fontMetrics().horizontalAdvance(sample) + mStatus->fontMetrics().averageCharWidth();
+    }
+    return width;
+}
+void VideoWallPage::updateHeader()
+{
+    // Labels while they fit beside a readable status line; then icons with
+    // tooltips, Add selected named longest. The width the choice is made
+    // from does not depend on it (see HeaderHost), so resizing across the
+    // point never flickers.
+    const QMargins margins = mHeader->layout()->contentsMargins();
+    const int available = mHeader->width() - margins.left() - margins.right();
+    auto bar = headerInToolBar() ? qobject_cast<QToolBar *>(mHeaderHost->parentWidget()) : nullptr;
+    int collapse = 2;
+    if (!bar || bar->toolButtonStyle() != Qt::ToolButtonIconOnly)
+        collapse = available >= headerWidth(0) ? 0 : available >= headerWidth(1) ? 1 : 2;
+    mHeaderCollapse = collapse;
+    for (auto button : {mPauseButton, mMuteButton, mUndoButton, mRestoreGridButton, mFocusButton})
+        button->setToolButtonStyle(button->icon().isNull() ? Qt::ToolButtonTextOnly : collapse > 0 ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextBesideIcon);
     // Add stays named even when the user's theme has no corresponding icon.
-    mAddButton->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    mVolume->setFixedWidth(compact ? 60 : 90);
-    mFocusButton->setToolButtonStyle(mFocusButton->icon().isNull() ? Qt::ToolButtonTextOnly : Qt::ToolButtonTextBesideIcon);
+    mAddButton->setToolButtonStyle(collapse > 1 && !mAddButton->icon().isNull() ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextBesideIcon);
+    mVolume->setFixedWidth(collapse > 0 ? 60 : 90);
+    // Never ask for more than the collapsed header: labels shown at one
+    // width must not widen the wall or the toolbar entry they were chosen in.
+    const int collapsed = headerWidth(2);
+    if (mHeader->minimumWidth() != collapsed + margins.left() + margins.right())
+        mHeader->setMinimumWidth(collapsed + margins.left() + margins.right());
+    if (mHeaderHost && mHeaderHost->property("hintWidth").toInt() != collapsed) {
+        mHeaderHost->setProperty("hintWidth", collapsed);
+        mHeaderHost->updateGeometry();
+    }
+}
+bool VideoWallPage::headerInToolBar() const
+{
+    return mHeaderHost && mHeader->parentWidget() == mHeaderHost;
+}
+bool VideoWallPage::inHeader(const QWidget *widget) const
+{
+    return widget && (widget == mHeader || mHeader->isAncestorOf(widget));
+}
+void VideoWallPage::setHeaderHost(QWidget *host)
+{
+    if (mHeaderHost == host)
+        return;
+    if (auto old = mHeaderHost ? mHeaderHost->parentWidget() : nullptr)
+        disconnect(old, nullptr, this, nullptr);
+    mHeaderHost = host;
+    if (auto bar = host ? qobject_cast<QToolBar *>(host->parentWidget()) : nullptr) {
+        connect(bar, &QToolBar::orientationChanged, this, &VideoWallPage::schedulePlaceHeader);
+        connect(bar, &QToolBar::iconSizeChanged, this, &VideoWallPage::schedulePlaceHeader);
+        connect(bar, &QToolBar::toolButtonStyleChanged, this, &VideoWallPage::schedulePlaceHeader);
+    }
+    // Without a host the header must leave before the old one is deleted.
+    placeHeader();
+}
+void VideoWallPage::schedulePlaceHeader()
+{
+    if (mHeaderPlacePending)
+        return;
+    mHeaderPlacePending = true;
+    QTimer::singleShot(0, this, &VideoWallPage::placeHeader);
+}
+void VideoWallPage::placeHeader()
+{
+    // Windowed, the header shares the row of the window's toolbar. Fullscreen
+    // hides that toolbar, and the header goes back above the panes, where it
+    // appears with the pointer and hides again; so does a hidden or vertical
+    // toolbar, or one without the header's entry.
+    mHeaderPlacePending = false;
+    auto bar = mHeaderHost ? qobject_cast<QToolBar *>(mHeaderHost->parentWidget()) : nullptr;
+    const bool inToolBar = bar && mHeaderAction && mHeaderAction->isVisible() && !mImmersive && !explicitlyHidden(bar) && bar->orientation() == Qt::Horizontal;
+    QWidget *target = inToolBar ? mHeaderHost.data() : mWall;
+    if (mHeader->parentWidget() != target) {
+        // Reparenting hides a widget; keep whatever the auto-hiding chose.
+        const bool shown = !explicitlyHidden(mHeader);
+        if (inToolBar) {
+            mWallLayout->removeWidget(mHeader);
+            mHeader->setParent(target);
+            mHeader->setGeometry(target->rect());
+        } else {
+            mHeader->setParent(mWall);
+            mWallLayout->insertWidget(0, mHeader);
+        }
+        mHeader->setVisible(shown);
+    }
+    // In the toolbar row the controls look like its other buttons: flat, at
+    // its icon size, without the margins of a bar of their own.
+    mHeader->layout()->setContentsMargins(inToolBar ? QMargins() : QMargins(6, 3, 6, 3));
+    for (auto button : mHeader->findChildren<QToolButton *>(QString(), Qt::FindDirectChildrenOnly)) {
+        button->setAutoRaise(inToolBar);
+        button->setIconSize(inToolBar ? bar->iconSize() : mHeaderIconSize);
+    }
+    updateHeader();
+    if (mShowShortcutHelp)
+        placeShortcutHelp();
 }
 void VideoWallPage::dragEnterEvent(QDragEnterEvent *event)
 {
@@ -1787,6 +2034,7 @@ void VideoWallPage::setImmersive(bool immersive)
         return;
     mImmersive = immersive;
     revealChrome();
+    placeHeader();
     // Plain keys (Space, arrows, L, R, S, F) act on the chosen pane at once.
     if (immersive && mAudioPane && mAudioPane->isVisible())
         mAudioPane->focusVideo();
@@ -1911,8 +2159,10 @@ void VideoWallPage::updateShortcutHelp()
 }
 void VideoWallPage::placeShortcutHelp()
 {
+    // Below the header while it is part of the wall; in the toolbar row it
+    // takes nothing from the wall's corner.
     QRect area = mWall->rect();
-    if (mHeader->isVisibleTo(mWall))
+    if (mHeader->parentWidget() == mWall && !explicitlyHidden(mHeader))
         area.setTop(mHeader->geometry().bottom() + 1);
     static_cast<ShortcutHelp *>(mShortcutHelp)->place(area);
 }
@@ -1961,9 +2211,14 @@ bool VideoWallPage::eventFilter(QObject *watched, QEvent *event)
 {
     if (watched == mHeader && event->type() == QEvent::Resize)
         updateHeader();
-    if (mShowShortcutHelp && ((watched == mWall && event->type() == QEvent::Resize)
-                              || (watched == mHeader && (event->type() == QEvent::Show || event->type() == QEvent::Hide))))
+    if (mShowShortcutHelp
+        && ((watched == mWall && event->type() == QEvent::Resize)
+            || (watched == mHeader && (event->type() == QEvent::Show || event->type() == QEvent::Hide || event->type() == QEvent::Move
+                                        || event->type() == QEvent::Resize))))
         placeShortcutHelp();
+    // Showing or hiding the toolbar moves the header in or out of it.
+    if (mHeaderHost && watched == mHeaderHost->parentWidget() && (event->type() == QEvent::Show || event->type() == QEvent::Hide))
+        schedulePlaceHeader();
     // A pane's video window, created after the reference's, covers it.
     if (event->type() == QEvent::PlatformSurface
         && static_cast<QPlatformSurfaceEvent *>(event)->surfaceEventType() == QPlatformSurfaceEvent::SurfaceCreated) {
@@ -2007,7 +2262,7 @@ bool VideoWallPage::eventFilter(QObject *watched, QEvent *event)
         // so it shows them first, and keys typed into a shown control keep
         // it up.
         QWidget *focus = QApplication::focusWidget();
-        if (!autoHide() || !isVisible() || !focus || !mWall->isAncestorOf(focus))
+        if (!autoHide() || !isVisible() || !focus || (!mWall->isAncestorOf(focus) && !inHeader(focus)))
             break;
         const int key = static_cast<QKeyEvent *>(event)->key();
         if (key == Qt::Key_Tab || key == Qt::Key_Backtab)
@@ -2032,7 +2287,7 @@ bool VideoWallPage::eventFilter(QObject *watched, QEvent *event)
             event->accept();
             return true;
         }
-        if (isEnlarged() && isAncestorOf(widget)) {
+        if (isEnlarged() && (isAncestorOf(widget) || inHeader(widget))) {
             QMetaObject::invokeMethod(this, &VideoWallPage::restoreGrid, Qt::QueuedConnection);
             event->accept();
             return true;

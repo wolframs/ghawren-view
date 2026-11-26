@@ -226,6 +226,10 @@ struct MainWindow::Private {
     bool mFocusPreviousFullScreen = false;
     bool mFocusPreviousBrowser = true;
     bool mWallFullScreenHidBrowser = false;
+    // The main toolbar as XMLGUI built it, while wall mode has taken items out.
+    QList<QPointer<QAction>> mToolBarBeforeWall;
+    QList<std::pair<QPointer<QWidget>, QSizePolicy>> mCollapsedSpacers;
+    bool mToolBarMerged = false;
     QPointer<VideoPane> mFocusPreviousPane;
     QAction *mGoUpAction = nullptr;
     QAction *mGoToPreviousAction = nullptr;
@@ -812,6 +816,9 @@ struct MainWindow::Private {
         connect(mViewMainPage, &ViewMainPage::toggleFullScreenRequested, mFullScreenAction, &QAction::trigger);
         // The wall's header carries the same fullscreen switch as the window.
         mVideoWallPage->setAction(QStringLiteral("fullscreen"), mFullScreenAction);
+        // In wall mode the header shares the main toolbar's row.
+        actionCollection->addAction(QStringLiteral("wall_header"), mVideoWallPage->headerAction());
+        actionCollection->setShortcutsConfigurable(mVideoWallPage->headerAction(), false);
         connect(mVideoWallPage, &VideoWallPage::exitFullScreenRequested, q, &MainWindow::leaveFullScreen);
 
         QAction *leaveFullScreenAction = view->addAction("leave_fullscreen", q, SLOT(leaveFullScreen()));
@@ -836,6 +843,9 @@ struct MainWindow::Private {
         mGoToNextAction->setText(i18nc("@action Go to next image", "Next"));
         mGoToNextAction->setToolTip(i18nc("@info:tooltip", "Go to next image"));
         installDisabledActionShortcutMonitor(mGoToNextAction, SLOT(showLastDocumentReached()));
+        // Wall mode gives the toolbar's row to the wall; they step through
+        // the browser's files from its path bar meanwhile.
+        mBrowseMainPage->setWallNavigationActions(mGoToPreviousAction, mGoToNextAction);
 
         mGoToFirstAction = view->addAction(QStringLiteral("go_first"), q, SLOT(goToFirst()));
         mGoToFirstAction->setPriority(QAction::LowPriority);
@@ -1194,6 +1204,84 @@ struct MainWindow::Private {
         setActionEnabled("go_start_page", enabled);
         setActionEnabled("add_folder_to_places", enabled);
         setActionEnabled("view_toggle_spotlightmode", enabled);
+    }
+
+    // An item of the main toolbar that the wall's header replaces in wall
+    // mode, or that means nothing there: the image navigation (in the
+    // browser's path bar meanwhile), image editing and sharing, and the
+    // fullscreen button (the header has one).
+    bool leavesToolBarOnWall(QAction *action) const
+    {
+        if (action == mGoToPreviousAction || action == mGoToNextAction || action == mFullScreenAction || action == mToggleOperationsSideBarAction)
+            return true;
+#if HAVE_PURPOSE
+        if (action == mShareAction)
+            return true;
+#endif
+        return false;
+    }
+    // XMLGUI's <Spacer/>: a plain expanding widget. In wall mode the header's
+    // status line takes its room, so it stops expanding; it stays in place,
+    // since the toolbar may delete a widget action it created when one is
+    // taken out.
+    QWidget *toolBarSpacer(QAction *action) const
+    {
+        QWidget *widget = q->toolBar()->widgetForAction(action);
+        return widget && widget->metaObject() == &QWidget::staticMetaObject && (widget->sizePolicy().horizontalPolicy() & QSizePolicy::ExpandFlag) ? widget
+                                                                                                                                       : nullptr;
+    }
+
+    // Wall mode makes one row of the main toolbar and the wall's header. Only
+    // the live toolbar changes; the XMLGUI description, which Configure
+    // Toolbars edits and saves, stays as it is, and Browse and View get the
+    // toolbar back exactly as it was built.
+    void updateWallToolBar()
+    {
+        KToolBar *bar = q->toolBar();
+        QAction *header = mVideoWallPage->headerAction();
+        const bool wall = mCurrentMainPageId == VideoWallPageId;
+        header->setVisible(wall);
+        const bool merge = wall && bar->actions().contains(header);
+        if (merge && !mToolBarMerged) {
+            const auto actions = bar->actions();
+            mToolBarBeforeWall.clear();
+            for (QAction *action : actions)
+                mToolBarBeforeWall.append(action);
+            for (QAction *action : actions) {
+                if (leavesToolBarOnWall(action)) {
+                    bar->removeAction(action);
+                } else if (QWidget *spacer = toolBarSpacer(action)) {
+                    mCollapsedSpacers.append({spacer, spacer->sizePolicy()});
+                    spacer->setSizePolicy(QSizePolicy::Fixed, spacer->sizePolicy().verticalPolicy());
+                }
+            }
+            mToolBarMerged = true;
+        } else if (!merge && mToolBarMerged) {
+            restoreToolBar();
+        }
+        mBrowseMainPage->setWallNavigationVisible(wall && !bar->actions().contains(mGoToPreviousAction));
+    }
+
+    // Puts the items wall mode took out back where they were.
+    void restoreToolBar()
+    {
+        KToolBar *bar = q->toolBar();
+        for (int i = 0; i < mToolBarBeforeWall.size(); ++i) {
+            QAction *action = mToolBarBeforeWall[i];
+            if (!action || bar->actions().contains(action))
+                continue;
+            QAction *before = nullptr;
+            for (int j = i + 1; j < mToolBarBeforeWall.size() && !before; ++j)
+                if (mToolBarBeforeWall[j] && bar->actions().contains(mToolBarBeforeWall[j]))
+                    before = mToolBarBeforeWall[j];
+            bar->insertAction(before, action);
+        }
+        mToolBarBeforeWall.clear();
+        for (const auto &[spacer, policy] : std::as_const(mCollapsedSpacers))
+            if (spacer)
+                spacer->setSizePolicy(policy);
+        mCollapsedSpacers.clear();
+        mToolBarMerged = false;
     }
 
     // A fullscreen wall is for watching: the browser steps aside and the
@@ -1591,6 +1679,17 @@ MainWindow::MainWindow()
     updatePreviousNextActions();
 
     createGUI(QStringLiteral(":/kxmlgui5/ghawren-view/gwenviewui.rc"));
+    // Rebuilding the GUI (Configure Toolbars) unplugs what XMLGUI plugged:
+    // hand it the toolbar as it built it, and merge again afterwards.
+    connect(guiFactory(), &KXMLGUIFactory::makingChanges, this, [this](bool starting) {
+        if (starting) {
+            if (d->mToolBarMerged)
+                d->restoreToolBar();
+        } else {
+            d->updateWallToolBar();
+        }
+    });
+    d->updateWallToolBar();
     loadConfig();
 
     QImageReader::setAllocationLimit(2000);
@@ -1767,6 +1866,7 @@ void MainWindow::setActiveViewModeAction(QAction *action)
         setCaption(d->mUrlNavigator->locationUrl().adjusted(QUrl::RemoveScheme).toString());
     }
     d->updateWallFilter();
+    d->updateWallToolBar();
     d->autoAssignThumbnailProvider();
     toggleSideBar(d->sideBarVisibility());
     toggleStatusBar(d->statusBarVisibility());
@@ -1887,6 +1987,7 @@ void MainWindow::showStartMainPage()
     }
     d->mCurrentMainPageId = StartMainPageId;
     d->updateWallFilter();
+    d->updateWallToolBar();
     d->setActionsDisabledOnStartMainPageEnabled(false);
 
     d->saveSplitterConfig();

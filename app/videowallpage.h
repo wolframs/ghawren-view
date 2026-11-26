@@ -12,6 +12,8 @@
 class QAction;
 class QKeyEvent;
 class QGridLayout;
+class QVBoxLayout;
+class QWidgetAction;
 class KSqueezedTextLabel;
 class QSplitter;
 class QToolButton;
@@ -86,6 +88,14 @@ public:
     {
         return mSelectedBrowserUrl;
     }
+    // The header's place in a horizontal toolbar. While the windowed wall is
+    // shown and the toolbar holding this action is visible, the header sits
+    // in that toolbar; otherwise, and always in fullscreen, above the panes.
+    QWidgetAction *headerAction() const
+    {
+        return mHeaderAction;
+    }
+    bool headerInToolBar() const;
 public Q_SLOTS:
     void pauseAll();
     void togglePauseAll();
@@ -155,6 +165,14 @@ private:
     void updateLayout();
     void updateStatus();
     void updateHeader();
+    // Moves the header between the toolbar and the top of the wall.
+    void placeHeader();
+    void schedulePlaceHeader();
+    void setHeaderHost(QWidget *host);
+    // The header's width with button labels: 0 all, 1 Add selected only, 2 none.
+    int headerWidth(int collapse) const;
+    // Header widgets count as the wall's own while the header is elsewhere.
+    bool inHeader(const QWidget *widget) const;
     void setFill(VideoPane *pane, bool fill);
     void notice(const QString &text);
     void saveSplitter();
@@ -173,7 +191,13 @@ private:
     QSplitter *mSplitter;
     QWidget *mWall;
     QGridLayout *mGrid;
+    QVBoxLayout *mWallLayout = nullptr;
     QWidget *mHeader;
+    QWidgetAction *mHeaderAction = nullptr;
+    QPointer<QWidget> mHeaderHost;
+    QSize mHeaderIconSize;
+    bool mHeaderPlacePending = false;
+    int mHeaderCollapse = 0;
     KSqueezedTextLabel *mStatus;
     QToolButton *mAddButton;
     QToolButton *mPauseButton;

@@ -269,6 +269,8 @@ int main(int argc, char *argv[])
         window->setInitialUrl(browserUrl);
         window->showVideoWall(urls);
         window->show();
+        if (parser.isSet(QStringLiteral("f")))
+            window->actionCollection()->action(QStringLiteral("fullscreen"))->trigger();
     } else if (app.isSessionRestored()) {
         kRestoreMainWindows<Gwenview::MainWindow>();
     } else {

@@ -61,6 +61,9 @@ public:
     void setWallPlaylists(const QList<QList<QUrl>> &playlists);
     void focusNameFilter();
     void setWallBrowserActions(QAction *videosOnly, QAction *find);
+    // Previous and next file, at the start of the path bar while shown.
+    void setWallNavigationActions(QAction *previous, QAction *next);
+    void setWallNavigationVisible(bool visible);
     // A status bar button that opens the action's menu, in Browse and on the wall.
     void setSplitFolderAction(QAction *split, QMenu *menu);
     QToolButton *splitFolderButton() const;

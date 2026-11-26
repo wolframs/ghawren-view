@@ -85,6 +85,7 @@ struct BrowseMainPagePrivate : public Ui_BrowseMainPage {
     QActionGroup *mThumbnailDetailsActionGroup = nullptr;
     PreviewItemDelegate *mDelegate = nullptr;
     QWidget *mWallTools = nullptr;
+    QList<QToolButton *> mWallNavigationButtons;
     QToolButton *mSplitFolderButton = nullptr;
 
     void setupWidgets()
@@ -113,8 +114,9 @@ struct BrowseMainPagePrivate : public Ui_BrowseMainPage {
                                                    mUrlNavigator->style()->pixelMetric(QStyle::PM_LayoutTopMargin),
                                                    mUrlNavigator->style()->pixelMetric(QStyle::PM_LayoutRightMargin),
                                                    mUrlNavigator->style()->pixelMetric(QStyle::PM_LayoutBottomMargin));
-        auto layout = new QVBoxLayout(mUrlNavigatorContainer);
+        auto layout = new QHBoxLayout(mUrlNavigatorContainer);
         layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(0);
         layout->addWidget(mUrlNavigator);
         QObject::connect(mUrlNavigator, SIGNAL(urlsDropped(QUrl, QDropEvent *)), q, SLOT(slotUrlsDropped(QUrl, QDropEvent *)));
 
@@ -380,6 +382,28 @@ void BrowseMainPage::setWallBrowserActions(QAction *videosOnly, QAction *find)
         d->mWallTools->layout()->addWidget(button);
     }
     static_cast<QHBoxLayout *>(d->mWallTools->layout())->addStretch();
+}
+
+void BrowseMainPage::setWallNavigationActions(QAction *previous, QAction *next)
+{
+    auto layout = static_cast<QHBoxLayout *>(d->mUrlNavigatorContainer->layout());
+    int index = 0;
+    for (QAction *action : {previous, next}) {
+        auto button = new QToolButton(d->mUrlNavigatorContainer);
+        button->setObjectName(action == previous ? QStringLiteral("pathBarPreviousButton") : QStringLiteral("pathBarNextButton"));
+        button->setAutoRaise(true);
+        button->setToolButtonStyle(Qt::ToolButtonIconOnly);
+        button->setDefaultAction(action);
+        button->hide();
+        layout->insertWidget(index++, button);
+        d->mWallNavigationButtons.append(button);
+    }
+}
+
+void BrowseMainPage::setWallNavigationVisible(bool visible)
+{
+    for (auto button : std::as_const(d->mWallNavigationButtons))
+        button->setVisible(visible);
 }
 
 void BrowseMainPage::setSplitFolderAction(QAction *split, QMenu *menu)

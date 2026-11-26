@@ -25,11 +25,13 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
+#include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMediaPlayer>
 #include <QMenu>
 #include <QMimeData>
+#include <QPointer>
 #include <QProcess>
 #include <QPushButton>
 #include <QScreen>
@@ -59,6 +61,8 @@
 #include <KConfigGroup>
 #include <KLocalizedString>
 #include <KSharedConfig>
+#include <KToolBar>
+#include <KXMLGUIFactory>
 #include <KUrlNavigator>
 
 using namespace Gwenview;
@@ -142,6 +146,12 @@ private Q_SLOTS:
     void folderTreeMenuOffersSplit();
     void splitActionFromBrowseSwitchesToWall();
     void largeFolderSplitCreatesOnlyPanePlayers();
+    void wallHeaderSharesTheToolbarRow();
+    void pathBarCarriesPreviousAndNextOnTheWall();
+    void headerLabelsFollowTheWidthOnly();
+    void fullScreenPutsTheHeaderAboveThePanes();
+    void shortcutHelpSitsInTheWallCorner();
+    void toolbarRebuildKeepsTheHeader();
 
 private:
     QString splitFolder(const QString &name) const;
@@ -328,7 +338,7 @@ QString VideoWallTest::revealedChrome(bool fullScreen) const
     if (!mWall->chromeHidden())
         shown << QStringLiteral("chromeHidden() is false");
     // Windowed auto-hide hides only the pane controls.
-    if (fullScreen && mWall->findChild<QWidget *>(QStringLiteral("videoWallHeader"))->isVisible())
+    if (fullScreen && mWindow->findChild<QWidget *>(QStringLiteral("videoWallHeader"))->isVisible())
         shown << QStringLiteral("wall header");
     const auto wallPanes = mWall->panes();
     for (int i = 0; i < wallPanes.size(); ++i) {
@@ -1875,9 +1885,9 @@ void VideoWallTest::playlistReorderAndInsertKeepCurrentVideo()
 void VideoWallTest::fullScreenWallHidesBrowserAndIdleControls()
 {
     const auto players = mWall->panes();
-    auto header = mWall->findChild<QWidget *>(QStringLiteral("videoWallHeader"));
+    auto header = mWindow->findChild<QWidget *>(QStringLiteral("videoWallHeader"));
     auto chromeTimer = mWall->findChild<QTimer *>(QStringLiteral("wallChromeTimer"));
-    auto fullScreenButton = mWall->findChild<QToolButton *>(QStringLiteral("wallFullScreenButton"));
+    auto fullScreenButton = mWindow->findChild<QToolButton *>(QStringLiteral("wallFullScreenButton"));
     QVERIFY(header && chromeTimer && fullScreenButton && fullScreenButton->isVisible());
     const auto bar = [](VideoPane *pane) {
         return pane->findChild<QWidget *>(QStringLiteral("paneControlBar"));
@@ -1977,7 +1987,7 @@ void VideoWallTest::playingOnePaneLeavesPausedWallWaiting()
 void VideoWallTest::secondEscapeLeavesTheWall()
 {
     const auto players = mWall->panes();
-    auto status = mWall->findChild<QWidget *>(QStringLiteral("wallStatus"));
+    auto status = mWindow->findChild<QWidget *>(QStringLiteral("wallStatus"));
     auto escapeTimer = mWall->findChild<QTimer *>(QStringLiteral("wallEscapeTimer"));
     auto video = players[0]->findChild<QVideoWidget *>();
     QVERIFY(status && escapeTimer && video);
@@ -2037,7 +2047,7 @@ void VideoWallTest::keysLeaveFullScreenControlsHidden()
 {
     mWall->panes()[0]->setPlaylist({mUrls[0], mUrls[1]}, 0);
     auto chromeTimer = mWall->findChild<QTimer *>(QStringLiteral("wallChromeTimer"));
-    auto fullScreenButton = mWall->findChild<QToolButton *>(QStringLiteral("wallFullScreenButton"));
+    auto fullScreenButton = mWindow->findChild<QToolButton *>(QStringLiteral("wallFullScreenButton"));
     chromeTimer->setInterval(150);
     // The pointer rests on the wall, where layout changes move videos under it.
     auto resting = mWall->panes()[1]->findChild<QVideoWidget *>();
@@ -2063,7 +2073,7 @@ void VideoWallTest::keysLeaveFullScreenControlsHidden()
     QTest::mouseMove(mWindow->windowHandle(), video->mapTo(mWindow, QPoint(30, 30)));
     QTest::mouseMove(mWindow->windowHandle(), video->mapTo(mWindow, QPoint(60, 40)));
     QTRY_VERIFY(!mWall->chromeHidden());
-    QVERIFY(mWall->findChild<QWidget *>(QStringLiteral("videoWallHeader"))->isVisible());
+    QVERIFY(mWindow->findChild<QWidget *>(QStringLiteral("videoWallHeader"))->isVisible());
     for (auto pane : mWall->panes())
         QVERIFY(pane->findChild<QWidget *>(QStringLiteral("paneControlBar"))->isVisible());
     QVERIFY(mWall->findChild<QWidget *>(QStringLiteral("videoWallBackground"))->cursor().shape() != Qt::BlankCursor);
@@ -2080,7 +2090,7 @@ void VideoWallTest::keysLeaveWindowedAutoHiddenControlsHidden()
     QTRY_VERIFY(mWall->chromeHidden());
     QVERIFY(!mWall->isImmersive());
     // Windowed, the header and the pointer stay.
-    QVERIFY(mWall->findChild<QWidget *>(QStringLiteral("videoWallHeader"))->isVisible());
+    QVERIFY(mWindow->findChild<QWidget *>(QStringLiteral("videoWallHeader"))->isVisible());
     QCOMPARE(revealedChrome(false), QString());
 
     pressKeysOnHiddenWall(false);
@@ -2099,7 +2109,7 @@ void VideoWallTest::keysLeaveWindowedAutoHiddenControlsHidden()
 void VideoWallTest::tabRevealsHiddenControls()
 {
     auto chromeTimer = mWall->findChild<QTimer *>(QStringLiteral("wallChromeTimer"));
-    auto fullScreenButton = mWall->findChild<QToolButton *>(QStringLiteral("wallFullScreenButton"));
+    auto fullScreenButton = mWindow->findChild<QToolButton *>(QStringLiteral("wallFullScreenButton"));
     chromeTimer->setInterval(150);
     QTest::mouseClick(fullScreenButton, Qt::LeftButton);
     QTRY_VERIFY(mWindow->isFullScreen());
@@ -2112,7 +2122,7 @@ void VideoWallTest::tabRevealsHiddenControls()
     // controls, which needs them on screen; focus lands on one.
     QTest::keyClick(video, Qt::Key_Tab, Qt::ControlModifier);
     QVERIFY(!mWall->chromeHidden());
-    QVERIFY(mWall->findChild<QWidget *>(QStringLiteral("videoWallHeader"))->isVisible());
+    QVERIFY(mWindow->findChild<QWidget *>(QStringLiteral("videoWallHeader"))->isVisible());
     QWidget *focus = QApplication::focusWidget();
     QVERIFY(focus && focus != video && focus->isVisible());
     // Keys typed into a visible control keep the controls up.
@@ -2169,7 +2179,7 @@ void VideoWallTest::shortcutHelpTogglesByKeyAndMenuAndPersists()
     }
 
     // The More menu carries the same switch.
-    auto menuButton = mWall->findChild<QToolButton *>(QStringLiteral("wallMenuButton"));
+    auto menuButton = mWindow->findChild<QToolButton *>(QStringLiteral("wallMenuButton"));
     QVERIFY(menuButton && menuButton->menu());
     QVERIFY(menuButton->menu()->actions().contains(toggle));
     toggle->trigger();
@@ -2343,9 +2353,9 @@ void VideoWallTest::shortcutHelpShowsOverPlayingVideo()
 
 void VideoWallTest::shortcutHelpLeavesFullscreenChromeHidden()
 {
-    auto header = mWall->findChild<QWidget *>(QStringLiteral("videoWallHeader"));
+    auto header = mWindow->findChild<QWidget *>(QStringLiteral("videoWallHeader"));
     auto chromeTimer = mWall->findChild<QTimer *>(QStringLiteral("wallChromeTimer"));
-    auto fullScreenButton = mWall->findChild<QToolButton *>(QStringLiteral("wallFullScreenButton"));
+    auto fullScreenButton = mWindow->findChild<QToolButton *>(QStringLiteral("wallFullScreenButton"));
     QAction *toggle = mWindow->actionCollection()->action(QStringLiteral("wall_shortcut_help"));
     QVERIFY(header && chromeTimer && fullScreenButton && toggle);
     chromeTimer->setInterval(150);
@@ -2526,7 +2536,7 @@ void VideoWallTest::digitsPickPaneForKeysAndSound()
     pressOnFocus(Qt::Key_1);
     QCOMPARE(pickedPane(), players[0]);
     // From a header control.
-    auto pauseButton = mWall->findChild<QToolButton *>(QStringLiteral("pauseAllButton"));
+    auto pauseButton = mWindow->findChild<QToolButton *>(QStringLiteral("pauseAllButton"));
     pauseButton->setFocus();
     QTRY_VERIFY(pauseButton->hasFocus());
     pressOnFocus(Qt::Key_2);
@@ -2548,7 +2558,7 @@ void VideoWallTest::digitsPickPaneForKeysAndSound()
 void VideoWallTest::digitForEmptySlotChangesNothing()
 {
     const auto players = mWall->panes();
-    auto status = mWall->findChild<QWidget *>(QStringLiteral("wallStatus"));
+    auto status = mWindow->findChild<QWidget *>(QStringLiteral("wallStatus"));
     QVERIFY(status);
     videoOf(players[1])->setFocus();
     QTRY_VERIFY(videoOf(players[1])->hasFocus());
@@ -2628,7 +2638,8 @@ void VideoWallTest::tabAndPagingKeysStayOnControls()
         QWidget *focus = QApplication::focusWidget();
         QVERIFY(focus && focus->isVisible());
         QVERIFY2(!qobject_cast<QVideoWidget *>(focus), qPrintable(QString::number(i)));
-        QVERIFY(mWall->isAncestorOf(focus));
+        // The header counts as the wall's in the toolbar row too.
+        QVERIFY(mWall->isAncestorOf(focus) || mWindow->findChild<QWidget *>(QStringLiteral("videoWallHeader"))->isAncestorOf(focus));
         QCOMPARE(mWall->audioPane(), players[0]);
     }
     // A digit goes back to a pane from there.
@@ -2672,7 +2683,7 @@ void VideoWallTest::pickingPanesInFullScreenLeavesControlsHidden()
 {
     const auto players = mWall->panes();
     auto chromeTimer = mWall->findChild<QTimer *>(QStringLiteral("wallChromeTimer"));
-    auto fullScreenButton = mWall->findChild<QToolButton *>(QStringLiteral("wallFullScreenButton"));
+    auto fullScreenButton = mWindow->findChild<QToolButton *>(QStringLiteral("wallFullScreenButton"));
     chromeTimer->setInterval(150);
     // The pointer rests on the wall, where a maximized pane moves under it.
     auto resting = videoOf(players[1]);
@@ -3297,7 +3308,7 @@ void VideoWallTest::wallButtonsGetNoAutomaticAccelerators()
     mWall->panes()[1]->setPlaylist({mUrls[0], mUrls[1]}, 1);
     QTest::qWait(300);
     // The browser beside the wall keeps Gwenview's own accelerators.
-    QList<QWidget *> parts{mWall->findChild<QWidget *>(QStringLiteral("videoWallHeader"))};
+    QList<QWidget *> parts{mWindow->findChild<QWidget *>(QStringLiteral("videoWallHeader"))};
     for (auto pane : mWall->panes())
         parts << pane;
     QStringList marked;
@@ -3314,6 +3325,247 @@ void VideoWallTest::wallButtonsGetNoAutomaticAccelerators()
     // Transport icons at a size where ringed theme glyphs stay whole.
     for (const char *name : {"previousTrackButton", "playPauseButton", "nextTrackButton"})
         QCOMPARE(mWall->panes()[0]->findChild<QToolButton *>(QLatin1String(name))->iconSize(), QSize(24, 24));
+}
+
+void VideoWallTest::wallHeaderSharesTheToolbarRow()
+{
+    auto header = mWindow->findChild<QWidget *>(QStringLiteral("videoWallHeader"));
+    auto background = mWall->findChild<QWidget *>(QStringLiteral("videoWallBackground"));
+    KToolBar *bar = mWindow->toolBar();
+    QVERIFY(header && background && bar);
+    QVERIFY(mWall->headerInToolBar());
+    QVERIFY(bar->isAncestorOf(header) && header->isVisible());
+    // One row: the header lies in the toolbar's band, between the mode
+    // buttons and the hamburger menu, and the panes start at the wall's top.
+    const auto inWindow = [this](const QWidget *widget) {
+        return QRect(widget->mapTo(mWindow, QPoint()), widget->size());
+    };
+    QVERIFY(inWindow(bar).contains(inWindow(header)));
+    for (const char *name : {"browse", "view", "video_wall"})
+        QVERIFY(inWindow(bar->widgetForAction(mWindow->actionCollection()->action(QLatin1String(name)))).right() < inWindow(header).left());
+    QVERIFY(inWindow(bar->widgetForAction(mWindow->actionCollection()->action(QStringLiteral("hamburger_menu")))).left() > inWindow(header).right());
+    QVERIFY(!background->isAncestorOf(header));
+    QCOMPARE(mWall->panes()[0]->mapTo(background, QPoint()).y(), 0);
+    // Against the header in a row of its own, the panes gain about that row.
+    const int mergedTop = inWindow(mWall->panes()[0]).top();
+    mWall->headerAction()->setVisible(false);
+    QTRY_VERIFY(background->isAncestorOf(header));
+    QTRY_VERIFY2(inWindow(mWall->panes()[0]).top() >= mergedTop + header->height() * 3 / 4,
+                 qPrintable(QStringLiteral("%1 %2 %3").arg(mergedTop).arg(inWindow(mWall->panes()[0]).top()).arg(header->height())));
+    mWall->headerAction()->setVisible(true);
+    QTRY_VERIFY(bar->isAncestorOf(header));
+    QTRY_COMPARE(inWindow(mWall->panes()[0]).top(), mergedTop);
+    // A hidden toolbar leaves the header above the panes, and takes it back.
+    bar->hide();
+    QTRY_VERIFY(background->isAncestorOf(header));
+    QVERIFY(header->isVisible());
+    QCOMPARE(header->y(), 0);
+    bar->show();
+    QTRY_VERIFY(bar->isAncestorOf(header));
+    QVERIFY(header->isVisible());
+    // In the toolbar the wall's buttons still get no KDE accelerators.
+    QTest::qWait(200);
+    for (auto button : header->findChildren<QAbstractButton *>())
+        QVERIFY2(!button->text().contains(QLatin1Char('&')), qPrintable(button->text()));
+}
+
+void VideoWallTest::pathBarCarriesPreviousAndNextOnTheWall()
+{
+    KToolBar *bar = mWindow->toolBar();
+    KActionCollection *actions = mWindow->actionCollection();
+    QAction *previous = actions->action(QStringLiteral("go_previous"));
+    QAction *next = actions->action(QStringLiteral("go_next"));
+    QAction *fullScreen = actions->action(QStringLiteral("fullscreen"));
+    QAction *hamburger = actions->action(QStringLiteral("hamburger_menu"));
+    auto previousButton = mWindow->findChild<QToolButton *>(QStringLiteral("pathBarPreviousButton"));
+    auto nextButton = mWindow->findChild<QToolButton *>(QStringLiteral("pathBarNextButton"));
+    KUrlNavigator *navigator = mWindow->findChild<BrowseMainPage *>()->urlNavigator();
+    QVERIFY(previous && next && fullScreen && hamburger && previousButton && nextButton && navigator);
+    // On the wall they sit in the browser's path bar, before the path.
+    QVERIFY(previousButton->isVisible() && nextButton->isVisible());
+    QCOMPARE(previousButton->defaultAction(), previous);
+    QCOMPARE(nextButton->defaultAction(), next);
+    QCOMPARE(previousButton->parentWidget(), navigator->parentWidget());
+    QVERIFY(previousButton->x() < nextButton->x() && nextButton->x() < navigator->x());
+    for (QAction *action : {previous, next, fullScreen})
+        QVERIFY(!bar->actions().contains(action));
+    // Fullscreen once: the header's button.
+    QVERIFY(mWindow->findChild<QToolButton *>(QStringLiteral("wallFullScreenButton"))->isVisible());
+    // The shortcuts stay with the window.
+    QVERIFY(fullScreen->isEnabled() && !fullScreen->shortcuts().isEmpty());
+
+    const auto spacerAt = [bar](int index) {
+        const QWidget *widget = bar->widgetForAction(bar->actions().value(index));
+        return widget && widget->metaObject() == &QWidget::staticMetaObject && (widget->sizePolicy().horizontalPolicy() & QSizePolicy::ExpandFlag);
+    };
+    // Browse gets the toolbar back as it was built: the navigation, a
+    // spacer that expands again, fullscreen, the menu.
+    actions->action(QStringLiteral("browse"))->trigger();
+    QTRY_VERIFY(!mWall->isVisible());
+    const QList<QAction *> browse = bar->actions();
+    const qsizetype first = browse.indexOf(previous);
+    QVERIFY(first >= 0 && browse.indexOf(next) == first + 1);
+    QVERIFY(browse.indexOf(fullScreen) > first && browse.indexOf(hamburger) == browse.indexOf(fullScreen) + 1);
+    QVERIFY(spacerAt(browse.indexOf(fullScreen) - 1));
+    QTRY_VERIFY(bar->widgetForAction(previous)->isVisible() && bar->widgetForAction(fullScreen)->isVisible());
+    QVERIFY(!mWall->headerAction()->isVisible());
+    QVERIFY(!previousButton->isVisible() && !nextButton->isVisible());
+    // View, and another round trip through the wall, change nothing.
+    actions->action(QStringLiteral("view"))->trigger();
+    QCOMPARE(bar->actions(), browse);
+    actions->action(QStringLiteral("video_wall"))->trigger();
+    QTRY_VERIFY(mWall->isVisible());
+    QVERIFY(!bar->actions().contains(previous) && mWall->headerInToolBar());
+    actions->action(QStringLiteral("browse"))->trigger();
+    QTRY_VERIFY(!mWall->isVisible());
+    QCOMPARE(bar->actions(), browse);
+    QVERIFY(spacerAt(browse.indexOf(fullScreen) - 1));
+}
+
+void VideoWallTest::headerLabelsFollowTheWidthOnly()
+{
+    auto status = mWindow->findChild<QLabel *>(QStringLiteral("wallStatus"));
+    auto add = mWindow->findChild<QToolButton *>(QStringLiteral("addSelectedButton"));
+    QList<QToolButton *> others;
+    for (const char *name : {"pauseAllButton", "wallMuteButton", "wallUndoButton", "wallFullScreenButton"})
+        others << mWindow->findChild<QToolButton *>(QLatin1String(name));
+    QVERIFY(status && add && !others.contains(nullptr));
+    QVERIFY(mWall->headerInToolBar());
+    // 0 all labels, 1 Add selected only, 2 icons.
+    const auto level = [&] {
+        const bool addNamed = add->toolButtonStyle() != Qt::ToolButtonIconOnly;
+        int named = 0;
+        for (auto button : std::as_const(others))
+            named += button->toolButtonStyle() != Qt::ToolButtonIconOnly;
+        // Add selected keeps its label longest, the others go together.
+        if (named != 0 && named != others.size())
+            return -1;
+        if (named && !addNamed)
+            return -2;
+        return named ? 0 : addNamed ? 1 : 2;
+    };
+    QList<int> widths;
+    for (int width = 2400; width >= 900; width -= 60)
+        widths << width;
+    QHash<int, int> down;
+    // QVERIFY returns from the lambda, so the result goes out by reference.
+    const auto measure = [&](int width, int &seen) {
+        seen = -9;
+        mWindow->resize(width, 900);
+        QTRY_COMPARE(mWindow->width(), width);
+        QTest::qWait(60);
+        seen = level();
+        // No flicker: a width settles on one choice.
+        QTest::qWait(150);
+        QCOMPARE(level(), seen);
+        QVERIFY2(seen >= 0, qPrintable(QStringLiteral("labels mixed at %1").arg(width)));
+        // While a label can still go, the status line is never cut off.
+        if (seen < 2)
+            QVERIFY2(status->width() >= status->fontMetrics().horizontalAdvance(status->text()),
+                     qPrintable(QStringLiteral("%1 at %2: %3 < %4").arg(status->text()).arg(width).arg(status->width()).arg(status->fontMetrics().horizontalAdvance(status->text()))));
+        // Icon-only buttons say what they do.
+        if (seen > 0)
+            for (auto button : std::as_const(others))
+                QVERIFY(!button->toolTip().isEmpty());
+    };
+    int previous = 0;
+    for (int width : std::as_const(widths)) {
+        int seen;
+        measure(width, seen);
+        if (QTest::currentTestFailed())
+            return;
+        // Narrower never brings labels back.
+        QVERIFY2(seen >= previous, qPrintable(QString::number(width)));
+        previous = seen;
+        down.insert(width, seen);
+    }
+    QCOMPARE(down.value(widths.first()), 0);
+    QCOMPARE(down.value(widths.last()), 2);
+    QVERIFY(std::find(down.cbegin(), down.cend(), 1) != down.cend());
+    // The way back makes the same choices: the width alone decides.
+    for (auto it = widths.crbegin(); it != widths.crend(); ++it) {
+        int seen;
+        measure(*it, seen);
+        if (QTest::currentTestFailed())
+            return;
+        QCOMPARE(seen, down.value(*it));
+    }
+}
+
+void VideoWallTest::fullScreenPutsTheHeaderAboveThePanes()
+{
+    auto header = mWindow->findChild<QWidget *>(QStringLiteral("videoWallHeader"));
+    auto background = mWall->findChild<QWidget *>(QStringLiteral("videoWallBackground"));
+    auto chromeTimer = mWall->findChild<QTimer *>(QStringLiteral("wallChromeTimer"));
+    auto fullScreenButton = mWindow->findChild<QToolButton *>(QStringLiteral("wallFullScreenButton"));
+    QVERIFY(header && background && chromeTimer && fullScreenButton);
+    QVERIFY(mWindow->toolBar()->isAncestorOf(header));
+    // Long enough to look at the header before it hides.
+    chromeTimer->setInterval(60000);
+    QTest::mouseClick(fullScreenButton, Qt::LeftButton);
+    QTRY_VERIFY(mWindow->isFullScreen());
+    QTRY_VERIFY(background->isAncestorOf(header));
+    QVERIFY(!mWindow->toolBar()->isVisible());
+    QVERIFY(header->isVisible());
+    QCOMPARE(header->y(), 0);
+    QVERIFY(mWall->panes()[0]->y() > header->geometry().bottom());
+    QCOMPARE(fullScreenButton->text(), QStringLiteral("Exit fullscreen"));
+    QCOMPARE(fullScreenButton->toolButtonStyle(), Qt::ToolButtonTextBesideIcon);
+    // Back in the window, the header returns to the toolbar row.
+    QTest::mouseClick(fullScreenButton, Qt::LeftButton);
+    QTRY_VERIFY(!mWindow->isFullScreen());
+    QTRY_VERIFY(mWindow->toolBar()->isAncestorOf(header));
+    QVERIFY(header->isVisible());
+    QTRY_COMPARE(mWall->panes()[0]->mapTo(background, QPoint()).y(), 0);
+}
+
+void VideoWallTest::shortcutHelpSitsInTheWallCorner()
+{
+    auto header = mWindow->findChild<QWidget *>(QStringLiteral("videoWallHeader"));
+    auto background = mWall->findChild<QWidget *>(QStringLiteral("videoWallBackground"));
+    QAction *toggle = mWindow->actionCollection()->action(QStringLiteral("wall_shortcut_help"));
+    QWidget *help = shortcutHelp();
+    QVERIFY(header && background && toggle && help);
+    toggle->trigger();
+    QTRY_VERIFY(help->isVisible());
+    const auto inCorner = [&] {
+        const QRect area = background->rect();
+        const QRect rect = help->geometry();
+        return area.contains(rect) && area.right() - rect.right() < 40 && area.bottom() - rect.bottom() < 40;
+    };
+    // The header in the toolbar row takes nothing from the wall's corner.
+    QTRY_VERIFY2(inCorner(), qPrintable(QDebug::toString(help->geometry()) + QDebug::toString(background->rect())));
+    // With the header above the panes in a short window, the reference stays below it.
+    mWindow->resize(1500, 560);
+    mWindow->toolBar()->hide();
+    QTRY_VERIFY(background->isAncestorOf(header));
+    QTRY_VERIFY2(inCorner() && help->geometry().top() > header->geometry().bottom(),
+                 qPrintable(QDebug::toString(help->geometry()) + QDebug::toString(header->geometry())));
+    mWindow->toolBar()->show();
+    QTRY_VERIFY(mWindow->toolBar()->isAncestorOf(header));
+    QTRY_VERIFY(inCorner());
+    toggle->trigger();
+}
+
+void VideoWallTest::toolbarRebuildKeepsTheHeader()
+{
+    // Configure Toolbars rebuilds the GUI by taking the window's client out
+    // and back in; the toolbar's widgets go, the header must not.
+    QPointer<QWidget> header = mWindow->findChild<QWidget *>(QStringLiteral("videoWallHeader"));
+    QAction *previous = mWindow->actionCollection()->action(QStringLiteral("go_previous"));
+    QVERIFY(header && mWall->headerInToolBar());
+    mWindow->guiFactory()->removeClient(mWindow);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QVERIFY(header);
+    mWindow->guiFactory()->addClient(mWindow);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QVERIFY(header);
+    QTRY_VERIFY(mWall->headerInToolBar());
+    QVERIFY(mWindow->toolBar()->isAncestorOf(header) && header->isVisible());
+    QVERIFY(!mWindow->toolBar()->actions().contains(previous));
+    mWindow->actionCollection()->action(QStringLiteral("browse"))->trigger();
+    QTRY_VERIFY(!mWall->isVisible());
+    QVERIFY(mWindow->toolBar()->actions().contains(previous));
 }
 
 QTEST_MAIN(VideoWallTest)

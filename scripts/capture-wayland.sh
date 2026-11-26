@@ -3,22 +3,41 @@
 # nested KWin (virtual framebuffer), its own D-Bus session and settings, two
 # synthetic videos, and Spectacle for the capture.
 #
-# Usage: scripts/capture-wayland.sh [--shortcut-help] [--desktop-look] [output.png] [-- app arguments]
+# Usage: scripts/capture-wayland.sh [--shortcut-help] [--desktop-look] [--screen WxH] [--window WxH]
+#                                   [--settle SECONDS] [output.png] [-- app arguments]
 # --desktop-look copies the desktop's kdeglobals (icon theme, colours, fonts) into
-# the isolated settings; QT_SCALE_FACTOR passes through to the app.
+# the isolated settings; QT_SCALE_FACTOR passes through to the app. --screen sizes the
+# virtual screen in pixels (1600x1000), --window the window in the app's own units
+# (1500x900; KWin keeps it on screen), --settle the wait before the shot (8 seconds).
+# App arguments such as -f (fullscreen) follow --.
 set -eu
 task_project_dir=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 trap '"$task_project_dir/scripts/reap-test-daemons.sh"' EXIT
 task_help=false
 task_look=false
+task_screen=1600x1000
+task_window=1500x900
+task_settle=8
 while :; do
     case "${1:-}" in
         --shortcut-help) task_help=true ;;
         --desktop-look) task_look=true ;;
+        --screen) task_screen=$2; shift ;;
+        --window) task_window=$2; shift ;;
+        --settle) task_settle=$2; shift ;;
         *) break ;;
     esac
     shift
 done
+for task_size in "$task_screen" "$task_window"; do
+    case "$task_size" in
+        [1-9]*x[1-9]*) ;;
+        *) printf '%s\n' "Sizes are WIDTHxHEIGHT, not $task_size." >&2; exit 1 ;;
+    esac
+done
+case "$task_settle" in
+    ''|*[!0-9]*) printf '%s\n' "--settle takes whole seconds." >&2; exit 1 ;;
+esac
 task_output=$task_project_dir/build/acceptance/wayland/wall.png
 if [ "$#" -gt 0 ] && [ "$1" != -- ]; then
     task_output=$1
@@ -60,15 +79,16 @@ export XDG_CONFIG_HOME="$task_state/config" XDG_DATA_HOME="$task_state/data" XDG
 export KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1
 export TASK_SOCKET="ghawren-capture-$$" TASK_STATE="$task_state" TASK_OUTPUT="$task_output"
 export TASK_BINARY="$task_project_dir/build/bin/ghawren-view"
+export TASK_SCREEN_WIDTH="${task_screen%x*}" TASK_SCREEN_HEIGHT="${task_screen#*x}" TASK_WINDOW="$task_window" TASK_SETTLE="$task_settle"
 # Services that D-Bus starts must not reach the desktop's own display.
 env -u WAYLAND_DISPLAY -u DISPLAY dbus-run-session -- sh -c '
-kwin_wayland --virtual --width 1600 --height 1000 --socket "$TASK_SOCKET" > "$TASK_STATE/kwin.log" 2>&1 &
+kwin_wayland --virtual --width "$TASK_SCREEN_WIDTH" --height "$TASK_SCREEN_HEIGHT" --socket "$TASK_SOCKET" > "$TASK_STATE/kwin.log" 2>&1 &
 task_kwin=$!
 sleep 3
 export WAYLAND_DISPLAY="$TASK_SOCKET" QT_QPA_PLATFORM=wayland QT_MEDIA_BACKEND=ffmpeg QT_FFMPEG_DECODING_HW_DEVICE_TYPES=
-"$TASK_BINARY" -qwindowgeometry 1500x900+20+20 --wall "$@" "$TASK_STATE/media/a.mp4" "$TASK_STATE/media/b.mp4" > "$TASK_STATE/app.log" 2>&1 &
+"$TASK_BINARY" -qwindowgeometry "$TASK_WINDOW+20+20" --wall "$@" "$TASK_STATE/media/a.mp4" "$TASK_STATE/media/b.mp4" > "$TASK_STATE/app.log" 2>&1 &
 task_app=$!
-sleep 8
+sleep "$TASK_SETTLE"
 spectacle --background --nonotify --fullscreen --output "$TASK_OUTPUT" > "$TASK_STATE/spectacle.log" 2>&1
 kill "$task_app" 2>/dev/null || true
 sleep 1
