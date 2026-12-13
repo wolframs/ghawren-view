@@ -17,6 +17,10 @@
 #include <QDir>
 #include <QDropEvent>
 #include <QFile>
+#include <QtEndian>
+#include <QToolButton>
+#include <QRandomGenerator>
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QImage>
 #include <QKeyEvent>
@@ -78,6 +82,7 @@ private Q_SLOTS:
     void paneCountAndFoldersPersist();
     void sortShortcutsAreUnambiguous();
     void renderedForReview();
+    void slowMoveBetweenDisks();
 
 private:
     QString path(const QString &relative) const;
@@ -797,6 +802,157 @@ void SortModeTest::sortShortcutsAreUnambiguous()
     const QKeyCombination combination = sorter->shortcut()[0];
     QTest::keyClick(mWindow, combination.key(), combination.keyboardModifiers());
     QTRY_VERIFY(page()->isVisible());
+}
+
+// A playable video made large: the padding sits in a 'free' box, which
+// players skip, so the file still plays while it takes a while to copy.
+static bool makeLargeVideo(const QString &video, const QString &target, qint64 megabytes)
+{
+    QFile in(video);
+    QFile out(target);
+    if (!in.open(QIODevice::ReadOnly) || !out.open(QIODevice::WriteOnly))
+        return false;
+    if (out.write(in.readAll()) != in.size())
+        return false;
+    const qint64 padding = megabytes * 1024 * 1024;
+    QByteArray header(16, '\0');
+    const quint64 boxSize = quint64(padding) + 16;
+    header[3] = 1; // 64-bit size follows the type
+    header.replace(4, 4, "free");
+    for (int i = 0; i < 8; ++i)
+        header[8 + i] = char((boxSize >> (56 - 8 * i)) & 0xff);
+    if (out.write(header) != header.size())
+        return false;
+    QByteArray block(16 * 1024 * 1024, Qt::Uninitialized);
+    for (qsizetype i = 0; i + 4 <= block.size(); i += 4)
+        qToUnaligned(QRandomGenerator::global()->generate(), block.data() + i);
+    for (qint64 written = 0; written < padding; written += block.size())
+        if (out.write(block.constData(), qMin<qint64>(block.size(), padding - written)) < 0)
+            return false;
+    return out.flush();
+}
+
+// A move that takes seconds, between two folders on different disks named by
+// GHAWREN_SORT_SLOW_FROM and GHAWREN_SORT_SLOW_TO; scripts/test-sort-disks.sh
+// runs it. Everything it writes goes into temporary folders it removes.
+void SortModeTest::slowMoveBetweenDisks()
+{
+    const QString fromRoot = qEnvironmentVariable("GHAWREN_SORT_SLOW_FROM");
+    const QString toRoot = qEnvironmentVariable("GHAWREN_SORT_SLOW_TO");
+    if (fromRoot.isEmpty() || toRoot.isEmpty())
+        QSKIP("GHAWREN_SORT_SLOW_FROM and GHAWREN_SORT_SLOW_TO name no folders on two disks");
+    const qint64 megabytes = qEnvironmentVariableIntValue("GHAWREN_SORT_SLOW_MB") > 0 ? qEnvironmentVariableIntValue("GHAWREN_SORT_SLOW_MB") : 4096;
+    QTemporaryDir fromDir(fromRoot + QStringLiteral("/ghawren-sort-check-XXXXXX"));
+    QTemporaryDir toDir(toRoot + QStringLiteral("/ghawren-sort-check-XXXXXX"));
+    QVERIFY2(fromDir.isValid() && toDir.isValid(), "cannot write to both folders");
+    const QString src = fromDir.path();
+    const QString dst = toDir.path();
+    const QUrl big = QUrl::fromLocalFile(src + QStringLiteral("/big.mp4"));
+    const QUrl moved = QUrl::fromLocalFile(dst + QStringLiteral("/big.mp4"));
+    QElapsedTimer timer;
+    timer.start();
+    QVERIFY(makeLargeVideo(mVideo, big.toLocalFile(), megabytes));
+    const qint64 bigSize = QFileInfo(big.toLocalFile()).size();
+    qInfo("wrote %lld MB in %lld ms", bigSize / (1024 * 1024), timer.elapsed());
+    QVERIFY(QFile::copy(mOtherVideo, src + QStringLiteral("/next.mp4")));
+    QVERIFY(QFile::copy(mVideo, src + QStringLiteral("/other.mp4")));
+
+    // The wall holds the big file open, as it would when it plays there.
+    mWindow->showVideoWall({big});
+    auto wall = mWindow->findChild<VideoWallPage *>();
+    QTRY_COMPARE(wall->paneCount(), 1);
+    QTRY_VERIFY_WITH_TIMEOUT(wall->panes().first()->player()->position() > 300, 10000);
+    openSort({QUrl::fromLocalFile(src), QUrl::fromLocalFile(dst)});
+    makeCurrent(pane(1), QStringLiteral("big.mp4"));
+    QTRY_VERIFY_WITH_TIMEOUT(pane(1)->player()->player()->position() > 300, 10000);
+
+    // Away it goes; the next file plays at once.
+    timer.restart();
+    press(Qt::Key_2, Qt::AltModifier);
+    QTRY_COMPARE(pane(1)->player()->source(), QUrl::fromLocalFile(src + QStringLiteral("/next.mp4")));
+    QVERIFY2(page()->operations()->runningCount() == 1,
+             qPrintable(QStringLiteral("the move ended within %1 ms; make GHAWREN_SORT_SLOW_MB larger").arg(timer.elapsed())));
+    // Meanwhile the big file is greyed out and nothing can touch it.
+    const QModelIndex row = indexOf(pane(1), QStringLiteral("big.mp4"));
+    QVERIFY(row.isValid());
+    QVERIFY(!(row.flags() & Qt::ItemIsSelectable));
+    QVERIFY(row.data(Qt::FontRole).value<QFont>().italic());
+    QVERIFY(page()->statusText().contains(QStringLiteral("Moving big.mp4")));
+    clickItem(pane(1), QStringLiteral("big.mp4"));
+    QTest::qWait(300);
+    QCOMPARE(pane(1)->player()->source(), QUrl::fromLocalFile(src + QStringLiteral("/next.mp4")));
+    QVERIFY(!pane(1)->selectedUrls().contains(big));
+    SortOperations *operations = page()->operations();
+    QVERIFY(!operations->move({big}, QUrl::fromLocalFile(src + QStringLiteral("/.."))));
+    QVERIFY(!operations->trash({big}));
+    QVERIFY(!operations->rename(big, QStringLiteral("renamed.mp4")));
+    // The folder being written into stays put too.
+    QVERIFY(!operations->trash({QUrl::fromLocalFile(dst)}));
+    QVERIFY(!operations->move({QUrl::fromLocalFile(dst)}, QUrl::fromLocalFile(src)));
+    // Undo would take back the step before; it waits.
+    press(Qt::Key_Z, Qt::ControlModifier);
+    QTRY_VERIFY(page()->statusText().contains(QStringLiteral("Still working")));
+    // Other files carry on as usual.
+    makeCurrent(pane(1), QStringLiteral("other.mp4"));
+    QTRY_COMPARE(pane(1)->player()->source(), QUrl::fromLocalFile(src + QStringLiteral("/other.mp4")));
+    QVERIFY2(operations->runningCount() == 1, "the move ended before everything was checked; make GHAWREN_SORT_SLOW_MB larger");
+
+    QTRY_COMPARE_WITH_TIMEOUT(operations->runningCount(), 0, 300000);
+    qInfo("moved %lld MB across disks in %lld ms", bigSize / (1024 * 1024), timer.elapsed());
+    QCOMPARE(QFileInfo(moved.toLocalFile()).size(), bigSize);
+    QVERIFY(!QFileInfo::exists(big.toLocalFile()));
+    QVERIFY(QDir(dst).entryList({QStringLiteral("*.part")}, QDir::Files | QDir::Hidden).isEmpty());
+    QTRY_VERIFY(!listed(pane(1), QStringLiteral("big.mp4")));
+    waitListed(pane(2), QStringLiteral("big.mp4"));
+    QTRY_VERIFY(page()->statusText().contains(QStringLiteral("Moved big.mp4")));
+    QTRY_VERIFY(!(indexOf(pane(2), QStringLiteral("big.mp4")).data(Qt::FontRole).value<QFont>().italic()));
+    // The wall follows, and its video plays on from the new place.
+    QCOMPARE(wall->panes().first()->url(), moved);
+    mWindow->actionCollection()->action(QStringLiteral("video_wall"))->trigger();
+    wall->togglePauseAll();
+    QTRY_COMPARE_WITH_TIMEOUT(wall->panes().first()->player()->playbackState(), QMediaPlayer::PlayingState, 10000);
+    const qint64 before = wall->panes().first()->player()->position();
+    QTRY_VERIFY_WITH_TIMEOUT(wall->panes().first()->player()->position() > before + 300, 10000);
+    wall->clear();
+
+    // Undo brings it back across the disks.
+    mWindow->actionCollection()->action(QStringLiteral("sorter"))->trigger();
+    QTRY_VERIFY(pane(1)->view()->hasFocus());
+    timer.restart();
+    press(Qt::Key_Z, Qt::ControlModifier);
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(big.toLocalFile()).size() == bigSize && !QFileInfo::exists(moved.toLocalFile()), 300000);
+    qInfo("undo moved it back in %lld ms", timer.elapsed());
+    QTRY_COMPARE(pane(1)->currentItem().name(), QStringLiteral("big.mp4"));
+
+    // Stopped halfway: the file stays whole where it was, and nothing half
+    // copied is left at the other end.
+    QTRY_COMPARE(operations->runningCount(), 0);
+    makeCurrent(pane(1), QStringLiteral("big.mp4"));
+    timer.restart();
+    press(Qt::Key_2, Qt::AltModifier);
+    QTRY_COMPARE(operations->runningCount(), 1);
+    QTest::qWait(400);
+    QToolButton *stop = nullptr;
+    for (QToolButton *button : page()->findChildren<QToolButton *>())
+        if (button->isVisible() && button->text() == QStringLiteral("Stop"))
+            stop = button;
+    QVERIFY2(stop && operations->runningCount() == 1, "the move ended before Stop could be pressed; make GHAWREN_SORT_SLOW_MB larger");
+    stop->click();
+    QTRY_COMPARE_WITH_TIMEOUT(operations->runningCount(), 0, 30000);
+    qInfo("stopped after %lld ms", timer.elapsed());
+    QCOMPARE(QFileInfo(big.toLocalFile()).size(), bigSize);
+    QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(moved.toLocalFile()), 10000);
+    QVERIFY(QDir(dst).entryList(QDir::Files | QDir::Hidden | QDir::NoDotAndDotDot).isEmpty());
+    QTRY_VERIFY(!(indexOf(pane(1), QStringLiteral("big.mp4")).data(Qt::FontRole).value<QFont>().italic()));
+    QVERIFY(indexOf(pane(1), QStringLiteral("big.mp4")).flags() & Qt::ItemIsSelectable);
+
+    // The trash on this disk, and back.
+    makeCurrent(pane(1), QStringLiteral("next.mp4"));
+    press(Qt::Key_Delete);
+    QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(src + QStringLiteral("/next.mp4")), 30000);
+    QTRY_COMPARE(operations->runningCount(), 0);
+    press(Qt::Key_Z, Qt::ControlModifier);
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(src + QStringLiteral("/next.mp4")), 30000);
 }
 
 // Screenshots of a realistic sorting session, for looking at rather than

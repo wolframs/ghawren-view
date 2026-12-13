@@ -2,6 +2,7 @@
 #ifndef SORTPAGE_H
 #define SORTPAGE_H
 #include "sortoperations.h"
+#include <QElapsedTimer>
 #include <QList>
 #include <QPointer>
 #include <QUrl>
@@ -124,6 +125,7 @@ private:
     QTimer *mEscapeTimer;
     QTimer *mSaveTimer;
     QString mNotice;
+    QElapsedTimer mNoticeAge;
     QUrl mLastBrowserFolder;
     bool mActive = false;
     bool mLoaded = false;

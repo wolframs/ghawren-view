@@ -37,6 +37,7 @@ namespace
 {
 constexpr int SeekStep = 5000;
 constexpr int LongSeekStep = 30000;
+constexpr int NoticeOverProgress = 4000;
 KConfigGroup sortConfig()
 {
     return KConfigGroup(KSharedConfig::openConfig(), QStringLiteral("Sort"));
@@ -328,7 +329,8 @@ void SortPage::openFolders(const QList<QUrl> &folders)
         setPaneCount(qMin<int>(folders.size(), MaxPanes));
     for (int i = 0; i < folders.size() && i < mPanes.size(); ++i)
         mPanes[i]->setUrl(folders[i]);
-    mLastBrowserFolder = folders.first();
+    // The browser's folder stays what it was: only browsing elsewhere later
+    // sends the active pane there.
     setActivePane(mPanes.first());
     scheduleSave();
 }
@@ -489,6 +491,10 @@ void SortPage::notice(const QString &text)
 {
     mNotice = text;
     mNoticeTimer->start();
+    mNoticeAge.start();
+    // Over a running job's progress a notice stays a few seconds, long
+    // enough to read why a key did nothing.
+    QTimer::singleShot(NoticeOverProgress, this, &SortPage::updateProgress);
     updateProgress();
 }
 void SortPage::updateProgress()
@@ -505,7 +511,8 @@ void SortPage::updateProgress()
             // Busy, size not known yet.
             mProgress->setRange(0, 0);
         }
-        mStatus->setText(mOperations->progressText());
+        const bool fresh = !mNotice.isEmpty() && mNoticeAge.isValid() && mNoticeAge.elapsed() < NoticeOverProgress;
+        mStatus->setText(fresh ? mNotice : mOperations->progressText());
         return;
     }
     mStatus->setText(!mNotice.isEmpty() ? mNotice : i18n("Click a file to play it. Alt+1…%1 moves the selection to that pane.", mPanes.size()));

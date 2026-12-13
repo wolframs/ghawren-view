@@ -27,7 +27,15 @@ The Qt integration tests generate real media with FFmpeg and check decoded frame
 
 The Sort mode suite works on real files in a fresh folder per case: clicking and arrow keys play the file they rest on (and pass over the ones in between), the sound follows the pane, moving and copying by `Alt` / `Ctrl+Alt` and a digit with the next file playing, Undo and Redo selecting what came back, trash and its Undo, rename in place resuming the video and refusing a taken name, a folder kept out of itself, KIO's conflict question with Skip, a pane and the wall following moved files, a Shift drop, a new folder, held keys not repeating moves or trash, the last file's removal never selecting a folder, F2 on the selected entry, list keys ahead of the window's shortcuts, Escape twice, players stopped outside the mode, remembered panes, and no shared keys. It also checks that two panes listing one folder show each file once. With `GHAWREN_TEST_SCREENSHOTS` set (the script sets it) it saves `build/acceptance/sort-mode.png` and `sort-mode-menu.png`; results are in `build/sort-mode-tests.txt`.
 
-All three scripts run in an isolated Xvfb display and D-Bus session with their own settings and temporary directory under `build/`. The rendered window screenshot is saved to `build/acceptance/video-wall.png`, with the split menus and their result in `build/acceptance/split-folder-*.png`; logs are in `build/video-wall-tests.txt` and `build/video-wall-tests-runtime.log`. Do not pipe a running test script through `grep`: D-Bus-activated daemons inherit the pipe and keep it open; read the result files afterwards.
+Moves between disks take long enough to see what happens meanwhile:
+
+```sh
+./scripts/test-sort-disks.sh "/run/media/$USER/First Disk" "/run/media/$USER/Second Disk" [MEGABYTES]
+```
+
+It writes a playable video padded to 4 GB (or MEGABYTES) into a temporary folder on the first disk, plays it on the wall and in a pane, and moves it to the second: the next file plays at once, the moving file is greyed out and cannot be picked, played, moved, renamed or trashed, the folder it goes to cannot be moved or trashed, Undo waits with a notice; afterwards the wall's video plays on from its new place, Undo moves it back, Stop halfway leaves it whole with nothing behind at the other end, and a trashed file there comes back. It removes what it made; results are in `build/sort-disk-tests.txt`.
+
+All these scripts run in an isolated Xvfb display and D-Bus session with their own settings and temporary directory under `build/`. The rendered window screenshot is saved to `build/acceptance/video-wall.png`, with the split menus and their result in `build/acceptance/split-folder-*.png`; logs are in `build/video-wall-tests.txt` and `build/video-wall-tests-runtime.log`. Do not pipe a running test script through `grep`: D-Bus-activated daemons inherit the pipe and keep it open; read the result files afterwards.
 
 ## Screenshots
 

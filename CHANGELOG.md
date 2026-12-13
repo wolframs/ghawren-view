@@ -9,7 +9,8 @@
 - Safety: moving and trashing keys act once per press, not while held; when the last file of a folder is gone nothing is selected, so the next key cannot reach a subfolder; folders being written into and files on their way cannot be moved, renamed or trashed meanwhile; paste goes through the same checks; Undo waits for running jobs; quitting asks while files are moving. A rename reports where the file really went if KIO asked about a taken name. Batch renames of several files are not yet followed by the wall.
 - Browse's file, image and navigation commands are off while Sort mode shows, so nothing acts on the hidden browser's files. `Esc` twice returns to Browse.
 - Worked around two KIO 6.24 problems: a folder listed twice when two views open it at once, and Undo of a plain rename doing nothing.
-- Verified: 29 Sort mode checks, 83 wall checks and 8 media-key checks passed on Xvfb; screenshots looked at. An independent code review found nine problems, all fixed. Not yet used on the real desktop, with real input, on Wayland, or with a slow cross-disk move.
+- Notices (why a key did nothing) now show for a few seconds over a running job's progress instead of being hidden by it. Coming back to Sort mode from the wall no longer moves the first pane to the browser's folder.
+- Verified: 29 Sort mode checks, 83 wall checks and 8 media-key checks passed on Xvfb; screenshots looked at. An independent code review found nine problems, all fixed. `scripts/test-sort-disks.sh` moved a 4 GB video between real disks on this machine (NVMe NTFS → HDD NTFS, NVMe → NVMe NTFS, ext4 home → NTFS) and passed each time: moves took 3–6 s, Undo 2–3 s, Stop left the file whole. Not yet used on the real desktop with real input, or on Wayland.
 
 ## 2026-11-26 — pick panes with one key
 
