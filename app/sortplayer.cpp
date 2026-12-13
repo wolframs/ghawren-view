@@ -292,13 +292,8 @@ void SortPlayer::suspend()
 }
 void SortPlayer::follow(const UrlMoves &moves)
 {
-    for (const auto &[from, to] : moves) {
-        // Another file arrived under the name being played: let go of the
-        // old one, so Space plays what is there now.
-        if (!mPlayer->source().isEmpty() && to.matches(mPlayer->source(), QUrl::StripTrailingSlash))
-            suspend();
+    for (const auto &[from, to] : moves)
         remember(from, to);
-    }
     // A file shown here moved away: it is shown, and plays, from its new place.
     if (!mItem.isNull()) {
         const QUrl moved = SortOperations::relocated(mItem.url(), moves);

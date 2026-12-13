@@ -74,6 +74,9 @@ public:
     static QList<KeyHint> keyHints();
     // Folders, pane count and sizes, as they are now.
     void saveConfig() const;
+    // Files that now live elsewhere: players and panes showing them follow.
+    // Repeating a move already followed changes nothing.
+    void filesMoved(const UrlMoves &moves);
 Q_SIGNALS:
     void playOnWallRequested(const QList<QUrl> &urls);
     // Escape pressed twice.
@@ -93,7 +96,6 @@ private:
     void showContextMenu(SortPane *pane, const QPoint &globalPos);
     void focusPane(int index);
     void releaseFiles(const QList<QUrl> &urls);
-    void filesMoved(const UrlMoves &moves);
     void filesRemoved(const QList<QUrl> &urls);
     void selectCreated(const QList<QUrl> &urls);
     void notice(const QString &text);

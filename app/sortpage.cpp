@@ -215,7 +215,16 @@ SortPage::SortPage(QWidget *parent)
             for (SortPane *pane : std::as_const(mPanes))
                 pane->refreshFreeSpace();
     });
-    connect(mOperations, &SortOperations::moved, this, &SortPage::filesMoved);
+    connect(mOperations, &SortOperations::moved, this, [this](const UrlMoves &moves) {
+        // A file that replaced another under its name (KIO asked first):
+        // players showing the old one let go of it. Only this class's own
+        // jobs say so; the same moves announced again later change nothing.
+        QList<QUrl> replaced;
+        for (const auto &move : moves)
+            replaced.append(move.second);
+        releaseFiles(replaced);
+        filesMoved(moves);
+    });
     connect(mOperations, &SortOperations::removed, this, &SortPage::filesRemoved);
     connect(mOperations, &SortOperations::created, this, &SortPage::selectCreated);
     connect(mOperations, &SortOperations::notice, this, &SortPage::notice);

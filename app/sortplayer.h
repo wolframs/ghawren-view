@@ -45,8 +45,7 @@ public:
     // When the released file comes back under a new name, it continues from
     // where it was.
     void remember(const QUrl &from, const QUrl &to);
-    // Files moved: what is shown follows, a file replaced under its name is
-    // let go of.
+    // Files moved: what is shown follows.
     void follow(const QList<std::pair<QUrl, QUrl>> &moves);
     void togglePlayback();
     void seekBy(qint64 milliseconds);

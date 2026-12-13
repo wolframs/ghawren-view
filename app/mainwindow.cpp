@@ -57,6 +57,7 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include <KDirLister>
 #include <KDirModel>
 #include <KFileItem>
+#include <KDirNotify>
 #include <KHamburgerMenu>
 #include <KLinkItemSelectionModel>
 #include <KLocalizedString>
@@ -578,6 +579,22 @@ struct MainWindow::Private {
                 DocumentFactory::instance()->forget(from);
             }
         });
+#ifdef HAVE_QTDBUS
+        // Renames and moves by any KDE program, KDE's batch rename and
+        // Dolphin included, are announced on the session bus; the wall and
+        // Sort mode follow them as they follow their own.
+        auto notifications = new OrgKdeKDirNotifyInterface(QString(), QString(), QDBusConnection::sessionBus(), q);
+        connect(notifications, &OrgKdeKDirNotifyInterface::FileMoved, q, [this](const QString &source, const QString &destination) {
+            const QUrl from(source);
+            const QUrl to(destination);
+            // A file moved to the trash is gone from the wall's point of view.
+            if (!from.isLocalFile() || !to.isLocalFile())
+                return;
+            const UrlMoves moves{{from, to}};
+            mVideoWallPage->relocate(moves);
+            mSortPage->filesMoved(moves);
+        });
+#endif
         connect(mSortPage->operations(), &SortOperations::removed, q, [this](const QList<QUrl> &urls) {
             mVideoWallPage->forget(urls);
             for (const QUrl &url : urls)

@@ -43,6 +43,9 @@
 #include <KActionCollection>
 #include <KConfig>
 #include <KConfigGroup>
+#include <KIO/BatchRenameJob>
+#include <KIO/CopyJob>
+#include <KIO/SimpleJob>
 #include <KIO/FileUndoManager>
 #include <KLocalizedString>
 #include <KSharedConfig>
@@ -77,6 +80,7 @@ private Q_SLOTS:
     void paneFollowsItsMovedFolder();
     void sameFolderInTwoPanesListsEachFileOnce();
     void wallFollowsMovedFile();
+    void renamesByOtherProgramsAreFollowed();
     void shiftDropMovesWithoutAsking();
     void newFolderIsSelected();
     void listKeysBeatWindowShortcuts();
@@ -690,6 +694,38 @@ void SortModeTest::wallFollowsMovedFile()
     press(Qt::Key_Z, Qt::ControlModifier);
     QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(path(QStringLiteral("src/a.mp4"))), 10000);
     QTRY_COMPARE(wall->panes().first()->url(), url(QStringLiteral("src/a.mp4")));
+}
+
+// KDE's batch rename, or Dolphin, rename through KIO, which announces each
+// rename on the session bus.
+void SortModeTest::renamesByOtherProgramsAreFollowed()
+{
+    mWindow->showVideoWall({});
+    auto wall = mWindow->findChild<VideoWallPage *>();
+    wall->addPlaylist({url(QStringLiteral("src/a.mp4")), url(QStringLiteral("src/b.mp4")), url(QStringLiteral("src/sub/inside.mp4"))});
+    QVERIFY(QFile::copy(mVideo, path(QStringLiteral("src/sub/inside.mp4"))));
+    QTRY_COMPARE(wall->paneCount(), 1);
+    openSort({url(QStringLiteral("src")), url(QStringLiteral("src/sub"))});
+    // A batch rename of two files, as KDE's dialog runs it.
+    auto batch = KIO::batchRenameWithFunction({url(QStringLiteral("src/a.mp4")), url(QStringLiteral("src/b.mp4"))}, [](QStringView name) {
+        return QStringLiteral("kept-") + name.toString();
+    });
+    QVERIFY(batch->exec());
+    QVERIFY(QFileInfo::exists(path(QStringLiteral("src/kept-a.mp4"))));
+    QTRY_COMPARE(wall->panes().first()->playlist().mid(0, 2),
+                 (QList<QUrl>{url(QStringLiteral("src/kept-a.mp4")), url(QStringLiteral("src/kept-b.mp4"))}));
+    QCOMPARE(wall->panes().first()->url(), url(QStringLiteral("src/kept-a.mp4")));
+    // A folder renamed elsewhere: the wall's entry inside it and the pane
+    // showing it follow.
+    auto rename = KIO::rename(url(QStringLiteral("src/sub")), url(QStringLiteral("src/archive")), KIO::HideProgressInfo);
+    QVERIFY(rename->exec());
+    QTRY_COMPARE(wall->panes().first()->playlist().value(2), url(QStringLiteral("src/archive/inside.mp4")));
+    QTRY_VERIFY(pane(2)->url().matches(url(QStringLiteral("src/archive")), QUrl::StripTrailingSlash));
+    // The trash is not a place to follow a file to.
+    auto trash = KIO::trash({url(QStringLiteral("src/kept-b.mp4"))}, KIO::HideProgressInfo);
+    QVERIFY(trash->exec());
+    QTest::qWait(500);
+    QCOMPARE(wall->panes().first()->playlist().value(1), url(QStringLiteral("src/kept-b.mp4")));
 }
 
 void SortModeTest::shiftDropMovesWithoutAsking()
