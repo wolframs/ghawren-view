@@ -451,8 +451,12 @@ SortPane::SortPane(SortOperations *operations, QWidget *parent)
     connect(mStatusTimer, &QTimer::timeout, this, &SortPane::updateStatus);
 
     connect(mView->selectionModel(), &QItemSelectionModel::currentChanged, this, [this] {
-        if (!mQuietCurrent)
-            mPreviewTimer->start();
+        if (mQuietCurrent)
+            return;
+        // Picking something by hand wins over a selection still waiting
+        // for its files to be listed.
+        mPendingSelection.clear();
+        mPreviewTimer->start();
     });
     connect(mView->selectionModel(), &QItemSelectionModel::selectionChanged, this, &SortPane::scheduleStatus);
     connect(mView, &QAbstractItemView::clicked, this, [this](const QModelIndex &index) {
@@ -516,6 +520,8 @@ SortPane::SortPane(SortOperations *operations, QWidget *parent)
         scheduleStatus();
     });
     connect(mProxy, &QAbstractItemModel::rowsRemoved, this, &SortPane::scheduleStatus);
+    // A rename in the same folder changes a row instead of adding one.
+    connect(mProxy, &QAbstractItemModel::dataChanged, this, &SortPane::applyPendingSelection);
     connect(mProxy, &QAbstractItemModel::modelReset, this, &SortPane::scheduleStatus);
     connect(mProxy, &QAbstractItemModel::layoutChanged, this, &SortPane::scheduleStatus);
 
@@ -704,7 +710,14 @@ void SortPane::openCurrent()
 }
 void SortPane::startRename()
 {
-    const QModelIndex index = mView->currentIndex().siblingAtColumn(KDirModel::Name);
+    // The one selected entry, which need not be the current one.
+    const QModelIndexList selected = mView->selectionModel()->selectedRows();
+    QModelIndex index = (selected.size() == 1 ? selected.first() : mView->currentIndex()).siblingAtColumn(KDirModel::Name);
+    if (selected.size() == 1 && index != mView->currentIndex().siblingAtColumn(KDirModel::Name)) {
+        mQuietCurrent = true;
+        mView->selectionModel()->setCurrentIndex(index, QItemSelectionModel::NoUpdate);
+        mQuietCurrent = false;
+    }
     if (!index.isValid() || !(index.flags() & Qt::ItemIsEditable))
         return;
     mView->scrollTo(index);
@@ -744,9 +757,10 @@ void SortPane::stepPast(const QList<QUrl> &leaving)
     }
     if (last < 0)
         return;
+    // Only files: a key held down for files must never reach a folder.
     const auto usable = [&](int row) {
         const KFileItem entry = mProxy->item(mProxy->index(row, 0));
-        return !entry.isNull() && !isLeaving(entry.url()) && !mOperations->isBusy(entry.url());
+        return !entry.isNull() && !entry.isDir() && !isLeaving(entry.url()) && !mOperations->isBusy(entry.url());
     };
     int next = -1;
     for (int row = last + 1; row < rows && next < 0; ++row)
@@ -756,7 +770,12 @@ void SortPane::stepPast(const QList<QUrl> &leaving)
         if (usable(row))
             next = row;
     if (next < 0) {
+        // No file left: nothing selected, nothing for Space to reopen.
+        mQuietCurrent = true;
         mView->selectionModel()->clearSelection();
+        mView->selectionModel()->setCurrentIndex(QModelIndex(), QItemSelectionModel::NoUpdate);
+        mQuietCurrent = false;
+        mPlayer->clear();
         return;
     }
     const QModelIndex index = mProxy->index(next, 0);

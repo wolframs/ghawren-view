@@ -71,8 +71,27 @@ SortOperations::SortOperations(QWidget *window)
     connect(undoManager(), &KIO::FileUndoManager::undoTextChanged, this, &SortOperations::undoChanged);
     connect(undoManager(), &KIO::FileUndoManager::redoAvailable, this, &SortOperations::undoChanged);
     connect(undoManager(), &KIO::FileUndoManager::redoTextChanged, this, &SortOperations::undoChanged);
+    // An Undo that worked puts its command on the redo stack, a Redo on the
+    // undo stack; one that failed puts it nowhere, yet still reports finishing.
+    connect(undoManager(), &KIO::FileUndoManager::redoTextChanged, this, [this] {
+        if (mUndoing)
+            mStepWorked = true;
+    });
+    connect(undoManager(), &KIO::FileUndoManager::undoTextChanged, this, [this] {
+        if (mRedoing)
+            mStepWorked = true;
+    });
     connect(undoManager(), &KIO::FileUndoManager::undoJobFinished, this, [this] {
-        if (mUndoing) {
+        if (mUndoing && !mStepWorked) {
+            mUndoing = 0;
+            Q_EMIT notice(i18n("Undo did not finish; nothing more was changed"));
+        } else if (mRedoing && !mStepWorked) {
+            mRedoing = false;
+            // Its command is gone from KIO's redo stack too.
+            if (!mRedoSerials.isEmpty())
+                mRedoSerials.removeLast();
+            Q_EMIT notice(i18n("Redo did not finish"));
+        } else if (mUndoing) {
             const Record record = mHistory.value(mUndoing);
             mRedoSerials.append(mUndoing);
             mUndoing = 0;
@@ -139,6 +158,17 @@ QUrl SortOperations::relocated(const QUrl &url, const UrlMoves &moves)
     result.setPath(result.path() + url.path().mid(base.size()));
     return result;
 }
+bool SortOperations::touchesRunningWork(const QUrl &url) const
+{
+    for (auto it = mJobs.cbegin(); it != mJobs.cend(); ++it) {
+        for (const QUrl &busy : it->busy)
+            if (sameUrl(busy, url) || busy.isParentOf(url) || url.isParentOf(busy))
+                return true;
+        if (it->target.isValid() && (sameUrl(it->target, url) || url.isParentOf(it->target)))
+            return true;
+    }
+    return false;
+}
 bool SortOperations::isBusy(const QUrl &url) const
 {
     if (mBusy.contains(url.adjusted(QUrl::StripTrailingSlash)))
@@ -153,7 +183,7 @@ QList<QUrl> SortOperations::usable(const QList<QUrl> &urls, const QUrl &folder, 
     int busy = 0, here = 0;
     QString intoItself;
     for (const QUrl &url : urls) {
-        if (isBusy(url)) {
+        if (touchesRunningWork(url)) {
             ++busy;
         } else if (moving && sameUrl(parentOf(url), folder)) {
             ++here;
@@ -169,14 +199,14 @@ QList<QUrl> SortOperations::usable(const QList<QUrl> &urls, const QUrl &folder, 
     if (here > 0)
         reasons << i18np("%1 file is already in %2", "%1 files are already in %2", here, folderName(folder));
     if (busy > 0)
-        reasons << i18np("%1 file is still being moved", "%1 files are still being moved", busy);
+        reasons << i18np("%1 file is still in use by a running move or copy", "%1 files are still in use by a running move or copy", busy);
     if (!reasons.isEmpty())
         Q_EMIT notice(reasons.join(QStringLiteral("; ")));
     return result;
 }
-void SortOperations::started(KJob *job, const QString &description, const QList<QUrl> &busy)
+void SortOperations::started(KJob *job, const QString &description, const QList<QUrl> &busy, const QUrl &target)
 {
-    mJobs.insert(job, {description, busy});
+    mJobs.insert(job, {description, busy, target});
     mOrder.append(job);
     for (const QUrl &url : busy)
         mBusy.insert(url.adjusted(QUrl::StripTrailingSlash));
@@ -196,7 +226,7 @@ void SortOperations::finished(KJob *job)
     Q_EMIT busyChanged();
     Q_EMIT progressChanged();
 }
-void SortOperations::track(KIO::CopyJob *job, const QString &description)
+void SortOperations::track(KIO::CopyJob *job, const QString &description, bool select)
 {
     const bool moving = job->operationMode() == KIO::CopyJob::Move;
     const bool linking = job->operationMode() == KIO::CopyJob::Link;
@@ -224,9 +254,13 @@ void SortOperations::track(KIO::CopyJob *job, const QString &description)
                 mHistory[serial].moves = *done;
             Q_EMIT moved(*done);
         }
-        QList<QUrl> names;
-        for (const auto &move : std::as_const(top))
+        QList<QUrl> names, arrived;
+        for (const auto &move : std::as_const(top)) {
             names.append(move.first);
+            arrived.append(move.second);
+        }
+        if (select && !arrived.isEmpty())
+            Q_EMIT created(arrived);
         const int skipped = sources.size() - top.size();
         QString text;
         if (job->error() == KIO::ERR_USER_CANCELED)
@@ -246,9 +280,9 @@ void SortOperations::track(KIO::CopyJob *job, const QString &description)
         Q_EMIT notice(text);
         finished(job);
     });
-    started(job, description, moving ? sources : QList<QUrl>());
+    started(job, description, moving ? sources : QList<QUrl>(), folder);
 }
-bool SortOperations::move(const QList<QUrl> &urls, const QUrl &folder)
+bool SortOperations::move(const QList<QUrl> &urls, const QUrl &folder, bool select)
 {
     const QList<QUrl> sources = usable(urls, folder, true);
     if (sources.isEmpty())
@@ -258,10 +292,10 @@ bool SortOperations::move(const QList<QUrl> &urls, const QUrl &folder)
     KJobWidgets::setWindow(job, mWindow);
     job->uiDelegate()->setAutoErrorHandlingEnabled(true);
     undoManager()->recordCopyJob(job);
-    track(job, i18n("Moving %1 to %2", what(sources), folderName(folder)));
+    track(job, i18n("Moving %1 to %2", what(sources), folderName(folder)), select);
     return true;
 }
-bool SortOperations::copy(const QList<QUrl> &urls, const QUrl &folder)
+bool SortOperations::copy(const QList<QUrl> &urls, const QUrl &folder, bool select)
 {
     const QList<QUrl> sources = usable(urls, folder, false);
     if (sources.isEmpty())
@@ -270,17 +304,17 @@ bool SortOperations::copy(const QList<QUrl> &urls, const QUrl &folder)
     KJobWidgets::setWindow(job, mWindow);
     job->uiDelegate()->setAutoErrorHandlingEnabled(true);
     undoManager()->recordCopyJob(job);
-    track(job, i18n("Copying %1 to %2", what(sources), folderName(folder)));
+    track(job, i18n("Copying %1 to %2", what(sources), folderName(folder)), select);
     return true;
 }
 bool SortOperations::trash(const QList<QUrl> &urls)
 {
     QList<QUrl> sources;
     for (const QUrl &url : urls)
-        if (!isBusy(url))
+        if (!touchesRunningWork(url))
             sources.append(url);
     if (sources.size() < urls.size())
-        Q_EMIT notice(i18np("%1 file is still being moved", "%1 files are still being moved", urls.size() - sources.size()));
+        Q_EMIT notice(i18np("%1 file is still in use by a running move or copy", "%1 files are still in use by a running move or copy", urls.size() - sources.size()));
     if (sources.isEmpty())
         return false;
     auto job = new KIO::DeleteOrTrashJob(sources, KIO::AskUserActionInterface::Trash, KIO::AskUserActionInterface::DefaultConfirmation, this);
@@ -312,7 +346,7 @@ bool SortOperations::deletePermanently(const QList<QUrl> &urls)
 {
     QList<QUrl> sources;
     for (const QUrl &url : urls)
-        if (!isBusy(url))
+        if (!touchesRunningWork(url))
             sources.append(url);
     if (sources.isEmpty())
         return false;
@@ -345,7 +379,7 @@ bool SortOperations::rename(const QUrl &url, const QString &name)
     }
     if (name == url.fileName())
         return false;
-    if (isBusy(url)) {
+    if (touchesRunningWork(url)) {
         Q_EMIT notice(i18n("\"%1\" is still being moved", url.fileName()));
         return false;
     }
@@ -364,16 +398,26 @@ bool SortOperations::rename(const QUrl &url, const QString &name)
     KJobWidgets::setWindow(job, mWindow);
     job->uiDelegate()->setAutoErrorHandlingEnabled(true);
     undoManager()->recordCopyJob(job);
+    // Where it really went: KIO may have asked, and the answer was Skip or
+    // another name.
+    auto done = std::make_shared<QUrl>();
+    connect(job, &KIO::CopyJob::copyingDone, this, [done, url](KIO::Job *, const QUrl &from, const QUrl &to) {
+        if (sameUrl(from, url))
+            *done = to;
+    });
     connect(job, &KJob::result, this, [=, this] {
         const quint64 serial = mJustRecorded;
         mJustRecorded = 0;
-        if (!job->error()) {
-            const UrlMoves moves{{url, target}};
+        if (!job->error() && done->isValid()) {
+            const UrlMoves moves{{url, *done}};
             if (serial)
                 mHistory[serial].moves = moves;
             Q_EMIT moved(moves);
-            Q_EMIT created({target});
-            Q_EMIT notice(i18n("Renamed to %1", name));
+            Q_EMIT created({*done});
+            Q_EMIT notice(i18n("Renamed to %1", done->fileName()));
+        } else if (!job->error()) {
+            Q_EMIT notice(i18n("Not renamed"));
+            Q_EMIT created({url});
         } else {
             // KIO has told the reason; the old file is still in place.
             Q_EMIT created({url});
@@ -418,21 +462,21 @@ void SortOperations::paste(const QUrl &folder)
         Q_EMIT notice(i18n("Nothing to paste"));
         return;
     }
-    const bool cut = KIO::isClipboardDataCut(data);
-    if (cut) {
-        // A cut from this folder into itself would change nothing.
-        const QList<QUrl> sources = usable(KUrlMimeData::urlsFromMimeData(data), folder, true);
-        if (sources.isEmpty())
-            return;
+    // Files go through the same checks as any move or copy: nothing on its
+    // way elsewhere, nothing into itself.
+    const QList<QUrl> urls = KUrlMimeData::urlsFromMimeData(data);
+    if (!urls.isEmpty()) {
+        if (!KIO::isClipboardDataCut(data)) {
+            copy(urls, folder, true);
+        } else if (move(urls, folder, true)) {
+            // Cut files are pasted once.
+            QApplication::clipboard()->clear();
+        }
+        return;
     }
+    // Other content, such as an image, is saved as a new file.
     auto job = KIO::paste(data, folder);
     KJobWidgets::setWindow(job, mWindow);
-    connect(job, &KIO::PasteJob::copyJobStarted, this, [=, this](KIO::CopyJob *copy) {
-        if (copy->operationMode() == KIO::CopyJob::Move)
-            Q_EMIT aboutToChange(copy->srcUrls(), true);
-        track(copy, cut ? i18n("Moving %1 to %2", what(copy->srcUrls()), folderName(folder))
-                        : i18n("Copying %1 to %2", what(copy->srcUrls()), folderName(folder)));
-    });
     connect(job, &KIO::PasteJob::itemCreated, this, [this](const QUrl &url) {
         Q_EMIT created({url});
     });
@@ -509,6 +553,9 @@ void SortOperations::undo()
     mUndoing = serial ? serial : quint64(-1);
     undoManager()->uiInterface()->setParentWidget(mWindow);
     undoManager()->undo();
+    // Set after the call: starting takes the command off a stack, which
+    // reports a change too.
+    mStepWorked = false;
     Q_EMIT undoChanged();
 }
 void SortOperations::redo()
@@ -533,6 +580,7 @@ void SortOperations::redo()
     mRedoing = true;
     undoManager()->uiInterface()->setParentWidget(mWindow);
     undoManager()->redo();
+    mStepWorked = false;
     Q_EMIT undoChanged();
 }
 void SortOperations::cancelAll()

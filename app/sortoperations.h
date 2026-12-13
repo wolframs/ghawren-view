@@ -32,8 +32,9 @@ public:
     explicit SortOperations(QWidget *window);
     ~SortOperations() override;
     // Each returns false, after a notice, when there is nothing to do.
-    bool move(const QList<QUrl> &urls, const QUrl &folder);
-    bool copy(const QList<QUrl> &urls, const QUrl &folder);
+    // With select, what arrives is announced as created.
+    bool move(const QList<QUrl> &urls, const QUrl &folder, bool select = false);
+    bool copy(const QList<QUrl> &urls, const QUrl &folder, bool select = false);
     bool trash(const QList<QUrl> &urls);
     bool deletePermanently(const QList<QUrl> &urls);
     bool rename(const QUrl &url, const QString &name);
@@ -51,6 +52,9 @@ public:
     // Stops every running job; KIO removes what it had half copied.
     void cancelAll();
     bool isBusy(const QUrl &url) const;
+    // Whether changing url would disturb a running job: it is, holds or lies
+    // inside a file on its way, or is or holds a folder being written into.
+    bool touchesRunningWork(const QUrl &url) const;
     int runningCount() const
     {
         return mJobs.size();
@@ -82,6 +86,7 @@ private:
     struct Running {
         QString description;
         QList<QUrl> busy;
+        QUrl target;
     };
     // What a recorded command did, for Undo and Redo to report.
     struct Record {
@@ -90,8 +95,8 @@ private:
     };
     // Narrows urls to what can go into folder, with a notice for the rest.
     QList<QUrl> usable(const QList<QUrl> &urls, const QUrl &folder, bool moving);
-    void track(KIO::CopyJob *job, const QString &description);
-    void started(KJob *job, const QString &description, const QList<QUrl> &busy);
+    void track(KIO::CopyJob *job, const QString &description, bool select = false);
+    void started(KJob *job, const QString &description, const QList<QUrl> &busy, const QUrl &target = {});
     void finished(KJob *job);
     QWidget *mWindow;
     QHash<KJob *, Running> mJobs;
@@ -104,6 +109,7 @@ private:
     quint64 mJustRecorded = 0;
     quint64 mUndoing = 0;
     bool mRedoing = false;
+    bool mStepWorked = false;
     KNewFileMenu *mNewFolder = nullptr;
 };
 }

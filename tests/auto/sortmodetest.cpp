@@ -19,6 +19,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
+#include <QKeyEvent>
 #include <QScreen>
 #include <QTimer>
 #include <QLineEdit>
@@ -58,6 +59,9 @@ private Q_SLOTS:
     void undoBringsMovedFileBackAndSelectsIt();
     void controlAltDigitCopies();
     void trashAndUndo();
+    void trashingTheLastFilesNeverReachesAFolder();
+    void heldKeysDoNotRepeatMovesOrTrash();
+    void renameTakesTheSelectedEntry();
     void renameInPlaceKeepsPlayingPosition();
     void renameRefusesTakenNameAndEscapeStaysInSortMode();
     void folderCannotMoveIntoItself();
@@ -414,6 +418,67 @@ void SortModeTest::trashAndUndo()
     press(Qt::Key_Z, Qt::ControlModifier);
     QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(path(QStringLiteral("src/a.mp4"))), 10000);
     QTRY_COMPARE(pane(1)->currentItem().name(), QStringLiteral("a.mp4"));
+}
+
+void SortModeTest::trashingTheLastFilesNeverReachesAFolder()
+{
+    openSort({url(QStringLiteral("src")), url(QStringLiteral("dst"))});
+    makeCurrent(pane(1), QStringLiteral("notes.txt"));
+    // The last file goes; the one before it, not the folder at the top, is next.
+    press(Qt::Key_Delete);
+    QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(path(QStringLiteral("src/notes.txt"))), 10000);
+    QTRY_COMPARE(pane(1)->currentItem().name(), QStringLiteral("c.mp4"));
+    // All files at once: afterwards nothing is selected, so another Delete
+    // finds nothing to trash.
+    pane(1)->view()->selectAll();
+    pane(1)->view()->selectionModel()->select(indexOf(pane(1), QStringLiteral("sub")), QItemSelectionModel::Deselect | QItemSelectionModel::Rows);
+    press(Qt::Key_Delete);
+    QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(path(QStringLiteral("src/a.mp4"))), 10000);
+    QTRY_VERIFY(pane(1)->selectedUrls().isEmpty());
+    QTRY_COMPARE(page()->operations()->runningCount(), 0);
+    press(Qt::Key_Delete);
+    QTest::qWait(300);
+    QVERIFY(QFileInfo(path(QStringLiteral("src/sub"))).isDir());
+    QVERIFY(page()->statusText().contains(QStringLiteral("Select something")));
+    // Space has nothing to reopen.
+    press(Qt::Key_Space);
+    QTest::qWait(200);
+    QVERIFY(pane(1)->player()->source().isEmpty());
+}
+
+void SortModeTest::heldKeysDoNotRepeatMovesOrTrash()
+{
+    openSort({url(QStringLiteral("src")), url(QStringLiteral("dst"))});
+    makeCurrent(pane(1), QStringLiteral("a.mp4"));
+    QWidget *list = pane(1)->view();
+    for (const auto &[key, modifiers] : QList<std::pair<int, Qt::KeyboardModifiers>>{{Qt::Key_Delete, Qt::NoModifier}, {Qt::Key_2, Qt::AltModifier}}) {
+        QKeyEvent override(QEvent::ShortcutOverride, key, modifiers, QString(), true);
+        QApplication::sendEvent(list, &override);
+        QKeyEvent repeated(QEvent::KeyPress, key, modifiers, QString(), true);
+        QApplication::sendEvent(list, &repeated);
+    }
+    QTest::qWait(500);
+    QVERIFY(QFileInfo::exists(path(QStringLiteral("src/a.mp4"))));
+    QVERIFY(!QFileInfo::exists(path(QStringLiteral("dst/a.mp4"))));
+    QCOMPARE(page()->operations()->runningCount(), 0);
+}
+
+void SortModeTest::renameTakesTheSelectedEntry()
+{
+    openSort({url(QStringLiteral("src")), url(QStringLiteral("dst"))});
+    makeCurrent(pane(1), QStringLiteral("a.mp4"));
+    // Ctrl+click b twice: a stays selected, b is current.
+    for (int i = 0; i < 2; ++i) {
+        const QRect rect = pane(1)->view()->visualRect(indexOf(pane(1), QStringLiteral("b.mp4")));
+        QTest::mouseClick(pane(1)->view()->viewport(), Qt::LeftButton, Qt::ControlModifier, rect.center());
+    }
+    QTRY_COMPARE(pane(1)->currentItem().name(), QStringLiteral("b.mp4"));
+    QCOMPARE(pane(1)->selectedUrls(), QList<QUrl>{url(QStringLiteral("src/a.mp4"))});
+    press(Qt::Key_F2);
+    QLineEdit *editor = nullptr;
+    QTRY_VERIFY((editor = pane(1)->view()->viewport()->findChild<QLineEdit *>()) && editor->isVisible());
+    QCOMPARE(editor->text(), QStringLiteral("a.mp4"));
+    press(Qt::Key_Escape);
 }
 
 void SortModeTest::renameInPlaceKeepsPlayingPosition()

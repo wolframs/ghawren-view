@@ -2729,6 +2729,7 @@ void MainWindow::updateSlideShowAction()
 bool MainWindow::queryClose()
 {
     saveConfig();
+    d->mSortPage->saveConfig();
     if (SortOperations *operations = d->mSortPage->operations(); operations->runningCount() > 0) {
         const QString text = i18n("Files are still being moved or copied:\n%1\n\nQuitting stops this. Files not moved yet stay where they are.",
                                   operations->progressText());

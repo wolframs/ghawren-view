@@ -763,11 +763,17 @@ std::function<void()> SortPage::sortKey(QWidget *focus, const QKeyEvent *event)
         };
     if (focus != pane->view())
         return {};
+    // Keys that move or remove files act once per press, never by holding.
+    const auto once = [event](std::function<void()> run) -> std::function<void()> {
+        if (!event->isAutoRepeat())
+            return run;
+        return [] { };
+    };
     if (digit >= 0 && (modifiers == Qt::AltModifier || modifiers == (Qt::ControlModifier | Qt::AltModifier))) {
         const bool copy = modifiers & Qt::ControlModifier;
-        return [this, pane, digit, copy] {
+        return once([this, pane, digit, copy] {
             moveSelection(pane, digit, copy);
-        };
+        });
     }
     const auto run = [](auto function) {
         return std::function<void()>(function);
@@ -779,7 +785,10 @@ std::function<void()> SortPage::sortKey(QWidget *focus, const QKeyEvent *event)
         if (plain)
             return run([this, pane] {
                 setActivePane(pane);
-                pane->player()->togglePlayback();
+                if (mOperations->isBusy(pane->player()->item().url()))
+                    notice(i18n("This file is on its way; it plays once it has arrived"));
+                else
+                    pane->player()->togglePlayback();
             });
         break;
     case Qt::Key_Left:
@@ -833,7 +842,7 @@ std::function<void()> SortPage::sortKey(QWidget *focus, const QKeyEvent *event)
         break;
     case Qt::Key_Delete:
         if (plain || modifiers == Qt::ShiftModifier)
-            return run([this, pane, plain] {
+            return once([this, pane, plain] {
                 trashSelection(pane, !plain);
             });
         break;

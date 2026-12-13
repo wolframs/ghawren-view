@@ -71,6 +71,8 @@ public:
         QString action;
     };
     static QList<KeyHint> keyHints();
+    // Folders, pane count and sizes, as they are now.
+    void saveConfig() const;
 Q_SIGNALS:
     void playOnWallRequested(const QList<QUrl> &urls);
     // Escape pressed twice.
@@ -99,7 +101,6 @@ private:
     void updateProgress();
     void updateKeyHints();
     void loadConfig();
-    void saveConfig() const;
     void scheduleSave();
     SortOperations *mOperations;
     QSplitter *mSplitter;

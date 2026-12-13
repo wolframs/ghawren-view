@@ -6,9 +6,10 @@
 - Clicking a file plays it in its pane, on a loop; the arrow keys play the file they rest on without opening every one on the way. Images show as pictures. The pane you work in has the sound; the others keep playing quietly. `Space` pauses, `←` / `→` seek.
 - `Alt+1`…`4` move the selection into that pane's folder and the next file starts playing; `Ctrl+Alt+1`…`4` copy. `Del` trashes, `Shift+Del` deletes after asking, `F2` renames in place (or several at once with KDE's batch rename), `F10` makes a folder, `Ctrl+X` / `C` / `V` cut, copy and paste, dragging moves or copies between panes.
 - Everything goes through KDE's file operations and can be undone (`Ctrl+Z`, redo `Ctrl+Shift+Z`); the Undo button names the step. Taken names ask before overwriting, a folder cannot go into itself, files on their way are greyed out and left out of further moves, and **Stop** cancels. Players let go of a file before it moves; a renamed video continues where it was; panes and wall playlists follow moved files and folders, also through Undo.
+- Safety: moving and trashing keys act once per press, not while held; when the last file of a folder is gone nothing is selected, so the next key cannot reach a subfolder; folders being written into and files on their way cannot be moved, renamed or trashed meanwhile; paste goes through the same checks; Undo waits for running jobs; quitting asks while files are moving. A rename reports where the file really went if KIO asked about a taken name. Batch renames of several files are not yet followed by the wall.
 - Browse's file, image and navigation commands are off while Sort mode shows, so nothing acts on the hidden browser's files. `Esc` twice returns to Browse.
 - Worked around two KIO 6.24 problems: a folder listed twice when two views open it at once, and Undo of a plain rename doing nothing.
-- Verified: 26 Sort mode checks and 83 wall checks passed on Xvfb, and the screenshots looked at. Not yet used on the real desktop, with real input or on Wayland.
+- Verified: 29 Sort mode checks, 83 wall checks and 8 media-key checks passed on Xvfb; screenshots looked at. An independent code review found nine problems, all fixed. Not yet used on the real desktop, with real input, on Wayland, or with a slow cross-disk move.
 
 ## 2026-11-26 — pick panes with one key
 
