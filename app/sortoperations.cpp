@@ -82,6 +82,7 @@ SortOperations::SortOperations(QWidget *window)
             mStepWorked = true;
     });
     connect(undoManager(), &KIO::FileUndoManager::undoJobFinished, this, [this] {
+        mStepping.clear();
         if (mUndoing && !mStepWorked) {
             mUndoing = 0;
             Q_EMIT notice(i18n("Undo did not finish; nothing more was changed"));
@@ -107,21 +108,43 @@ SortOperations::SortOperations(QWidget *window)
                     returned.append(url);
             if (!back.isEmpty())
                 Q_EMIT moved(back);
+            QList<QUrl> deleted;
+            for (const QUrl &copy : record.copies)
+                if (!present(copy))
+                    deleted.append(copy);
+            if (!deleted.isEmpty())
+                Q_EMIT removed(deleted);
             if (!returned.isEmpty())
                 Q_EMIT created(returned);
             Q_EMIT notice(returned.isEmpty() ? i18n("Undone") : i18n("Undone: %1 back where it was", what(returned)));
         } else if (mRedoing) {
             mRedoing = false;
             const quint64 serial = mRedoSerials.isEmpty() ? 0 : mRedoSerials.takeLast();
+            const Record record = mHistory.value(serial);
             UrlMoves again;
-            for (const auto &move : mHistory.value(serial).moves)
-                if (present(move.second))
+            QList<QUrl> arrived;
+            bool renames = true;
+            for (const auto &move : record.moves)
+                if (present(move.second)) {
                     again.append(move);
+                    arrived.append(move.second);
+                    renames = renames && sameUrl(parentOf(move.first), parentOf(move.second));
+                }
             if (!again.isEmpty())
                 Q_EMIT moved(again);
+            // A renamed file is selected under its name again.
+            if (!arrived.isEmpty() && renames)
+                Q_EMIT created(arrived);
+            QList<QUrl> trashed;
+            for (const QUrl &url : record.restoredByUndo)
+                if (!present(url))
+                    trashed.append(url);
+            if (!trashed.isEmpty())
+                Q_EMIT removed(trashed);
             Q_EMIT notice(i18n("Redone"));
         }
         Q_EMIT busyChanged();
+        Q_EMIT progressChanged();
         Q_EMIT undoChanged();
     });
 }
@@ -166,11 +189,27 @@ bool SortOperations::touchesRunningWork(const QUrl &url) const
                 return true;
         if (it->target.isValid() && (sameUrl(it->target, url) || url.isParentOf(it->target)))
             return true;
+        for (const QUrl &source : it->reading)
+            if (sameUrl(source, url) || source.isParentOf(url) || url.isParentOf(source))
+                return true;
     }
+    for (const QUrl &stepping : mStepping)
+        if (sameUrl(stepping, url) || stepping.isParentOf(url) || url.isParentOf(stepping))
+            return true;
     return false;
+}
+bool SortOperations::folderOnItsWay(const QUrl &folder)
+{
+    if (!isBusy(folder))
+        return false;
+    Q_EMIT notice(i18n("%1 is on its way somewhere; wait until it has arrived", folderName(folder)));
+    return true;
 }
 bool SortOperations::isBusy(const QUrl &url) const
 {
+    for (const QUrl &stepping : mStepping)
+        if (sameUrl(stepping, url) || stepping.isParentOf(url))
+            return true;
     if (mBusy.contains(url.adjusted(QUrl::StripTrailingSlash)))
         return true;
     return std::any_of(mBusy.cbegin(), mBusy.cend(), [&url](const QUrl &busy) {
@@ -179,6 +218,8 @@ bool SortOperations::isBusy(const QUrl &url) const
 }
 QList<QUrl> SortOperations::usable(const QList<QUrl> &urls, const QUrl &folder, bool moving)
 {
+    if (folderOnItsWay(folder))
+        return {};
     QList<QUrl> result;
     int busy = 0, here = 0;
     QString intoItself;
@@ -206,7 +247,7 @@ QList<QUrl> SortOperations::usable(const QList<QUrl> &urls, const QUrl &folder, 
 }
 void SortOperations::started(KJob *job, const QString &description, const QList<QUrl> &busy, const QUrl &target)
 {
-    mJobs.insert(job, {description, busy, target});
+    mJobs.insert(job, {description, busy, target, {}});
     mOrder.append(job);
     for (const QUrl &url : busy)
         mBusy.insert(url.adjusted(QUrl::StripTrailingSlash));
@@ -253,6 +294,9 @@ void SortOperations::track(KIO::CopyJob *job, const QString &description, bool s
             if (serial)
                 mHistory[serial].moves = *done;
             Q_EMIT moved(*done);
+        } else if (!moving && serial) {
+            for (const auto &copied : std::as_const(*done))
+                mHistory[serial].copies.append(copied.second);
         }
         QList<QUrl> names, arrived;
         for (const auto &move : std::as_const(top)) {
@@ -281,6 +325,8 @@ void SortOperations::track(KIO::CopyJob *job, const QString &description, bool s
         finished(job);
     });
     started(job, description, moving ? sources : QList<QUrl>(), folder);
+    if (!moving)
+        mJobs[job].reading = sources;
 }
 bool SortOperations::move(const QList<QUrl> &urls, const QUrl &folder, bool select)
 {
@@ -429,6 +475,8 @@ bool SortOperations::rename(const QUrl &url, const QString &name)
 }
 void SortOperations::createFolder(const QUrl &parent)
 {
+    if (folderOnItsWay(parent))
+        return;
     if (!mNewFolder) {
         mNewFolder = new KNewFileMenu(this);
         mNewFolder->setParentWidget(mWindow);
@@ -477,8 +525,13 @@ void SortOperations::paste(const QUrl &folder)
     // Other content, such as an image, is saved as a new file.
     auto job = KIO::paste(data, folder);
     KJobWidgets::setWindow(job, mWindow);
-    connect(job, &KIO::PasteJob::itemCreated, this, [this](const QUrl &url) {
-        Q_EMIT created({url});
+    auto arrived = std::make_shared<QList<QUrl>>();
+    connect(job, &KIO::PasteJob::itemCreated, this, [arrived](const QUrl &url) {
+        arrived->append(url);
+    });
+    connect(job, &KJob::result, this, [this, arrived] {
+        if (!arrived->isEmpty())
+            Q_EMIT created(*arrived);
     });
 }
 void SortOperations::drop(QDropEvent *event, const QUrl &folder)
@@ -498,6 +551,15 @@ void SortOperations::drop(QDropEvent *event, const QUrl &folder)
         Q_EMIT notice(i18n("A folder cannot go inside itself"));
         return;
     }
+    if (folderOnItsWay(folder))
+        return;
+    const int inUse = std::count_if(urls.cbegin(), urls.cend(), [this](const QUrl &url) {
+        return touchesRunningWork(url);
+    });
+    if (inUse > 0) {
+        Q_EMIT notice(i18np("%1 file is still in use by a running move or copy", "%1 files are still in use by a running move or copy", inUse));
+        return;
+    }
     auto job = KIO::drop(event, folder);
     KJobWidgets::setWindow(job, mWindow);
     connect(job, &KIO::DropJob::copyJobStarted, this, [=, this](KIO::CopyJob *copy) {
@@ -509,8 +571,14 @@ void SortOperations::drop(QDropEvent *event, const QUrl &folder)
                                                                          : i18n("Copying %1 to %2", what(sources), folderName(folder));
         track(copy, text);
     });
-    connect(job, &KIO::DropJob::itemCreated, this, [this](const QUrl &url) {
-        Q_EMIT created({url});
+    // What arrived is selected once, when the drop is done.
+    auto arrived = std::make_shared<QList<QUrl>>();
+    connect(job, &KIO::DropJob::itemCreated, this, [arrived](const QUrl &url) {
+        arrived->append(url);
+    });
+    connect(job, &KJob::result, this, [this, arrived] {
+        if (!arrived->isEmpty())
+            Q_EMIT created(*arrived);
     });
 }
 bool SortOperations::canUndo() const
@@ -542,14 +610,21 @@ void SortOperations::undo()
         return;
     }
     const quint64 serial = undoManager()->currentCommandSerialNumber();
+    const Record record = mHistory.value(serial);
     QList<QUrl> touched;
     bool leaving = false;
-    for (const auto &[from, to] : mHistory.value(serial).moves) {
+    for (const auto &[from, to] : record.moves) {
         touched.append(to);
         leaving = leaving || !sameUrl(parentOf(from), parentOf(to));
     }
     if (!touched.isEmpty())
         Q_EMIT aboutToChange(touched, leaving);
+    // Undoing a copy deletes the copies.
+    if (!record.copies.isEmpty())
+        Q_EMIT aboutToChange(record.copies, true);
+    mStepping = touched + record.copies + record.restoredByUndo;
+    for (const auto &move : record.moves)
+        mStepping.append(move.first);
     mUndoing = serial ? serial : quint64(-1);
     undoManager()->uiInterface()->setParentWidget(mWindow);
     undoManager()->undo();
@@ -557,6 +632,8 @@ void SortOperations::undo()
     // reports a change too.
     mStepWorked = false;
     Q_EMIT undoChanged();
+    Q_EMIT busyChanged();
+    Q_EMIT progressChanged();
 }
 void SortOperations::redo()
 {
@@ -570,18 +647,26 @@ void SortOperations::redo()
     }
     QList<QUrl> touched;
     bool leaving = false;
-    if (!mRedoSerials.isEmpty())
-        for (const auto &[from, to] : mHistory.value(mRedoSerials.last()).moves) {
-            touched.append(from);
-            leaving = leaving || !sameUrl(parentOf(from), parentOf(to));
-        }
+    const Record record = mRedoSerials.isEmpty() ? Record() : mHistory.value(mRedoSerials.last());
+    for (const auto &[from, to] : record.moves) {
+        touched.append(from);
+        leaving = leaving || !sameUrl(parentOf(from), parentOf(to));
+    }
     if (!touched.isEmpty())
         Q_EMIT aboutToChange(touched, leaving);
+    // Redoing a trash trashes again.
+    if (!record.restoredByUndo.isEmpty())
+        Q_EMIT aboutToChange(record.restoredByUndo, true);
+    mStepping = touched + record.restoredByUndo + record.copies;
+    for (const auto &move : record.moves)
+        mStepping.append(move.second);
     mRedoing = true;
     undoManager()->uiInterface()->setParentWidget(mWindow);
     undoManager()->redo();
     mStepWorked = false;
     Q_EMIT undoChanged();
+    Q_EMIT busyChanged();
+    Q_EMIT progressChanged();
 }
 void SortOperations::cancelAll()
 {
@@ -591,6 +676,8 @@ void SortOperations::cancelAll()
 }
 QString SortOperations::progressText() const
 {
+    if (mUndoing || mRedoing)
+        return mUndoing ? i18n("Undoing…") : i18n("Redoing…");
     for (auto it = mOrder.crbegin(); it != mOrder.crend(); ++it) {
         if (!*it || !mJobs.contains(*it))
             continue;

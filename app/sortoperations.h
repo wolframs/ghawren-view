@@ -55,9 +55,15 @@ public:
     // Whether changing url would disturb a running job: it is, holds or lies
     // inside a file on its way, or is or holds a folder being written into.
     bool touchesRunningWork(const QUrl &url) const;
+    // Jobs, and an Undo or Redo under way.
     int runningCount() const
     {
-        return mJobs.size();
+        return mJobs.size() + (mUndoing || mRedoing ? 1 : 0);
+    }
+    // Whether Stop can end what runs: KIO offers no way to stop an Undo.
+    bool canCancel() const
+    {
+        return !mJobs.isEmpty();
     }
     // The newest running job's description and percentage.
     QString progressText() const;
@@ -87,12 +93,18 @@ private:
         QString description;
         QList<QUrl> busy;
         QUrl target;
+        // Copied from: left where they are, but not to be touched meanwhile.
+        QList<QUrl> reading;
     };
     // What a recorded command did, for Undo and Redo to report.
     struct Record {
         UrlMoves moves;
         QList<QUrl> restoredByUndo;
+        // Copies, which Undo deletes.
+        QList<QUrl> copies;
     };
+    // Whether a folder is itself on its way somewhere.
+    bool folderOnItsWay(const QUrl &folder);
     // Narrows urls to what can go into folder, with a notice for the rest.
     QList<QUrl> usable(const QList<QUrl> &urls, const QUrl &folder, bool moving);
     void track(KIO::CopyJob *job, const QString &description, bool select = false);
@@ -110,6 +122,8 @@ private:
     quint64 mUndoing = 0;
     bool mRedoing = false;
     bool mStepWorked = false;
+    // What an Undo or Redo under way works on.
+    QList<QUrl> mStepping;
     KNewFileMenu *mNewFolder = nullptr;
 };
 }

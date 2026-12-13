@@ -39,6 +39,10 @@
 #include <lib/mimetypeutils.h>
 namespace Gwenview
 {
+// How long a selection waits for its entries to be listed.
+constexpr int PendingSelectionWait = 5000;
+// The band over the active pane.
+constexpr int ActiveBarHeight = 4;
 class SortProxy : public KDirSortFilterProxyModel
 {
 public:
@@ -119,6 +123,10 @@ public:
         const KFileItem entry = item(index);
         if (!entry.isNull() && mOperations->isBusy(entry.url()))
             result &= ~(Qt::ItemIsSelectable | Qt::ItemIsDragEnabled | Qt::ItemIsDropEnabled | Qt::ItemIsEditable);
+        // Copied from or written into: it stays selectable, but is not
+        // dragged or renamed until the job ends.
+        else if (!entry.isNull() && mOperations->touchesRunningWork(entry.url()))
+            result &= ~(Qt::ItemIsDragEnabled | Qt::ItemIsDropEnabled | Qt::ItemIsEditable);
         return result;
     }
     Qt::DropActions supportedDragActions() const override
@@ -320,7 +328,7 @@ SortPane::SortPane(SortOperations *operations, QWidget *parent)
 {
     setFrameShape(QFrame::NoFrame);
     // Room for the outline of the active pane.
-    setContentsMargins(2, 2, 2, 2);
+    setContentsMargins(2, ActiveBarHeight, 2, 2);
     mModel = new KDirModel(this);
     mModel->dirLister()->setAutoErrorHandlingEnabled(false);
     mModel->dirLister()->setAutoUpdate(true);
@@ -345,7 +353,8 @@ SortPane::SortPane(SortOperations *operations, QWidget *parent)
     mForwardButton = navigationButton(this, "go-next", i18n("Forward (Alt+Right)"));
     mUpButton = navigationButton(this, "go-up", i18n("Parent folder (Backspace)"));
     mNavigator = new KUrlNavigator(new KFilePlacesModel(this), QUrl(), this);
-    mNavigator->setPlacesSelectorVisible(false);
+    // Places put the other disks one click away, and the path starts there.
+    mNavigator->setPlacesSelectorVisible(true);
     auto top = new QHBoxLayout;
     top->setContentsMargins(0, 0, 0, 0);
     top->setSpacing(2);
@@ -566,8 +575,12 @@ void SortPane::paintEvent(QPaintEvent *event)
     QFrame::paintEvent(event);
     if (!mActive)
         return;
+    // A filled band on top and a thin frame: visible whatever the theme
+    // does with thin lines.
+    const QColor accent = palette().color(QPalette::Active, QPalette::Highlight);
     QPainter painter(this);
-    painter.setPen(QPen(palette().color(QPalette::Active, QPalette::Highlight), 2));
+    painter.fillRect(QRect(0, 0, width(), ActiveBarHeight), accent);
+    painter.setPen(QPen(accent, 2));
     painter.drawRect(QRectF(rect()).adjusted(1, 1, -1, -1));
 }
 void SortPane::setUrl(const QUrl &folder)
@@ -596,12 +609,7 @@ void SortPane::openFolder(const QUrl &folder)
     // The filter belongs to the folder it was typed in.
     mFilter->clear();
     mModel->openUrl(folder);
-    auto job = KIO::fileSystemFreeSpace(folder);
-    connect(job, &KJob::result, this, [this, job, folder] {
-        if (!job->error() && folder.matches(url(), QUrl::StripTrailingSlash))
-            mFreeSpace = qint64(job->availableSize());
-        scheduleStatus();
-    });
+    refreshFreeSpace();
     scheduleStatus();
     Q_EMIT urlChanged(folder);
 }
@@ -789,12 +797,19 @@ void SortPane::select(const QList<QUrl> &urls, bool play)
 {
     mPendingSelection = urls;
     mPendingPlay = play;
+    mPendingApplied = false;
+    mPendingSince.start();
     applyPendingSelection();
 }
 void SortPane::applyPendingSelection()
 {
     if (mPendingSelection.isEmpty())
         return;
+    // Entries that never show up (filtered out, or gone again) stop waiting.
+    if (mPendingSince.isValid() && mPendingSince.elapsed() > PendingSelectionWait) {
+        mPendingSelection.clear();
+        return;
+    }
     QItemSelection selection;
     QModelIndex first;
     QList<QUrl> missing;
@@ -811,13 +826,74 @@ void SortPane::applyPendingSelection()
     if (!first.isValid())
         return;
     mPendingSelection = missing;
+    // Entries listed in a later batch join those selected already.
+    const bool joining = mPendingApplied;
+    mPendingApplied = true;
     mQuietCurrent = true;
-    mView->selectionModel()->setCurrentIndex(first, QItemSelectionModel::NoUpdate);
-    mView->selectionModel()->select(selection, QItemSelectionModel::ClearAndSelect);
+    if (!joining)
+        mView->selectionModel()->setCurrentIndex(first, QItemSelectionModel::NoUpdate);
+    mView->selectionModel()->select(selection, joining ? QItemSelectionModel::Select : QItemSelectionModel::ClearAndSelect);
     mQuietCurrent = false;
+    if (joining)
+        return;
     mView->scrollTo(first);
     if (mPendingPlay)
         previewCurrent();
+}
+void SortPane::refreshFreeSpace()
+{
+    const QUrl folder = url();
+    if (!folder.isValid())
+        return;
+    auto job = KIO::fileSystemFreeSpace(folder);
+    connect(job, &KJob::result, this, [this, job, folder] {
+        if (!job->error() && folder.matches(url(), QUrl::StripTrailingSlash))
+            mFreeSpace = qint64(job->availableSize());
+        scheduleStatus();
+    });
+}
+void SortPane::toggleBigPlayer()
+{
+    QWidget *browser = mSplitter->widget(0);
+    const bool big = browser->isVisible();
+    // The player holds the keys while the list is hidden; they act on the
+    // list's selection as before.
+    // Only then: a click on a player beside its list must not take focus,
+    // which would change the active pane before the click is handled.
+    mPlayer->setFocusPolicy(big ? Qt::StrongFocus : Qt::NoFocus);
+    if (big)
+        mPlayer->setFocus(Qt::OtherFocusReason);
+    browser->setVisible(!big);
+    if (!big)
+        mView->setFocus(Qt::OtherFocusReason);
+}
+bool SortPane::isBigPlayer() const
+{
+    return !mSplitter->widget(0)->isVisible();
+}
+int SortPane::selectFilesOrAll()
+{
+    // Files first; a second Ctrl+A adds the folders.
+    QItemSelection files;
+    int fileCount = 0;
+    for (int row = 0; row < mProxy->rowCount(); ++row) {
+        const QModelIndex index = mProxy->index(row, 0);
+        const KFileItem entry = mProxy->item(index);
+        if (!entry.isNull() && !entry.isDir() && (index.flags() & Qt::ItemIsSelectable)) {
+            files.select(index, index.siblingAtColumn(mProxy->columnCount() - 1));
+            ++fileCount;
+        }
+    }
+    const KFileItemList selected = selectedItems();
+    const bool allFiles = fileCount > 0 && selected.size() == fileCount && std::none_of(selected.cbegin(), selected.cend(), [](const KFileItem &item) {
+        return item.isDir();
+    });
+    if (allFiles || fileCount == 0) {
+        mView->selectAll();
+        return -1;
+    }
+    mView->selectionModel()->select(files, QItemSelectionModel::ClearAndSelect);
+    return fileCount;
 }
 void SortPane::updateBusy()
 {

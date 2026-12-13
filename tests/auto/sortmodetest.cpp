@@ -10,6 +10,8 @@
 #include <app/videowallpage.h>
 
 #include <QAbstractItemModel>
+#include <QVideoWidget>
+#include <QAbstractButton>
 #include <QAction>
 #include <QApplication>
 #include <QAudioOutput>
@@ -45,6 +47,7 @@
 #include <KLocalizedString>
 #include <KSharedConfig>
 #include <KUrlMimeData>
+#include <KUrlNavigator>
 
 using namespace Gwenview;
 
@@ -77,6 +80,10 @@ private Q_SLOTS:
     void shiftDropMovesWithoutAsking();
     void newFolderIsSelected();
     void listKeysBeatWindowShortcuts();
+    void controlASelectsFilesFirst();
+    void bigPlayerAndSpeedKeys();
+    void keysStayAfterClickingThePathBar();
+    void redoOfARenameSelectsItAgain();
     void escapeTwiceReturnsToBrowse();
     void leavingStopsPlayersAndSpaceResumes();
     void paneCountAndFoldersPersist();
@@ -308,12 +315,49 @@ void SortModeTest::clickPlaysInThatPaneAndItTakesTheSound()
     clickItem(pane(2), QStringLiteral("b.mp4"));
     QTRY_COMPARE(pane(2)->player()->source(), url(QStringLiteral("src/b.mp4")));
     QTRY_VERIFY_WITH_TIMEOUT(pane(2)->player()->player()->position() > 200, 10000);
-    // Both play; only the pane worked in is heard.
-    QCOMPARE(pane(1)->player()->player()->playbackState(), QMediaPlayer::PlayingState);
+    // Only the pane worked in plays and is heard; the other waits.
+    QTRY_COMPARE(pane(1)->player()->player()->playbackState(), QMediaPlayer::PausedState);
     QVERIFY(pane(2)->player()->isAudible());
     QVERIFY(!pane(1)->player()->isAudible());
     QVERIFY(pane(1)->player()->audioOutput()->isMuted());
     QVERIFY(!pane(2)->player()->audioOutput()->isMuted());
+
+    // A pane left while its file is still opening waits too.
+    clickItem(pane(2), QStringLiteral("c.mp4"));
+    clickItem(pane(1), QStringLiteral("a.mp4"));
+    QTest::qWait(1500);
+    QCOMPARE(page()->activePane(), pane(1));
+    QCOMPARE(pane(2)->player()->source(), url(QStringLiteral("src/c.mp4")));
+    QCOMPARE(pane(2)->player()->player()->playbackState(), QMediaPlayer::PausedState);
+    QCOMPARE(pane(1)->player()->player()->playbackState(), QMediaPlayer::PlayingState);
+    clickItem(pane(2), QStringLiteral("b.mp4"));
+    QTRY_COMPARE(pane(2)->player()->player()->playbackState(), QMediaPlayer::PlayingState);
+    QTRY_COMPARE(pane(1)->player()->player()->playbackState(), QMediaPlayer::PausedState);
+    // Clicking the waiting pane's video brings it forward, playing.
+    QTest::mouseClick(pane(1)->player()->findChild<QVideoWidget *>(), Qt::LeftButton);
+    QCOMPARE(page()->activePane(), pane(1));
+    QTRY_COMPARE(pane(1)->player()->player()->playbackState(), QMediaPlayer::PlayingState);
+    QTRY_COMPARE(pane(2)->player()->player()->playbackState(), QMediaPlayer::PausedState);
+    // With All panes play, both go on.
+    auto playAll = page()->findChild<QToolButton *>(QStringLiteral("sortPlayAll"));
+    QVERIFY(playAll);
+    playAll->click();
+    QTRY_COMPARE(pane(2)->player()->player()->playbackState(), QMediaPlayer::PlayingState);
+    QCOMPARE(pane(1)->player()->player()->playbackState(), QMediaPlayer::PlayingState);
+    playAll->click();
+    QTRY_COMPARE(pane(2)->player()->player()->playbackState(), QMediaPlayer::PausedState);
+
+    // The speaker mutes the pane you hear, and brings another pane's sound.
+    auto speaker = [this](int number) {
+        return pane(number)->player()->findChild<QToolButton *>(QStringLiteral("sortPlayerSound"));
+    };
+    speaker(1)->click();
+    QVERIFY(page()->isMuted());
+    QVERIFY(!pane(1)->player()->isAudible());
+    speaker(2)->click();
+    QVERIFY(!page()->isMuted());
+    QCOMPARE(page()->activePane(), pane(2));
+    QVERIFY(pane(2)->player()->isAudible());
 
     // Clicking a folder shows it without playing anything there.
     clickItem(pane(1), QStringLiteral("sub"));
@@ -722,6 +766,83 @@ void SortModeTest::listKeysBeatWindowShortcuts()
     QVERIFY(page()->isVisible());
 }
 
+void SortModeTest::controlASelectsFilesFirst()
+{
+    openSort({url(QStringLiteral("src")), url(QStringLiteral("dst"))});
+    makeCurrent(pane(1), QStringLiteral("a.mp4"));
+    press(Qt::Key_A, Qt::ControlModifier);
+    QTRY_COMPARE(pane(1)->selectedUrls().size(), 4);
+    QVERIFY(!pane(1)->selectedUrls().contains(url(QStringLiteral("src/sub"))));
+    QVERIFY(page()->statusText().contains(QStringLiteral("again adds the folders")));
+    press(Qt::Key_A, Qt::ControlModifier);
+    QTRY_COMPARE(pane(1)->selectedUrls().size(), 5);
+}
+
+void SortModeTest::bigPlayerAndSpeedKeys()
+{
+    openSort({url(QStringLiteral("src")), url(QStringLiteral("dst"))});
+    makeCurrent(pane(1), QStringLiteral("a.mp4"));
+    QTRY_VERIFY_WITH_TIMEOUT(pane(1)->player()->isPlaying(), 10000);
+    press(Qt::Key_BracketRight);
+    QCOMPARE(pane(1)->player()->speed(), 1.5);
+    QTRY_COMPARE(pane(1)->player()->player()->playbackRate(), 1.5);
+    press(Qt::Key_BracketLeft);
+    press(Qt::Key_BracketLeft);
+    QCOMPARE(pane(1)->player()->speed(), 0.5);
+    // The next file keeps the speed.
+    press(Qt::Key_Down);
+    QTRY_COMPARE(pane(1)->player()->source(), url(QStringLiteral("src/b.mp4")));
+    QTRY_COMPARE(pane(1)->player()->player()->playbackRate(), 0.5);
+    // Shift+Enter: the player fills the pane, keys still work, Escape
+    // brings the list back and does not leave Sort mode.
+    const int small = pane(1)->player()->height();
+    press(Qt::Key_Return, Qt::ShiftModifier);
+    QTRY_VERIFY(pane(1)->isBigPlayer());
+    QTRY_VERIFY(pane(1)->player()->height() > small);
+    QVERIFY(QApplication::focusWidget() && pane(1)->isAncestorOf(QApplication::focusWidget()));
+    press(Qt::Key_Space);
+    QTRY_COMPARE(pane(1)->player()->player()->playbackState(), QMediaPlayer::PausedState);
+    press(Qt::Key_Escape);
+    QTRY_VERIFY(!pane(1)->isBigPlayer());
+    QTest::qWait(100);
+    QVERIFY(page()->isVisible());
+    QVERIFY(!page()->statusText().contains(QStringLiteral("Esc again")));
+}
+
+void SortModeTest::keysStayAfterClickingThePathBar()
+{
+    openSort({url(QStringLiteral("src")), url(QStringLiteral("dst"))});
+    makeCurrent(pane(1), QStringLiteral("a.mp4"));
+    // Anything in a pane that takes focus but is not for typing hands it
+    // back to the list.
+    QWidget *crumb = nullptr;
+    for (QAbstractButton *button : pane(1)->navigator()->findChildren<QAbstractButton *>())
+        if (button->isVisible() && button->focusPolicy() != Qt::NoFocus)
+            crumb = button;
+    QVERIFY(crumb);
+    crumb->setFocus(Qt::MouseFocusReason);
+    QTRY_VERIFY(pane(1)->view()->hasFocus());
+    press(Qt::Key_Down);
+    QTRY_COMPARE(pane(1)->currentItem().name(), QStringLiteral("b.mp4"));
+}
+
+void SortModeTest::redoOfARenameSelectsItAgain()
+{
+    openSort({url(QStringLiteral("src")), url(QStringLiteral("dst"))});
+    makeCurrent(pane(1), QStringLiteral("c.mp4"));
+    QVERIFY(page()->operations()->rename(url(QStringLiteral("src/c.mp4")), QStringLiteral("keep.mp4")));
+    QTRY_COMPARE(pane(1)->currentItem().name(), QStringLiteral("keep.mp4"));
+    QTRY_COMPARE(page()->operations()->runningCount(), 0);
+    press(Qt::Key_Z, Qt::ControlModifier);
+    QTRY_COMPARE(pane(1)->currentItem().name(), QStringLiteral("c.mp4"));
+    QTRY_COMPARE(page()->operations()->runningCount(), 0);
+    press(Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(path(QStringLiteral("src/keep.mp4"))), 10000);
+    QTRY_COMPARE(pane(1)->currentItem().name(), QStringLiteral("keep.mp4"));
+    // Space plays it under its new name.
+    QTRY_COMPARE(pane(1)->player()->source(), url(QStringLiteral("src/keep.mp4")));
+}
+
 void SortModeTest::escapeTwiceReturnsToBrowse()
 {
     openSort({url(QStringLiteral("src")), url(QStringLiteral("dst"))});
@@ -946,6 +1067,18 @@ void SortModeTest::slowMoveBetweenDisks()
     QTRY_VERIFY(!(indexOf(pane(1), QStringLiteral("big.mp4")).data(Qt::FontRole).value<QFont>().italic()));
     QVERIFY(indexOf(pane(1), QStringLiteral("big.mp4")).flags() & Qt::ItemIsSelectable);
 
+    // A copy leaves the original where it is, but out of reach until done.
+    makeCurrent(pane(1), QStringLiteral("big.mp4"));
+    press(Qt::Key_2, Qt::ControlModifier | Qt::AltModifier);
+    QTRY_COMPARE(operations->runningCount(), 1);
+    QVERIFY(!operations->trash({big}));
+    QVERIFY(!operations->move({big}, QUrl::fromLocalFile(dst)));
+    QVERIFY(operations->runningCount() == 1);
+    QTRY_COMPARE_WITH_TIMEOUT(operations->runningCount(), 0, 300000);
+    QCOMPARE(QFileInfo(moved.toLocalFile()).size(), bigSize);
+    QCOMPARE(QFileInfo(big.toLocalFile()).size(), bigSize);
+    QVERIFY(QFile::remove(moved.toLocalFile()));
+
     // The trash on this disk, and back.
     makeCurrent(pane(1), QStringLiteral("next.mp4"));
     press(Qt::Key_Delete);
@@ -979,6 +1112,7 @@ void SortModeTest::renderedForReview()
     QVERIFY(receipt.save(path(QStringLiteral("Inbox/receipt.png"))));
     openSort({url(QStringLiteral("Inbox")), url(QStringLiteral("Keep")), url(QStringLiteral("Maybe"))});
     page()->setKeyHintsVisible(true);
+    page()->findChild<QToolButton *>(QStringLiteral("sortPlayAll"))->click();
     clickItem(pane(2), QStringLiteral("birthday-candles.mp4"));
     makeCurrent(pane(1), QStringLiteral("concert-2024-front-row.mp4"));
     QTRY_VERIFY_WITH_TIMEOUT(pane(1)->player()->player()->position() > 1500, 10000);

@@ -1452,6 +1452,11 @@ void VideoWallPage::relocate(const QList<std::pair<QUrl, QUrl>> &moves)
         Q_EMIT paneCountChanged(mPanes.size());
     }
 }
+void VideoWallPage::forget(const QList<QUrl> &urls)
+{
+    for (VideoPane *pane : std::as_const(mPanes))
+        pane->letGo(urls, i18n("Moved to the trash or deleted in Sort mode. Retry plays it if Undo brings it back."));
+}
 void VideoWallPage::undo()
 {
     if (mUndo.isEmpty())

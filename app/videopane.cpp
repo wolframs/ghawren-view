@@ -32,6 +32,8 @@
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QStackedWidget>
+#include <QStorageInfo>
+#include <QFileInfo>
 #include <QStyle>
 #include <QStyleOptionSlider>
 #include <QTimer>
@@ -507,11 +509,38 @@ bool VideoPane::relocate(const std::function<QUrl(const QUrl &)> &where)
     const QUrl current = where(mUrl);
     if (!changed && current == mUrl)
         return false;
-    // The player has the file open already; only the name changes.
+    // Within one disk the open file is the moved one; only the name changes.
+    // From another disk the player still holds the old copy, whose space
+    // stays taken until it lets go: it opens the new one where it was.
+    const QUrl previous = mUrl;
+    const bool otherDisk = current != previous && current.isLocalFile() && previous.isLocalFile() && !mPlayer->source().isEmpty()
+        && QStorageInfo(QFileInfo(current.toLocalFile()).absolutePath()).device()
+            != QStorageInfo(QFileInfo(previous.toLocalFile()).absolutePath()).device();
     mUrl = current;
+    if (otherDisk) {
+        const qint64 position = mPlayer->position();
+        loadTrack(mCurrentIndex);
+        mRestorePosition = position;
+        applyRestore();
+    }
     updateTitle();
     updateState();
     Q_EMIT playlistChanged();
+    return true;
+}
+bool VideoPane::letGo(const QList<QUrl> &urls, const QString &reason)
+{
+    const QUrl playing = mUrl;
+    if (mPlayer->source().isEmpty() || !std::any_of(urls.cbegin(), urls.cend(), [&playing](const QUrl &url) {
+            return url.matches(playing, QUrl::StripTrailingSlash) || url.isParentOf(playing);
+        }))
+        return false;
+    ++mTrackGeneration;
+    mPlayer->stop();
+    mPlayer->setSource(QUrl());
+    mFailed = true;
+    mError->setText(QStringLiteral("%1\n%2").arg(mUrl.fileName(), reason));
+    updateState();
     return true;
 }
 void VideoPane::appendUrls(const QList<QUrl> &urls)

@@ -132,6 +132,8 @@ private:
     bool mMuted = false;
     bool mVideosOnly = false;
     bool mShowHidden = false;
+    bool mPlayAll = false;
+    QToolButton *mPlayAllButton;
 };
 }
 #endif

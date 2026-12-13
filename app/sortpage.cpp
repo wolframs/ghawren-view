@@ -15,6 +15,8 @@
 #include <KUrlNavigator>
 #include <QApplication>
 #include <QButtonGroup>
+#include <QComboBox>
+#include <QFrame>
 #include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -69,6 +71,8 @@ QList<SortPage::KeyHint> SortPage::keyHints()
         {i18n("Click, ↑ ↓"), i18n("play a file")},
         {i18n("Space"), i18n("play or pause")},
         {i18n("← →"), i18n("seek (Shift: further)")},
+        {i18n("[ ]"), i18n("slower, faster")},
+        {i18n("Shift+Enter"), i18n("big player")},
         {i18n("Alt+1…4"), i18n("move to that pane")},
         {i18n("Ctrl+Alt+1…4"), i18n("copy there")},
         {i18n("Del"), i18n("trash")},
@@ -106,7 +110,17 @@ SortPage::SortPage(QWidget *parent)
     mVideosOnlyButton = headerButton(header, "video-x-generic", i18n("Videos only"), i18n("Hide files that are not videos; folders stay"));
     mVideosOnlyButton->setCheckable(true);
     headerLayout->addWidget(mVideosOnlyButton);
+    mPlayAllButton = headerButton(header, "media-playback-start", i18n("All panes play"),
+                                  i18n("Keep every pane playing; otherwise only the pane you work in plays and the others wait"));
+    mPlayAllButton->setCheckable(true);
+    mPlayAllButton->setObjectName(QStringLiteral("sortPlayAll"));
+    headerLayout->addWidget(mPlayAllButton);
     headerLayout->addSpacing(8);
+    auto separator = new QFrame(header);
+    separator->setFrameShape(QFrame::VLine);
+    separator->setFrameShadow(QFrame::Sunken);
+    headerLayout->addWidget(separator);
+    headerLayout->addSpacing(4);
     mProgress = new QProgressBar(header);
     mProgress->setMaximumWidth(120);
     mProgress->setTextVisible(false);
@@ -170,6 +184,11 @@ SortPage::SortPage(QWidget *parent)
 
     connect(mPaneCountGroup, &QButtonGroup::idClicked, this, &SortPage::setPaneCount);
     connect(mVideosOnlyButton, &QToolButton::toggled, this, &SortPage::setVideosOnly);
+    connect(mPlayAllButton, &QToolButton::toggled, this, [this](bool all) {
+        mPlayAll = all;
+        updateAudio();
+        scheduleSave();
+    });
     connect(mMuteButton, &QToolButton::toggled, this, &SortPage::setMuted);
     connect(mVolume, &QSlider::valueChanged, this, [this] {
         updateAudio();
@@ -189,15 +208,31 @@ SortPage::SortPage(QWidget *parent)
         for (SortPane *pane : std::as_const(mPanes))
             pane->updateBusy();
     });
-    connect(mOperations, &SortOperations::progressChanged, this, &SortPage::updateProgress);
+    connect(mOperations, &SortOperations::progressChanged, this, [this] {
+        updateProgress();
+        // Free space as it is after the last job.
+        if (mOperations->runningCount() == 0)
+            for (SortPane *pane : std::as_const(mPanes))
+                pane->refreshFreeSpace();
+    });
     connect(mOperations, &SortOperations::moved, this, &SortPage::filesMoved);
     connect(mOperations, &SortOperations::removed, this, &SortPage::filesRemoved);
     connect(mOperations, &SortOperations::created, this, &SortPage::selectCreated);
     connect(mOperations, &SortOperations::notice, this, &SortPage::notice);
     connect(mOperations, &SortOperations::undoChanged, this, &SortPage::updateHeader);
     connect(qApp, &QApplication::focusChanged, this, [this](QWidget *, QWidget *now) {
-        if (SortPane *pane = paneOf(now))
-            setActivePane(pane);
+        SortPane *pane = paneOf(now);
+        if (!pane)
+            return;
+        setActivePane(pane);
+        // A click on a path bar button or the player's details line would
+        // otherwise leave the keys of Sort mode without a list to act on.
+        if (!isTextField(now) && now != pane->view() && !pane->view()->isAncestorOf(now) && !qobject_cast<QComboBox *>(now) && !pane->isBigPlayer())
+            QTimer::singleShot(0, pane, [pane] {
+                QWidget *focus = QApplication::focusWidget();
+                if (focus && pane->isAncestorOf(focus) && !isTextField(focus) && focus != pane->view() && !pane->isBigPlayer())
+                    pane->view()->setFocus(Qt::OtherFocusReason);
+            });
     });
     qApp->installEventFilter(this);
     updateHeader();
@@ -215,6 +250,11 @@ void SortPage::loadConfig()
     const KConfigGroup group = sortConfig();
     mVideosOnly = group.readEntry("VideosOnly", false);
     mShowHidden = group.readEntry("ShowHidden", false);
+    mPlayAll = group.readEntry("PlayAllPanes", false);
+    {
+        const QSignalBlocker blocker(mPlayAllButton);
+        mPlayAllButton->setChecked(mPlayAll);
+    }
     mMuted = group.readEntry("Muted", false);
     mLastBrowserFolder = group.readEntry("LastBrowserFolder", QUrl());
     {
@@ -260,6 +300,7 @@ void SortPage::saveConfig() const
     group.writeEntry("PaneCount", int(mPanes.size()));
     group.writeEntry("VideosOnly", mVideosOnly);
     group.writeEntry("ShowHidden", mShowHidden);
+    group.writeEntry("PlayAllPanes", mPlayAll);
     group.writeEntry("Muted", mMuted);
     group.writeEntry("Volume", mVolume->value());
     group.writeEntry("KeyHints", !mKeyHints->isHidden());
@@ -344,6 +385,20 @@ SortPane *SortPage::createPane()
     connect(pane, &SortPane::activated, this, [this, pane] {
         setActivePane(pane);
     });
+    // The speaker: in the pane you hear it mutes, elsewhere it brings
+    // that pane's sound.
+    connect(pane->player(), &SortPlayer::soundRequested, this, [this, pane] {
+        if (pane == mActivePane) {
+            setMuted(!mMuted);
+        } else {
+            setActivePane(pane);
+            setMuted(false);
+        }
+    });
+    connect(pane->player(), &SortPlayer::enlargeRequested, this, [this, pane] {
+        setActivePane(pane);
+        pane->toggleBigPlayer();
+    });
     connect(pane, &SortPane::urlChanged, this, &SortPage::scheduleSave);
     connect(pane, &SortPane::contextMenuRequested, this, [this, pane](const QPoint &position) {
         showContextMenu(pane, position);
@@ -421,6 +476,9 @@ void SortPage::updateAudio()
         pane->player()->setAudible(pane == mActivePane);
         pane->player()->setMuted(mMuted);
         pane->player()->setVolume(volume);
+        // Unless all panes play, the others wait where they are: one
+        // decoder at a time, and nothing moving at the edge of sight.
+        pane->player()->setBackground(!mPlayAll && pane != mActivePane && mActive);
     }
     mMuteButton->setIcon(wallIcon({mMuted ? "audio-volume-muted" : "audio-volume-high"}));
     mMuteButton->setToolTip(mMuted ? i18n("Unmute the players") : i18n("Mute the players. Only the pane you work in is heard."));
@@ -500,7 +558,7 @@ void SortPage::notice(const QString &text)
 void SortPage::updateProgress()
 {
     const bool running = mOperations->runningCount() > 0;
-    mCancelButton->setVisible(running);
+    mCancelButton->setVisible(mOperations->canCancel());
     mProgress->setVisible(running);
     if (running) {
         const int percent = mOperations->progressPercent();
@@ -525,8 +583,7 @@ void SortPage::releaseFiles(const QList<QUrl> &urls)
 void SortPage::filesMoved(const UrlMoves &moves)
 {
     for (SortPane *pane : std::as_const(mPanes)) {
-        for (const auto &[from, to] : moves)
-            pane->player()->remember(from, to);
+        pane->player()->follow(moves);
         // A pane inside a moved folder follows it.
         const QUrl folder = SortOperations::relocated(pane->url(), moves);
         if (!folder.matches(pane->url(), QUrl::StripTrailingSlash))
@@ -536,6 +593,12 @@ void SortPage::filesMoved(const UrlMoves &moves)
 void SortPage::filesRemoved(const QList<QUrl> &urls)
 {
     for (SortPane *pane : std::as_const(mPanes)) {
+        // A player still showing a file that is gone shows nothing instead.
+        const QUrl shown = pane->player()->item().url();
+        if (std::any_of(urls.cbegin(), urls.cend(), [&shown](const QUrl &url) {
+                return covers(url, shown);
+            }))
+            pane->player()->clear();
         QUrl folder = pane->url();
         if (!std::any_of(urls.cbegin(), urls.cend(), [&folder](const QUrl &url) {
                 return covers(url, folder);
@@ -635,7 +698,7 @@ void SortPage::renameSelection(SortPane *pane)
         return;
     }
     for (const KFileItem &item : items)
-        if (mOperations->isBusy(item.url())) {
+        if (mOperations->touchesRunningWork(item.url())) {
             notice(i18n("Wait until the files are moved"));
             return;
         }
@@ -652,7 +715,8 @@ void SortPage::showContextMenu(SortPane *pane, const QPoint &globalPos)
 {
     const KFileItemList items = pane->selectedItems();
     const QList<QUrl> urls = items.urlList();
-    const KFileItem current = pane->currentItem();
+    // With one entry selected, the menu is about that entry.
+    const KFileItem current = items.size() == 1 ? items.first() : pane->currentItem();
     QMenu menu(this);
     const auto add = [&menu](QMenu *into, const char *icon, const QString &text, const QKeySequence &keys, const std::function<void()> &run) {
         QAction *action = into->addAction(wallIcon({icon}), text);
@@ -665,8 +729,8 @@ void SortPage::showContextMenu(SortPane *pane, const QPoint &globalPos)
     };
     if (!items.isEmpty()) {
         if (items.size() == 1 && current.isDir())
-            add(&menu, "folder-open", i18n("Open"), QKeySequence(Qt::Key_Return), [pane] {
-                pane->openCurrent();
+            add(&menu, "folder-open", i18n("Open"), QKeySequence(Qt::Key_Return), [pane, current] {
+                pane->setUrl(current.url());
             });
         else if (pane->player()->isPlayable() && pane->player()->item().url() == current.url())
             add(&menu, pane->player()->isPlaying() ? "media-playback-pause" : "media-playback-start",
@@ -768,7 +832,7 @@ std::function<void()> SortPage::sortKey(QWidget *focus, const QKeyEvent *event)
             pane->navigator()->setUrlEditable(false);
             pane->focusList();
         };
-    if (focus != pane->view())
+    if (focus != pane->view() && !(pane->isBigPlayer() && focus == pane->player()))
         return {};
     // Keys that move or remove files act once per press, never by holding.
     const auto once = [event](std::function<void()> run) -> std::function<void()> {
@@ -825,6 +889,11 @@ std::function<void()> SortPage::sortKey(QWidget *focus, const QKeyEvent *event)
         break;
     case Qt::Key_Return:
     case Qt::Key_Enter:
+        if (modifiers == Qt::ShiftModifier)
+            return run([this, pane] {
+                setActivePane(pane);
+                pane->toggleBigPlayer();
+            });
         if (plain)
             return run([pane] {
                 pane->openCurrent();
@@ -934,6 +1003,21 @@ std::function<void()> SortPage::sortKey(QWidget *focus, const QKeyEvent *event)
                 setShowHidden(!mShowHidden);
             });
         break;
+    case Qt::Key_BracketLeft:
+    case Qt::Key_BracketRight:
+        if (!(modifiers & (Qt::ControlModifier | Qt::MetaModifier)))
+            return run([pane, key] {
+                pane->player()->stepSpeed(key == Qt::Key_BracketLeft ? -1 : 1);
+            });
+        break;
+    case Qt::Key_A:
+        if (control)
+            return run([this, pane] {
+                const int files = pane->selectFilesOrAll();
+                if (files >= 0)
+                    notice(i18np("Selected 1 file; Ctrl+A again adds the folders", "Selected %1 files; Ctrl+A again adds the folders", files));
+            });
+        break;
     case Qt::Key_Question:
         if (plain || modifiers == Qt::ShiftModifier)
             return run([this] {
@@ -973,6 +1057,12 @@ bool SortPage::eventFilter(QObject *watched, QEvent *event)
         if (isTextField(focus)) {
             event->accept();
             return false;
+        }
+        // A player filling its pane gives the list back first.
+        if (SortPane *pane = paneOf(focus); pane && pane->isBigPlayer()) {
+            QMetaObject::invokeMethod(pane, &SortPane::toggleBigPlayer, Qt::QueuedConnection);
+            event->accept();
+            return true;
         }
         // Leaving stops the players, so one stray Escape only asks.
         if (mEscapeTimer->isActive() && !key->isAutoRepeat()) {

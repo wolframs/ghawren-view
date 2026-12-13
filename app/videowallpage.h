@@ -53,6 +53,8 @@ public:
     void appendToPane(VideoPane *pane, const QList<QUrl> &urls);
     // Files moved on disk: panes, Undo and the saved session follow them.
     void relocate(const QList<std::pair<QUrl, QUrl>> &moves);
+    // Files trashed or deleted: panes playing them stop holding them open.
+    void forget(const QList<QUrl> &urls);
     int paneCount() const;
     QList<QUrl> urls() const;
     QList<VideoPane *> panes() const

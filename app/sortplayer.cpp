@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "sortplayer.h"
+#include "sortoperations.h"
 #include "videopane.h"
 #include <KIO/Global>
 #include <KLocalizedString>
@@ -9,6 +10,7 @@
 #include <QImageReader>
 #include <QLabel>
 #include <QLocale>
+#include <iterator>
 #include <QMediaMetaData>
 #include <QMediaPlayer>
 #include <QMouseEvent>
@@ -44,6 +46,7 @@ bool covers(const QUrl &outer, const QUrl &url)
 {
     return outer.matches(url, QUrl::StripTrailingSlash) || outer.isParentOf(url);
 }
+constexpr qreal Speeds[] = {0.5, 1.0, 1.5, 2.0, 3.0};
 }
 SortPlayer::SortPlayer(QWidget *parent)
     : QWidget(parent)
@@ -84,6 +87,11 @@ SortPlayer::SortPlayer(QWidget *parent)
     mTime->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     mSoundButton = new QToolButton(this);
     mSoundButton->setAutoRaise(true);
+    mSoundButton->setObjectName(QStringLiteral("sortPlayerSound"));
+    mSpeedButton = new QToolButton(this);
+    mSpeedButton->setAutoRaise(true);
+    mSpeedButton->setFocusPolicy(Qt::NoFocus);
+    mSpeedButton->setToolTip(i18n("Playback speed; click for the next, [ and ] step down and up"));
     for (auto button : {mPlayButton, mSoundButton}) {
         button->setFocusPolicy(Qt::NoFocus);
         button->setIconSize(QSize(22, 22));
@@ -91,6 +99,8 @@ SortPlayer::SortPlayer(QWidget *parent)
     mInfo = new KSqueezedTextLabel(this);
     mInfo->setTextElideMode(Qt::ElideMiddle);
     mInfo->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    // Selectable to copy a name, but never holding the keyboard.
+    mInfo->setFocusPolicy(Qt::NoFocus);
 
     auto controls = new QHBoxLayout;
     controls->setContentsMargins(4, 0, 4, 0);
@@ -98,6 +108,7 @@ SortPlayer::SortPlayer(QWidget *parent)
     controls->addWidget(mPlayButton);
     controls->addWidget(mSeek, 1);
     controls->addWidget(mTime);
+    controls->addWidget(mSpeedButton);
     controls->addWidget(mSoundButton);
     auto layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 2);
@@ -111,7 +122,13 @@ SortPlayer::SortPlayer(QWidget *parent)
         togglePlayback();
         Q_EMIT activated();
     });
-    connect(mSoundButton, &QToolButton::clicked, this, &SortPlayer::activated);
+    connect(mSoundButton, &QToolButton::clicked, this, &SortPlayer::soundRequested);
+    connect(mSpeedButton, &QToolButton::clicked, this, [this] {
+        stepSpeed(mSpeedIndex + 1 < int(std::size(Speeds)) ? 1 : -mSpeedIndex);
+        Q_EMIT activated();
+    });
+    // Reaching for a pane's timeline is working in that pane.
+    connect(mSeek, &QSlider::sliderPressed, this, &SortPlayer::activated);
     connect(mPlayer, &QMediaPlayer::positionChanged, this, &SortPlayer::updateTime);
     connect(mPlayer, &QMediaPlayer::durationChanged, this, [this](qint64 duration) {
         mSeek->setRange(0, int(qMin<qint64>(duration, INT_MAX)));
@@ -171,6 +188,7 @@ void SortPlayer::clear()
     mFailed = false;
     mResumePosition = -1;
     mPendingSeek = -1;
+    mPausedInBackground = false;
     mPlayer->stop();
     mPlayer->setSource(QUrl());
     mStill->setPixmap({});
@@ -217,6 +235,12 @@ void SortPlayer::load(qint64 position, bool play)
         showStill();
     }
     mPlayer->setSource(mItem.url());
+    mPlayer->setPlaybackRate(Speeds[mSpeedIndex]);
+    // A pane in the background waits with what it was given.
+    if (play && mBackground) {
+        mPausedInBackground = true;
+        play = false;
+    }
     if (play)
         mPlayer->play();
     else
@@ -265,6 +289,25 @@ void SortPlayer::suspend()
     mPlayer->stop();
     mPlayer->setSource(QUrl());
     updateControls();
+}
+void SortPlayer::follow(const UrlMoves &moves)
+{
+    for (const auto &[from, to] : moves) {
+        // Another file arrived under the name being played: let go of the
+        // old one, so Space plays what is there now.
+        if (!mPlayer->source().isEmpty() && to.matches(mPlayer->source(), QUrl::StripTrailingSlash))
+            suspend();
+        remember(from, to);
+    }
+    // A file shown here moved away: it is shown, and plays, from its new place.
+    if (!mItem.isNull()) {
+        const QUrl moved = SortOperations::relocated(mItem.url(), moves);
+        if (moved != mItem.url() && mPlayer->source().isEmpty()) {
+            mResumePosition = mRenamedPositions.value(moved, mResumePosition);
+            mItem = KFileItem(moved, mItem.mimetype(), mItem.mode());
+            updateInfo();
+        }
+    }
 }
 void SortPlayer::remember(const QUrl &from, const QUrl &to)
 {
@@ -319,9 +362,11 @@ void SortPlayer::updateControls()
     mPlayButton->setToolTip(playing ? i18n("Pause (Space)") : i18n("Play (Space)"));
     mSeek->setEnabled(loaded && mPlayer->isSeekable());
     mSoundButton->setEnabled(mPlayable);
+    mSpeedButton->setText(QStringLiteral("%1×").arg(QLocale().toString(Speeds[mSpeedIndex])));
+    mSpeedButton->setVisible(mPlayable);
     mSoundButton->setIcon(wallIcon({isAudible() ? "audio-volume-high" : "audio-volume-muted"}));
-    mSoundButton->setToolTip(mMuted     ? i18n("Sort mode is muted")
-                                 : mAudible ? i18n("You hear this pane")
+    mSoundButton->setToolTip(mMuted     ? i18n("Sort mode is muted; click to hear this pane")
+                                 : mAudible ? i18n("You hear this pane; click to mute")
                                             : i18n("Listen to this pane; the others go quiet"));
     if (!loaded) {
         mSeek->setValue(0);
@@ -361,13 +406,48 @@ void SortPlayer::updateInfo()
     mInfo->setText(text);
     mInfo->setToolTip(text);
 }
+void SortPlayer::setBackground(bool background)
+{
+    mBackground = background;
+    // Also while a file is still opening: it would start playing once open.
+    if (background && !mPlayer->source().isEmpty() && mPlayer->playbackState() != QMediaPlayer::PausedState) {
+        mPlayer->pause();
+        mPausedInBackground = true;
+    } else if (!background && mPausedInBackground) {
+        mPausedInBackground = false;
+        if (!mPlayer->source().isEmpty() && !mFailed)
+            mPlayer->play();
+    }
+}
+void SortPlayer::stepSpeed(int step)
+{
+    mSpeedIndex = qBound(0, mSpeedIndex + step, int(std::size(Speeds)) - 1);
+    mPlayer->setPlaybackRate(Speeds[mSpeedIndex]);
+    updateControls();
+    updateInfo();
+}
+qreal SortPlayer::speed() const
+{
+    return Speeds[mSpeedIndex];
+}
 bool SortPlayer::eventFilter(QObject *watched, QEvent *event)
 {
-    if ((watched == mVideo || watched == mStill) && event->type() == QEvent::MouseButtonPress
-        && static_cast<QMouseEvent *>(event)->button() == Qt::LeftButton) {
-        // A click plays or pauses, and gives this pane the sound.
-        togglePlayback();
+    const bool surface = watched == mVideo || watched == mStill;
+    if (surface && event->type() == QEvent::MouseButtonPress && static_cast<QMouseEvent *>(event)->button() == Qt::LeftButton) {
+        // In the pane you work in, a click plays or pauses. Elsewhere it
+        // brings that pane forward first, playing, not paused.
+        if (mAudible) {
+            togglePlayback();
+        } else if (!isPlaying() && !mPausedInBackground) {
+            togglePlayback();
+        }
         Q_EMIT activated();
+        return true;
+    }
+    if (surface && event->type() == QEvent::MouseButtonDblClick && static_cast<QMouseEvent *>(event)->button() == Qt::LeftButton) {
+        // The first click of the two paused or played; take that back.
+        togglePlayback();
+        Q_EMIT enlargeRequested();
         return true;
     }
     return QWidget::eventFilter(watched, event);

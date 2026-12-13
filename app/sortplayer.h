@@ -45,6 +45,9 @@ public:
     // When the released file comes back under a new name, it continues from
     // where it was.
     void remember(const QUrl &from, const QUrl &to);
+    // Files moved: what is shown follows, a file replaced under its name is
+    // let go of.
+    void follow(const QList<std::pair<QUrl, QUrl>> &moves);
     void togglePlayback();
     void seekBy(qint64 milliseconds);
     void setAudible(bool audible);
@@ -62,9 +65,18 @@ public:
     {
         return mAudio;
     }
+    // A pane in the background pauses, and plays on when it comes back.
+    void setBackground(bool background);
+    // Steps through the playback speeds: 0.5×, 1×, 1.5×, 2×, 3×.
+    void stepSpeed(int step);
+    qreal speed() const;
 Q_SIGNALS:
-    // The surface or a control was clicked: its pane wants the sound.
+    // The surface or a control was clicked: its pane wants the keys.
     void activated();
+    // The speaker was clicked.
+    void soundRequested();
+    // The video was double-clicked.
+    void enlargeRequested();
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -83,6 +95,7 @@ private:
     QStackedWidget *mSurface;
     QToolButton *mPlayButton;
     QToolButton *mSoundButton;
+    QToolButton *mSpeedButton;
     QSlider *mSeek;
     QLabel *mTime;
     KSqueezedTextLabel *mInfo;
@@ -92,6 +105,9 @@ private:
     bool mAudible = false;
     bool mMuted = false;
     bool mFailed = false;
+    bool mPausedInBackground = false;
+    bool mBackground = false;
+    int mSpeedIndex = 1;
     // Where a released or suspended file was, to continue from there.
     qint64 mResumePosition = -1;
     bool mResumePlaying = false;

@@ -578,7 +578,8 @@ struct MainWindow::Private {
                 DocumentFactory::instance()->forget(from);
             }
         });
-        connect(mSortPage->operations(), &SortOperations::removed, q, [](const QList<QUrl> &urls) {
+        connect(mSortPage->operations(), &SortOperations::removed, q, [this](const QList<QUrl> &urls) {
+            mVideoWallPage->forget(urls);
             for (const QUrl &url : urls)
                 DocumentFactory::instance()->forget(url);
         });
@@ -1248,6 +1249,7 @@ struct MainWindow::Private {
                                 QStringLiteral("file_print"),
                                 QStringLiteral("file_print_preview"),
                                 QStringLiteral("reload"),
+                                QStringLiteral("replace_location"),
                                 QStringLiteral("go_previous"),
                                 QStringLiteral("go_next"),
                                 QStringLiteral("go_first"),

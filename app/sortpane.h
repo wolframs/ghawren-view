@@ -2,6 +2,7 @@
 #ifndef SORTPANE_H
 #define SORTPANE_H
 #include <KFileItem>
+#include <QElapsedTimer>
 #include <QFrame>
 #include <QList>
 #include <QUrl>
@@ -64,6 +65,13 @@ public:
     void select(const QList<QUrl> &urls, bool play);
     // Repaints entries whose busy state changed.
     void updateBusy();
+    void refreshFreeSpace();
+    // The player alone fills the pane, or the list comes back.
+    void toggleBigPlayer();
+    bool isBigPlayer() const;
+    // Selects the files, or everything when they are selected already;
+    // returns the number of files, or -1 when everything was selected.
+    int selectFilesOrAll();
     // Plays what is current now, without waiting for the pointer or keys
     // to settle.
     void previewCurrent();
@@ -123,6 +131,8 @@ private:
     QTimer *mStatusTimer;
     QList<QUrl> mPendingSelection;
     bool mPendingPlay = false;
+    bool mPendingApplied = false;
+    QElapsedTimer mPendingSince;
     // The folder just left by going up, to select when its parent lists.
     QUrl mCameFrom;
     QString mListingError;

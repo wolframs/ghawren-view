@@ -41,6 +41,9 @@ public:
     // Files that moved on disk: the entries follow them, and what plays
     // keeps playing.
     bool relocate(const std::function<QUrl(const QUrl &)> &where);
+    // The playing file is gone from where it was: the player lets go of it
+    // and the pane shows why; Retry opens it again should it come back.
+    bool letGo(const QList<QUrl> &urls, const QString &reason);
     void appendUrls(const QList<QUrl> &urls);
     void selectTrack(int index);
     void previousTrack();

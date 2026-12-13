@@ -95,7 +95,7 @@ Add it to the app launcher with `./scripts/install-launcher.sh`. The launcher al
 
 ## Sorting videos
 
-**Sort** (`Ctrl+Shift+O`) shows two to four folders side by side, each with a small player under its file list. Click a file, or step onto it with the arrow keys, and it plays in that pane, on a loop. The pane you work in has the sound; the others keep playing quietly. Images show as pictures, other files as their icon and details.
+**Sort** (`Ctrl+Shift+O`) shows two to four folders side by side, each with a small player under its file list. Click a file, or step onto it with the arrow keys, and it plays in that pane, on a loop. Only the pane you work in plays and has the sound; the others wait where they were and play on when you come back. **All panes play** keeps every pane going. Clicking another pane's video brings that pane forward without pausing it, and its speaker button gives you its sound (in the pane you hear, the speaker mutes). `[` and `]` change the speed, `Shift+Enter` or a double-click lets the player fill its pane, `Esc` brings the list back. Images show as pictures, other files as their icon and details.
 
 **Moving files.** `Alt+1` … `Alt+4` move the selected files into that pane's folder; `Ctrl+Alt+1` … `4` copy them. The next file in the list becomes current and starts playing, so a folder can be sorted one key per clip. The right-click menu has the same under **Move to** and **Copy to**, plus *Choose folder…*. Dragging works between panes, onto folders and onto the path bar; hold `Shift` to move without being asked.
 
@@ -103,14 +103,19 @@ Add it to the app launcher with `./scripts/install-launcher.sh`. The launcher al
 
 **Undo.** `Ctrl+Z` takes back the last move, copy, rename, trash or new folder; `Ctrl+Shift+Z` does it again. The Undo button names the step it would take back. Undo waits while files are still being moved.
 
-**Nothing gets tangled.** Everything goes through KDE's file operations. A name that is already taken asks before anything is overwritten; a folder cannot go into itself; moving a file to the folder it is in does nothing. Files still on their way are greyed out, and neither they nor a folder being filled can be moved, renamed or trashed until the job ends; **Stop** cancels what is running, and quitting asks first. Moving and trashing keys act once per press, never by holding them down, and after the last file of a folder is gone nothing is selected, so the next press cannot reach a subfolder. A player lets go of a file before it moves, and a renamed video carries on where it was. Videos on the wall follow their files when they are moved or renamed here (not yet after a batch rename of several files), and a pane showing a folder that moved follows it.
+**Nothing gets tangled.** Everything goes through KDE's file operations. A name that is already taken asks before anything is overwritten; a folder cannot go into itself; moving a file to the folder it is in does nothing. Files still on their way are greyed out, and neither they, files being copied, nor a folder being filled or on its way can be moved, renamed, trashed or dropped into until the job ends, Undo included; **Stop** cancels what is running, and quitting asks first. Moving and trashing keys act once per press, never by holding them down, and after the last file of a folder is gone nothing is selected, so the next press cannot reach a subfolder. A player lets go of a file before it moves, and a renamed video carries on where it was. Videos on the wall follow their files when they are moved or renamed here (not yet after a batch rename of several files); one moved to another disk is reopened there, so the old disk's space is freed, and one trashed or deleted is let go of. A pane showing a folder that moved follows it, and the free space shown is updated after each job.
 
-Each pane has back, forward and up, an editable path bar, a name filter (`Ctrl+F`) and a line with the number of files, the selection's size and the free space on that disk. The number of panes, their folders, the column widths and the player sizes are remembered. Press `?` for the keys along the bottom.
+`Ctrl+A` selects the files of a folder; a second `Ctrl+A` adds the subfolders, so a filtered list never sweeps folders into a move by accident.
+
+Each pane has back, forward and up, a path bar with the places menu for other disks, a name filter (`Ctrl+F`) and a line with the number of files, the selection's size and the free space on that disk. The number of panes, their folders, the column widths and the player sizes are remembered. Press `?` for the keys along the bottom.
 
 | Key | In Sort mode |
 | --- | --- |
 | Click, `↑` `↓` | Play the file |
 | `Space` / `←` `→` | Play or pause / seek 5 s (`Shift`: 30 s) |
+| `[` / `]` | Slower / faster (0.5× … 3×) |
+| `Shift+Enter`, double-click the video | Let the player fill its pane; `Esc` brings the list back |
+| `Ctrl+A` | Select the files; again for the folders too |
 | `Alt+1` … `Alt+4` | Move the selection to that pane's folder |
 | `Ctrl+Alt+1` … `Ctrl+Alt+4` | Copy it there |
 | `Del` / `Shift+Del` | Move to the trash / delete after asking |
