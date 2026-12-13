@@ -37,6 +37,10 @@ set(gwenview_SRCS
     videopane.cpp
     videowallpage.cpp
     foldersplit.cpp
+    sortoperations.cpp
+    sortpage.cpp
+    sortpane.cpp
+    sortplayer.cpp
     gwenview.qrc
 
     abstractcontextmanageritem.h
@@ -66,6 +70,10 @@ set(gwenview_SRCS
     videopane.h
     videowallpage.h
     foldersplit.h
+    sortoperations.h
+    sortpage.h
+    sortpane.h
+    sortplayer.h
     )
 ecm_qt_declare_logging_category(gwenview_SRCS HEADER gwenview_app_debug.h IDENTIFIER GWENVIEW_APP_LOG CATEGORY_NAME org.kde.kdegraphics.gwenview.app DESCRIPTION "gwenview app (kdegraphics)" EXPORT GWENVIEW)
 # need by GV_RETURN_VALUE_IF_FAIL

@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <!DOCTYPE gui SYSTEM "kpartgui.dtd">
-<gui name="ghawren-view" version="77">
+<gui name="ghawren-view" version="78">
 
 <MenuBar>
     <Menu name="file" >
@@ -21,6 +21,7 @@
         <Action name="browse" />
         <Action name="view" />
         <Action name="video_wall" />
+        <Action name="sorter" />
         <Menu name="wall_controls"><text>Video Wall Controls</text>
             <Action name="wall_add_selected" />
             <Action name="wall_add_advance" />
@@ -131,6 +132,7 @@
     <Action name="browse" />
     <Action name="view" />
     <Action name="video_wall" />
+    <Action name="sorter" />
     <Action name="align_with_sidebar" />
     <Separator/>
     <Action name="wall_header" />

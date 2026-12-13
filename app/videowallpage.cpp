@@ -2,6 +2,7 @@
     SPDX-License-Identifier: GPL-2.0-or-later
 */
 #include "videowallpage.h"
+#include "sortoperations.h"
 #include "videopane.h"
 
 #include <KAcceleratorManager>
@@ -1425,6 +1426,31 @@ void VideoWallPage::removePane(VideoPane *pane)
     notice(i18n("Pane closed. Undo restores it."));
     scheduleSessionSave();
     Q_EMIT paneCountChanged(mPanes.size());
+}
+void VideoWallPage::relocate(const QList<std::pair<QUrl, QUrl>> &moves)
+{
+    if (moves.isEmpty())
+        return;
+    const auto where = [&moves](const QUrl &url) {
+        return SortOperations::relocated(url, moves);
+    };
+    bool changed = false;
+    for (VideoPane *pane : std::as_const(mPanes))
+        changed = pane->relocate(where) || changed;
+    for (QList<Snapshot> *snapshots : {&mUndo, &mSavedSession})
+        for (Snapshot &snapshot : *snapshots)
+            for (QUrl &entry : snapshot.playlist) {
+                const QUrl moved = where(entry);
+                changed = changed || moved != entry;
+                entry = moved;
+            }
+    if (mSelectedBrowserUrl.isValid())
+        mSelectedBrowserUrl = where(mSelectedBrowserUrl);
+    if (changed) {
+        scheduleSessionSave();
+        updateStatus();
+        Q_EMIT paneCountChanged(mPanes.size());
+    }
 }
 void VideoWallPage::undo()
 {

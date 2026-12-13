@@ -232,19 +232,21 @@ int main(int argc, char *argv[])
     parser.addOption(QCommandLineOption(QStringList() << QStringLiteral("s") << QStringLiteral("slideshow"), i18n("Start in slideshow mode")));
     parser.addOption(QCommandLineOption(QStringList() << QStringLiteral("m") << QStringLiteral("spotlight"), i18n("Start in spotlight mode")));
     parser.addOption(QCommandLineOption(QStringLiteral("wall"), i18n("Start with the folder browser and video wall")));
+    parser.addOption(QCommandLineOption(QStringLiteral("sort"), i18n("Start in Sort mode, with the given folders side by side")));
     parser.addPositionalArgument("url", i18n("A starting file or folders"));
     parser.process(app);
     aboutData.data()->processCommandLine(&parser);
 
     // startHelper must live for the whole life of the application
     QScopedPointer<StartHelper> startHelper;
-    if (!parser.isSet(QStringLiteral("wall"))) {
+    if (!parser.isSet(QStringLiteral("wall")) && !parser.isSet(QStringLiteral("sort"))) {
         startHelper.reset(new StartHelper(parser.positionalArguments(),
                                           parser.isSet(QStringLiteral("f")) ? true : Gwenview::GwenviewConfig::fullScreenModeActive(),
                                           parser.isSet(QStringLiteral("s")),
                                           parser.isSet(QStringLiteral("m")) ? true : Gwenview::GwenviewConfig::spotlightMode()));
     }
-    if (parser.isSet(QStringLiteral("wall"))) {
+    // --sort wins over --wall, so ./run.sh --sort works too.
+    if (parser.isSet(QStringLiteral("wall")) && !parser.isSet(QStringLiteral("sort"))) {
         auto window = new Gwenview::MainWindow;
         const QStringList arguments = parser.positionalArguments();
         QList<QUrl> urls;
@@ -268,6 +270,23 @@ int main(int argc, char *argv[])
         }
         window->setInitialUrl(browserUrl);
         window->showVideoWall(urls);
+        window->show();
+        if (parser.isSet(QStringLiteral("f")))
+            window->actionCollection()->action(QStringLiteral("fullscreen"))->trigger();
+    } else if (parser.isSet(QStringLiteral("sort"))) {
+        auto window = new Gwenview::MainWindow;
+        QList<QUrl> folders;
+        for (const QString &argument : parser.positionalArguments()) {
+            const QUrl url = QUrl::fromUserInput(argument, QDir::currentPath(), QUrl::AssumeLocalFile);
+            folders.append(Gwenview::UrlUtils::urlIsDirectory(url) ? url : url.adjusted(QUrl::RemoveFilename | QUrl::StripTrailingSlash));
+        }
+        // Without folders, Sort mode comes back as it was left.
+        QUrl first = QUrl::fromLocalFile(QDir::homePath());
+        const QUrl saved = QUrl(KConfigGroup(KSharedConfig::openConfig(), QStringLiteral("Sort")).readEntry("Folders", QStringList()).value(0));
+        if (saved.isLocalFile() && QFileInfo(saved.toLocalFile()).isDir())
+            first = saved;
+        window->setInitialUrl(folders.isEmpty() ? first : folders.first());
+        window->showSortMode(folders);
         window->show();
         if (parser.isSet(QStringLiteral("f")))
             window->actionCollection()->action(QStringLiteral("fullscreen"))->trigger();

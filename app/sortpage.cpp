@@ -1,0 +1,989 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#include "sortpage.h"
+#include "sortpane.h"
+#include "sortplayer.h"
+#include "videopane.h"
+#include <KConfigGroup>
+#include <KIO/Global>
+#include <KIO/JobUiDelegateFactory>
+#include <KIO/OpenUrlJob>
+#include <KIO/RenameFileDialog>
+#include <KLocalizedString>
+#include <KPropertiesDialog>
+#include <KSharedConfig>
+#include <KSqueezedTextLabel>
+#include <KUrlNavigator>
+#include <QApplication>
+#include <QButtonGroup>
+#include <QDir>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QHBoxLayout>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMenu>
+#include <QProgressBar>
+#include <QSlider>
+#include <QSplitter>
+#include <QTimer>
+#include <QToolButton>
+#include <QTreeView>
+#include <QVBoxLayout>
+#include <lib/mimetypeutils.h>
+namespace Gwenview
+{
+namespace
+{
+constexpr int SeekStep = 5000;
+constexpr int LongSeekStep = 30000;
+KConfigGroup sortConfig()
+{
+    return KConfigGroup(KSharedConfig::openConfig(), QStringLiteral("Sort"));
+}
+QToolButton *headerButton(QWidget *parent, const char *icon, const QString &text, const QString &tip)
+{
+    auto button = new QToolButton(parent);
+    button->setAutoRaise(true);
+    if (icon)
+        button->setIcon(wallIcon({icon}));
+    button->setText(text);
+    button->setToolTip(tip);
+    button->setToolButtonStyle(icon && !text.isEmpty() ? Qt::ToolButtonTextBesideIcon : icon ? Qt::ToolButtonIconOnly : Qt::ToolButtonTextOnly);
+    button->setFocusPolicy(Qt::NoFocus);
+    return button;
+}
+bool isTextField(const QWidget *widget)
+{
+    return qobject_cast<const QLineEdit *>(widget) != nullptr;
+}
+bool covers(const QUrl &outer, const QUrl &url)
+{
+    return outer.matches(url, QUrl::StripTrailingSlash) || outer.isParentOf(url);
+}
+}
+QList<SortPage::KeyHint> SortPage::keyHints()
+{
+    return {
+        {i18n("Click, ↑ ↓"), i18n("play a file")},
+        {i18n("Space"), i18n("play or pause")},
+        {i18n("← →"), i18n("seek (Shift: further)")},
+        {i18n("Alt+1…4"), i18n("move to that pane")},
+        {i18n("Ctrl+Alt+1…4"), i18n("copy there")},
+        {i18n("Del"), i18n("trash")},
+        {i18n("F2"), i18n("rename")},
+        {i18n("F10"), i18n("new folder")},
+        {i18n("Ctrl+Z"), i18n("undo")},
+        {i18n("Ctrl+Shift+Z"), i18n("redo")},
+        {i18n("Tab, Ctrl+1…4"), i18n("other pane")},
+        {i18n("Enter, Backspace"), i18n("open folder, go up")},
+        {i18n("Ctrl+F"), i18n("filter")},
+        {i18n("Ctrl+Enter"), i18n("play on the wall")},
+        {i18n("Esc Esc"), i18n("back to browsing")},
+        {i18n("?"), i18n("hide these hints")},
+    };
+}
+SortPage::SortPage(QWidget *parent)
+    : QWidget(parent)
+{
+    mOperations = new SortOperations(this);
+
+    auto header = new QWidget(this);
+    auto headerLayout = new QHBoxLayout(header);
+    headerLayout->setContentsMargins(4, 2, 4, 2);
+    headerLayout->setSpacing(2);
+    auto panesLabel = new QLabel(i18n("Panes"), header);
+    headerLayout->addWidget(panesLabel);
+    mPaneCountGroup = new QButtonGroup(this);
+    for (int count = MinPanes; count <= MaxPanes; ++count) {
+        auto button = headerButton(header, nullptr, QString::number(count), i18n("Show %1 folders side by side", count));
+        button->setCheckable(true);
+        mPaneCountGroup->addButton(button, count);
+        headerLayout->addWidget(button);
+    }
+    headerLayout->addSpacing(8);
+    mVideosOnlyButton = headerButton(header, "video-x-generic", i18n("Videos only"), i18n("Hide files that are not videos; folders stay"));
+    mVideosOnlyButton->setCheckable(true);
+    headerLayout->addWidget(mVideosOnlyButton);
+    headerLayout->addSpacing(8);
+    mProgress = new QProgressBar(header);
+    mProgress->setMaximumWidth(120);
+    mProgress->setTextVisible(false);
+    mProgress->setRange(0, 100);
+    mProgress->hide();
+    headerLayout->addWidget(mProgress);
+    mStatus = new KSqueezedTextLabel(header);
+    mStatus->setTextElideMode(Qt::ElideRight);
+    mStatus->setMinimumWidth(80);
+    headerLayout->addWidget(mStatus, 1);
+    mCancelButton = headerButton(header, "process-stop", i18n("Stop"), i18n("Stop the running file operations; files not yet moved stay where they are"));
+    mCancelButton->hide();
+    headerLayout->addWidget(mCancelButton);
+    mUndoButton = headerButton(header, "edit-undo", i18n("Undo"), QString());
+    mRedoButton = headerButton(header, "edit-redo", QString(), QString());
+    headerLayout->addWidget(mUndoButton);
+    headerLayout->addWidget(mRedoButton);
+    headerLayout->addSpacing(8);
+    mMuteButton = headerButton(header, "audio-volume-high", QString(), i18n("Mute the players"));
+    mMuteButton->setCheckable(true);
+    headerLayout->addWidget(mMuteButton);
+    mVolume = new QSlider(Qt::Horizontal, header);
+    mVolume->setRange(0, 100);
+    mVolume->setFixedWidth(90);
+    mVolume->setFocusPolicy(Qt::NoFocus);
+    mVolume->setToolTip(i18n("Volume of the pane you hear"));
+    headerLayout->addWidget(mVolume);
+    mKeysButton = headerButton(header, "input-keyboard", QString(), i18n("Show the keys of Sort mode (?)"));
+    mKeysButton->setCheckable(true);
+    headerLayout->addWidget(mKeysButton);
+
+    mSplitter = new QSplitter(Qt::Horizontal, this);
+    mSplitter->setChildrenCollapsible(false);
+    mSplitter->setHandleWidth(4);
+    mKeyHints = new QLabel(this);
+    mKeyHints->setWordWrap(true);
+    mKeyHints->setTextFormat(Qt::RichText);
+    mKeyHints->setContentsMargins(6, 2, 6, 4);
+    mKeyHints->setForegroundRole(QPalette::PlaceholderText);
+    auto layout = new QVBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+    layout->addWidget(header);
+    layout->addWidget(mSplitter, 1);
+    layout->addWidget(mKeyHints);
+
+    mNoticeTimer = new QTimer(this);
+    mNoticeTimer->setSingleShot(true);
+    mNoticeTimer->setInterval(12000);
+    connect(mNoticeTimer, &QTimer::timeout, this, [this] {
+        mNotice.clear();
+        updateProgress();
+    });
+    mEscapeTimer = new QTimer(this);
+    mEscapeTimer->setSingleShot(true);
+    mEscapeTimer->setInterval(3000);
+    mSaveTimer = new QTimer(this);
+    mSaveTimer->setSingleShot(true);
+    mSaveTimer->setInterval(500);
+    connect(mSaveTimer, &QTimer::timeout, this, &SortPage::saveConfig);
+
+    connect(mPaneCountGroup, &QButtonGroup::idClicked, this, &SortPage::setPaneCount);
+    connect(mVideosOnlyButton, &QToolButton::toggled, this, &SortPage::setVideosOnly);
+    connect(mMuteButton, &QToolButton::toggled, this, &SortPage::setMuted);
+    connect(mVolume, &QSlider::valueChanged, this, [this] {
+        updateAudio();
+        scheduleSave();
+    });
+    connect(mKeysButton, &QToolButton::toggled, this, &SortPage::setKeyHintsVisible);
+    connect(mUndoButton, &QToolButton::clicked, mOperations, &SortOperations::undo);
+    connect(mRedoButton, &QToolButton::clicked, mOperations, &SortOperations::redo);
+    connect(mCancelButton, &QToolButton::clicked, mOperations, &SortOperations::cancelAll);
+    connect(mOperations, &SortOperations::aboutToChange, this, [this](const QList<QUrl> &urls, bool leaving) {
+        releaseFiles(urls);
+        if (leaving)
+            for (SortPane *pane : std::as_const(mPanes))
+                pane->stepPast(urls);
+    });
+    connect(mOperations, &SortOperations::busyChanged, this, [this] {
+        for (SortPane *pane : std::as_const(mPanes))
+            pane->updateBusy();
+    });
+    connect(mOperations, &SortOperations::progressChanged, this, &SortPage::updateProgress);
+    connect(mOperations, &SortOperations::moved, this, &SortPage::filesMoved);
+    connect(mOperations, &SortOperations::removed, this, &SortPage::filesRemoved);
+    connect(mOperations, &SortOperations::created, this, &SortPage::selectCreated);
+    connect(mOperations, &SortOperations::notice, this, &SortPage::notice);
+    connect(mOperations, &SortOperations::undoChanged, this, &SortPage::updateHeader);
+    connect(qApp, &QApplication::focusChanged, this, [this](QWidget *, QWidget *now) {
+        if (SortPane *pane = paneOf(now))
+            setActivePane(pane);
+    });
+    qApp->installEventFilter(this);
+    updateHeader();
+    updateProgress();
+}
+SortPage::~SortPage()
+{
+    qApp->removeEventFilter(this);
+}
+void SortPage::loadConfig()
+{
+    if (mLoaded)
+        return;
+    mLoaded = true;
+    const KConfigGroup group = sortConfig();
+    mVideosOnly = group.readEntry("VideosOnly", false);
+    mShowHidden = group.readEntry("ShowHidden", false);
+    mMuted = group.readEntry("Muted", false);
+    mLastBrowserFolder = group.readEntry("LastBrowserFolder", QUrl());
+    {
+        const QSignalBlocker blocker(mVolume);
+        mVolume->setValue(group.readEntry("Volume", 70));
+    }
+    {
+        const QSignalBlocker blocker(mVideosOnlyButton);
+        mVideosOnlyButton->setChecked(mVideosOnly);
+    }
+    {
+        const QSignalBlocker blocker(mMuteButton);
+        mMuteButton->setChecked(mMuted);
+    }
+    setKeyHintsVisible(group.readEntry("KeyHints", true));
+    const QStringList folders = group.readEntry("Folders", QStringList());
+    setPaneCount(qBound(MinPanes, group.readEntry("PaneCount", MinPanes), MaxPanes));
+    for (int i = 0; i < mPanes.size(); ++i) {
+        const QUrl folder = QUrl(folders.value(i));
+        // A folder that is gone, or on a disk not mounted now, is skipped.
+        if (folder.isValid() && (!folder.isLocalFile() || QFileInfo(folder.toLocalFile()).isDir()))
+            mPanes[i]->setUrl(folder);
+        mPanes[i]->restoreState(group.readEntry(QStringLiteral("Pane%1").arg(i + 1), QByteArray()));
+    }
+    const QByteArray splitter = group.readEntry("Splitter", QByteArray());
+    if (!splitter.isEmpty())
+        mSplitter->restoreState(splitter);
+    updateAudio();
+}
+void SortPage::saveConfig() const
+{
+    if (!mLoaded)
+        return;
+    KConfigGroup group = sortConfig();
+    QStringList folders = group.readEntry("Folders", QStringList());
+    while (folders.size() < MaxPanes)
+        folders.append(QString());
+    for (int i = 0; i < mPanes.size(); ++i) {
+        folders[i] = mPanes[i]->url().toString();
+        group.writeEntry(QStringLiteral("Pane%1").arg(i + 1), mPanes[i]->saveState());
+    }
+    group.writeEntry("Folders", folders);
+    group.writeEntry("PaneCount", int(mPanes.size()));
+    group.writeEntry("VideosOnly", mVideosOnly);
+    group.writeEntry("ShowHidden", mShowHidden);
+    group.writeEntry("Muted", mMuted);
+    group.writeEntry("Volume", mVolume->value());
+    group.writeEntry("KeyHints", !mKeyHints->isHidden());
+    group.writeEntry("LastBrowserFolder", mLastBrowserFolder);
+    group.writeEntry("Splitter", mSplitter->saveState());
+    group.sync();
+}
+void SortPage::scheduleSave()
+{
+    if (mLoaded)
+        mSaveTimer->start();
+}
+void SortPage::setActive(bool active)
+{
+    if (active)
+        loadConfig();
+    if (mActive == active)
+        return;
+    mActive = active;
+    if (!active) {
+        // Out of sight, nothing keeps decoding or holds a file open.
+        for (SortPane *pane : std::as_const(mPanes))
+            pane->player()->suspend();
+        mEscapeTimer->stop();
+        saveConfig();
+        return;
+    }
+    // Panes that know no folder yet, or whose disk is gone, start at home.
+    for (SortPane *pane : std::as_const(mPanes))
+        if (!pane->url().isValid())
+            pane->setUrl(QUrl::fromLocalFile(QDir::homePath()));
+    if (!mActivePane && !mPanes.isEmpty())
+        setActivePane(mPanes.first());
+    updateAudio();
+    if (mActivePane)
+        QTimer::singleShot(0, mActivePane, [pane = mActivePane] {
+            if (pane)
+                pane->focusList();
+        });
+}
+void SortPage::setBrowserFolder(const QUrl &folder)
+{
+    loadConfig();
+    if (!folder.isValid() || folder.matches(mLastBrowserFolder, QUrl::StripTrailingSlash))
+        return;
+    mLastBrowserFolder = folder;
+    SortPane *pane = activePane() ? activePane() : mPanes.value(0);
+    if (!pane)
+        return;
+    const bool fresh = std::none_of(mPanes.cbegin(), mPanes.cend(), [](SortPane *pane) {
+        return pane->url().isValid();
+    });
+    pane->setUrl(folder);
+    // On a first visit, the other panes start beside it, one level up.
+    if (fresh)
+        for (SortPane *other : std::as_const(mPanes))
+            if (other != pane)
+                other->setUrl(KIO::upUrl(folder));
+    scheduleSave();
+}
+void SortPage::openFolders(const QList<QUrl> &folders)
+{
+    loadConfig();
+    if (folders.isEmpty())
+        return;
+    if (folders.size() > mPanes.size())
+        setPaneCount(qMin<int>(folders.size(), MaxPanes));
+    for (int i = 0; i < folders.size() && i < mPanes.size(); ++i)
+        mPanes[i]->setUrl(folders[i]);
+    mLastBrowserFolder = folders.first();
+    setActivePane(mPanes.first());
+    scheduleSave();
+}
+SortPane *SortPage::createPane()
+{
+    auto pane = new SortPane(mOperations);
+    // Added, not just parented: a child of a splitter on screen would stay hidden.
+    mSplitter->addWidget(pane);
+    pane->setVideosOnly(mVideosOnly);
+    pane->setShowHidden(mShowHidden);
+    connect(pane, &SortPane::activated, this, [this, pane] {
+        setActivePane(pane);
+    });
+    connect(pane, &SortPane::urlChanged, this, &SortPage::scheduleSave);
+    connect(pane, &SortPane::contextMenuRequested, this, [this, pane](const QPoint &position) {
+        showContextMenu(pane, position);
+    });
+    connect(pane, &SortPane::dropped, this, [this, pane](QDropEvent *event, const QUrl &folder) {
+        mOrigin = pane;
+        mOperations->drop(event, folder);
+    });
+    connect(pane, &SortPane::renameRequested, this, [this, pane](const QUrl &url, const QString &name) {
+        mOrigin = pane;
+        mOperations->rename(url, name);
+    });
+    return pane;
+}
+void SortPage::setPaneCount(int count)
+{
+    count = qBound(MinPanes, count, MaxPanes);
+    if (count != mPanes.size()) {
+        const QStringList saved = sortConfig().readEntry("Folders", QStringList());
+        while (mPanes.size() < count) {
+            SortPane *pane = createPane();
+            mPanes.append(pane);
+            pane->setNumber(mPanes.size());
+            // A pane comes back at the folder it showed before, or beside its neighbour.
+            const QUrl previous = QUrl(saved.value(mPanes.size() - 1));
+            if (previous.isValid() && (!previous.isLocalFile() || QFileInfo(previous.toLocalFile()).isDir()))
+                pane->setUrl(previous);
+            else if (mPanes.size() > 1)
+                pane->setUrl(mPanes[mPanes.size() - 2]->url());
+        }
+        if (mPanes.size() > count)
+            saveConfig();
+        while (mPanes.size() > count) {
+            SortPane *pane = mPanes.takeLast();
+            pane->player()->suspend();
+            if (mActivePane == pane)
+                setActivePane(mPanes.last());
+            pane->deleteLater();
+        }
+        QList<int> sizes;
+        for (int i = 0; i < count; ++i)
+            sizes.append(1000);
+        mSplitter->setSizes(sizes);
+    }
+    if (auto button = mPaneCountGroup->button(count))
+        button->setChecked(true);
+    updateAudio();
+    updateKeyHints();
+    scheduleSave();
+}
+SortPane *SortPage::activePane() const
+{
+    return mActivePane;
+}
+void SortPage::setActivePane(SortPane *pane)
+{
+    if (!pane || mActivePane == pane)
+        return;
+    mActivePane = pane;
+    for (SortPane *each : std::as_const(mPanes))
+        each->setActive(each == pane);
+    updateAudio();
+}
+SortPane *SortPage::paneOf(const QWidget *widget) const
+{
+    for (SortPane *pane : mPanes)
+        if (widget && (pane == widget || pane->isAncestorOf(widget)))
+            return pane;
+    return nullptr;
+}
+void SortPage::updateAudio()
+{
+    const qreal volume = mVolume->value() / 100.0;
+    for (SortPane *pane : std::as_const(mPanes)) {
+        pane->player()->setAudible(pane == mActivePane);
+        pane->player()->setMuted(mMuted);
+        pane->player()->setVolume(volume);
+    }
+    mMuteButton->setIcon(wallIcon({mMuted ? "audio-volume-muted" : "audio-volume-high"}));
+    mMuteButton->setToolTip(mMuted ? i18n("Unmute the players") : i18n("Mute the players. Only the pane you work in is heard."));
+}
+void SortPage::setMuted(bool muted)
+{
+    mMuted = muted;
+    if (mMuteButton->isChecked() != muted) {
+        const QSignalBlocker blocker(mMuteButton);
+        mMuteButton->setChecked(muted);
+    }
+    updateAudio();
+    scheduleSave();
+}
+void SortPage::setVideosOnly(bool videosOnly)
+{
+    mVideosOnly = videosOnly;
+    if (mVideosOnlyButton->isChecked() != videosOnly) {
+        const QSignalBlocker blocker(mVideosOnlyButton);
+        mVideosOnlyButton->setChecked(videosOnly);
+    }
+    for (SortPane *pane : std::as_const(mPanes))
+        pane->setVideosOnly(videosOnly);
+    scheduleSave();
+}
+void SortPage::setShowHidden(bool show)
+{
+    mShowHidden = show;
+    for (SortPane *pane : std::as_const(mPanes))
+        pane->setShowHidden(show);
+    notice(show ? i18n("Hidden files shown") : i18n("Hidden files hidden"));
+    scheduleSave();
+}
+void SortPage::setKeyHintsVisible(bool visible)
+{
+    mKeyHints->setVisible(visible);
+    if (mKeysButton->isChecked() != visible) {
+        const QSignalBlocker blocker(mKeysButton);
+        mKeysButton->setChecked(visible);
+    }
+    updateKeyHints();
+    scheduleSave();
+}
+void SortPage::updateKeyHints()
+{
+    QStringList parts;
+    for (const KeyHint &hint : keyHints())
+        parts << QStringLiteral("<b>%1</b>&nbsp;%2").arg(hint.keys.toHtmlEscaped(), hint.action.toHtmlEscaped());
+    mKeyHints->setText(parts.join(QStringLiteral(" &nbsp;·&nbsp; ")));
+}
+void SortPage::updateHeader()
+{
+    const bool canUndo = mOperations->canUndo();
+    const QString undo = mOperations->undoText();
+    mUndoButton->setEnabled(canUndo);
+    // KIO names the step: "Undo: Move".
+    mUndoButton->setText(canUndo && !undo.isEmpty() ? undo : i18n("Undo"));
+    mUndoButton->setToolTip(canUndo ? i18n("%1 (Ctrl+Z)", undo) : i18n("Nothing to undo"));
+    const bool canRedo = mOperations->canRedo();
+    mRedoButton->setEnabled(canRedo);
+    mRedoButton->setToolTip(canRedo ? i18n("%1 (Ctrl+Shift+Z)", mOperations->redoText()) : i18n("Nothing to redo"));
+}
+QString SortPage::statusText() const
+{
+    return mStatus->fullText();
+}
+void SortPage::notice(const QString &text)
+{
+    mNotice = text;
+    mNoticeTimer->start();
+    updateProgress();
+}
+void SortPage::updateProgress()
+{
+    const bool running = mOperations->runningCount() > 0;
+    mCancelButton->setVisible(running);
+    mProgress->setVisible(running);
+    if (running) {
+        const int percent = mOperations->progressPercent();
+        if (percent > 0) {
+            mProgress->setRange(0, 100);
+            mProgress->setValue(percent);
+        } else {
+            // Busy, size not known yet.
+            mProgress->setRange(0, 0);
+        }
+        mStatus->setText(mOperations->progressText());
+        return;
+    }
+    mStatus->setText(!mNotice.isEmpty() ? mNotice : i18n("Click a file to play it. Alt+1…%1 moves the selection to that pane.", mPanes.size()));
+}
+void SortPage::releaseFiles(const QList<QUrl> &urls)
+{
+    for (SortPane *pane : std::as_const(mPanes))
+        pane->player()->release(urls);
+}
+void SortPage::filesMoved(const UrlMoves &moves)
+{
+    for (SortPane *pane : std::as_const(mPanes)) {
+        for (const auto &[from, to] : moves)
+            pane->player()->remember(from, to);
+        // A pane inside a moved folder follows it.
+        const QUrl folder = SortOperations::relocated(pane->url(), moves);
+        if (!folder.matches(pane->url(), QUrl::StripTrailingSlash))
+            pane->setUrl(folder);
+    }
+}
+void SortPage::filesRemoved(const QList<QUrl> &urls)
+{
+    for (SortPane *pane : std::as_const(mPanes)) {
+        QUrl folder = pane->url();
+        if (!std::any_of(urls.cbegin(), urls.cend(), [&folder](const QUrl &url) {
+                return covers(url, folder);
+            }))
+            continue;
+        while (std::any_of(urls.cbegin(), urls.cend(), [&folder](const QUrl &url) {
+            return covers(url, folder);
+        }))
+            folder = KIO::upUrl(folder);
+        pane->setUrl(folder);
+    }
+}
+void SortPage::selectCreated(const QList<QUrl> &urls)
+{
+    if (urls.isEmpty())
+        return;
+    const QUrl folder = urls.first().adjusted(QUrl::RemoveFilename | QUrl::StripTrailingSlash);
+    // Where the work started, else where the keyboard is, else any pane
+    // showing that folder.
+    QList<SortPane *> candidates;
+    if (mOrigin)
+        candidates << mOrigin;
+    if (mActivePane)
+        candidates << mActivePane;
+    candidates << mPanes;
+    for (SortPane *pane : std::as_const(candidates)) {
+        if (pane->url().matches(folder, QUrl::StripTrailingSlash)) {
+            pane->select(urls, true);
+            return;
+        }
+    }
+}
+void SortPage::focusPane(int index)
+{
+    SortPane *pane = mPanes.value(index);
+    if (!pane) {
+        notice(i18n("There is no pane %1", index + 1));
+        return;
+    }
+    setActivePane(pane);
+    pane->focusList();
+}
+void SortPage::moveSelection(SortPane *from, int target, bool copy)
+{
+    SortPane *to = mPanes.value(target);
+    if (!to) {
+        notice(i18n("There is no pane %1", target + 1));
+        return;
+    }
+    const QList<QUrl> urls = from->selectedUrls();
+    if (urls.isEmpty()) {
+        notice(copy ? i18n("Select something to copy first") : i18n("Select something to move first"));
+        return;
+    }
+    if (to->url().matches(from->url(), QUrl::StripTrailingSlash) && !copy) {
+        notice(i18n("Pane %1 shows this same folder", target + 1));
+        return;
+    }
+    mOrigin = from;
+    if (copy)
+        mOperations->copy(urls, to->url());
+    else
+        mOperations->move(urls, to->url());
+}
+void SortPage::chooseFolder(SortPane *from, bool copy)
+{
+    const QList<QUrl> urls = from->selectedUrls();
+    if (urls.isEmpty())
+        return;
+    const QUrl folder = QFileDialog::getExistingDirectoryUrl(window(), copy ? i18n("Copy to") : i18n("Move to"), from->url());
+    if (!folder.isValid())
+        return;
+    mOrigin = from;
+    if (copy)
+        mOperations->copy(urls, folder);
+    else
+        mOperations->move(urls, folder);
+}
+void SortPage::trashSelection(SortPane *pane, bool permanently)
+{
+    const QList<QUrl> urls = pane->selectedUrls();
+    if (urls.isEmpty()) {
+        notice(i18n("Select something first"));
+        return;
+    }
+    mOrigin = pane;
+    if (permanently)
+        mOperations->deletePermanently(urls);
+    else
+        mOperations->trash(urls);
+}
+void SortPage::renameSelection(SortPane *pane)
+{
+    const KFileItemList items = pane->selectedItems();
+    if (items.size() <= 1) {
+        pane->startRename();
+        return;
+    }
+    for (const KFileItem &item : items)
+        if (mOperations->isBusy(item.url())) {
+            notice(i18n("Wait until the files are moved"));
+            return;
+        }
+    releaseFiles(items.urlList());
+    auto dialog = new KIO::RenameFileDialog(items, window());
+    connect(dialog, &KIO::RenameFileDialog::renamingFinished, this, [this, pane](const QList<QUrl> &urls) {
+        if (mPanes.contains(pane))
+            pane->select(urls, true);
+        notice(i18np("Renamed %1 file", "Renamed %1 files", urls.size()));
+    });
+    dialog->open();
+}
+void SortPage::showContextMenu(SortPane *pane, const QPoint &globalPos)
+{
+    const KFileItemList items = pane->selectedItems();
+    const QList<QUrl> urls = items.urlList();
+    const KFileItem current = pane->currentItem();
+    QMenu menu(this);
+    const auto add = [&menu](QMenu *into, const char *icon, const QString &text, const QKeySequence &keys, const std::function<void()> &run) {
+        QAction *action = into->addAction(wallIcon({icon}), text);
+        if (!keys.isEmpty()) {
+            action->setShortcut(keys);
+            action->setShortcutContext(Qt::WidgetShortcut);
+        }
+        QObject::connect(action, &QAction::triggered, &menu, run);
+        return action;
+    };
+    if (!items.isEmpty()) {
+        if (items.size() == 1 && current.isDir())
+            add(&menu, "folder-open", i18n("Open"), QKeySequence(Qt::Key_Return), [pane] {
+                pane->openCurrent();
+            });
+        else if (pane->player()->isPlayable() && pane->player()->item().url() == current.url())
+            add(&menu, pane->player()->isPlaying() ? "media-playback-pause" : "media-playback-start",
+                pane->player()->isPlaying() ? i18n("Pause") : i18n("Play"),
+                QKeySequence(Qt::Key_Space),
+                [pane] {
+                    pane->player()->togglePlayback();
+                });
+        menu.addSeparator();
+        for (const bool copy : {false, true}) {
+            QMenu *targets = menu.addMenu((copy ? wallIcon({"edit-copy"}) : wallIcon({"edit-move", "go-jump"})), copy ? i18n("Copy to") : i18n("Move to"));
+            for (int i = 0; i < mPanes.size(); ++i) {
+                SortPane *other = mPanes[i];
+                QAction *action = add(targets,
+                                      "folder",
+                                      i18nc("@action:inmenu pane number and folder", "&%1  %2", i + 1, other->folderName().replace(QLatin1Char('&'), QStringLiteral("&&"))),
+                                      QKeySequence(QKeyCombination(copy ? Qt::ControlModifier | Qt::AltModifier : Qt::KeyboardModifiers(Qt::AltModifier),
+                                                                   Qt::Key(Qt::Key_1 + i))),
+                                      [this, pane, i, copy] {
+                                          moveSelection(pane, i, copy);
+                                      });
+                action->setEnabled(copy || other->url() != pane->url());
+            }
+            targets->addSeparator();
+            add(targets, "folder-open", i18n("Choose folder…"), {}, [this, pane, copy] {
+                chooseFolder(pane, copy);
+            });
+        }
+        menu.addSeparator();
+        add(&menu, "edit-rename", items.size() > 1 ? i18n("Rename %1 files…", items.size()) : i18n("Rename"), QKeySequence(Qt::Key_F2), [this, pane] {
+            renameSelection(pane);
+        });
+        add(&menu, "user-trash", i18n("Move to Trash"), QKeySequence(Qt::Key_Delete), [this, pane] {
+            trashSelection(pane, false);
+        });
+        add(&menu, "edit-delete", i18n("Delete Permanently…"), QKeySequence(Qt::SHIFT | Qt::Key_Delete), [this, pane] {
+            trashSelection(pane, true);
+        });
+        menu.addSeparator();
+        add(&menu, "edit-cut", i18n("Cut"), QKeySequence::Cut, [this, urls] {
+            mOperations->putOnClipboard(urls, true);
+        });
+        add(&menu, "edit-copy", i18n("Copy"), QKeySequence::Copy, [this, urls] {
+            mOperations->putOnClipboard(urls, false);
+        });
+    }
+    if (mOperations->canPaste())
+        add(&menu, "edit-paste", i18n("Paste"), QKeySequence::Paste, [this, pane] {
+            mOrigin = pane;
+            mOperations->paste(pane->url());
+        });
+    add(&menu, "folder-new", i18n("New Folder…"), QKeySequence(Qt::Key_F10), [this, pane] {
+        mOrigin = pane;
+        mOperations->createFolder(pane->url());
+    });
+    if (!items.isEmpty()) {
+        menu.addSeparator();
+        QList<QUrl> videos;
+        for (const KFileItem &item : items)
+            if (!item.isDir() && MimeTypeUtils::fileItemKind(item) == MimeTypeUtils::KIND_VIDEO)
+                videos.append(item.url());
+        if (!videos.isEmpty())
+            add(&menu, "view-grid", i18n("Play on the Video Wall"), QKeySequence(Qt::CTRL | Qt::Key_Return), [this, videos] {
+                Q_EMIT playOnWallRequested(videos);
+            });
+        if (items.size() == 1 && !current.isDir())
+            add(&menu, "system-run", i18n("Open in Default Application"), {}, [this, current] {
+                auto job = new KIO::OpenUrlJob(current.url(), current.mimetype());
+                job->setUiDelegate(KIO::createDefaultJobUiDelegate(KJobUiDelegate::AutoHandlingEnabled, window()));
+                job->start();
+            });
+        add(&menu, "document-properties", i18n("Properties"), QKeySequence(Qt::ALT | Qt::Key_Return), [this, items] {
+            KPropertiesDialog::showDialog(items, window(), false);
+        });
+    }
+    menu.addSeparator();
+    QAction *hidden = add(&menu, "view-hidden", i18n("Show Hidden Files"), QKeySequence(Qt::CTRL | Qt::Key_H), [this] {
+        setShowHidden(!mShowHidden);
+    });
+    hidden->setCheckable(true);
+    hidden->setChecked(mShowHidden);
+    menu.exec(globalPos);
+}
+std::function<void()> SortPage::sortKey(QWidget *focus, const QKeyEvent *event)
+{
+    SortPane *pane = paneOf(focus);
+    if (!pane)
+        return {};
+    const int key = event->key();
+    const Qt::KeyboardModifiers modifiers = event->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
+    const int digit = key >= Qt::Key_1 && key <= Qt::Key_9 ? key - Qt::Key_1 : -1;
+    // Coming back to the list from a text field.
+    if (digit >= 0 && modifiers == Qt::ControlModifier)
+        return [this, digit] {
+            focusPane(digit);
+        };
+    if (key == Qt::Key_Escape && modifiers == Qt::NoModifier && pane->navigator()->isAncestorOf(focus) && pane->navigator()->isUrlEditable())
+        return [pane] {
+            pane->navigator()->setUrlEditable(false);
+            pane->focusList();
+        };
+    if (focus != pane->view())
+        return {};
+    if (digit >= 0 && (modifiers == Qt::AltModifier || modifiers == (Qt::ControlModifier | Qt::AltModifier))) {
+        const bool copy = modifiers & Qt::ControlModifier;
+        return [this, pane, digit, copy] {
+            moveSelection(pane, digit, copy);
+        };
+    }
+    const auto run = [](auto function) {
+        return std::function<void()>(function);
+    };
+    const bool plain = modifiers == Qt::NoModifier;
+    const bool control = modifiers == Qt::ControlModifier;
+    switch (key) {
+    case Qt::Key_Space:
+        if (plain)
+            return run([this, pane] {
+                setActivePane(pane);
+                pane->player()->togglePlayback();
+            });
+        break;
+    case Qt::Key_Left:
+    case Qt::Key_Right:
+        if (plain || modifiers == Qt::ShiftModifier) {
+            const int step = (modifiers == Qt::ShiftModifier ? LongSeekStep : SeekStep) * (key == Qt::Key_Left ? -1 : 1);
+            return run([pane, step] {
+                pane->player()->seekBy(step);
+            });
+        }
+        if (modifiers == Qt::AltModifier)
+            return run([pane, key] {
+                key == Qt::Key_Left ? pane->goBack() : pane->goForward();
+            });
+        break;
+    case Qt::Key_Up:
+        if (modifiers == Qt::AltModifier)
+            return run([pane] {
+                pane->goUp();
+            });
+        break;
+    case Qt::Key_Backspace:
+        if (plain)
+            return run([pane] {
+                pane->goUp();
+            });
+        break;
+    case Qt::Key_Return:
+    case Qt::Key_Enter:
+        if (plain)
+            return run([pane] {
+                pane->openCurrent();
+            });
+        if (control)
+            return run([this, pane] {
+                QList<QUrl> videos;
+                for (const KFileItem &item : pane->selectedItems())
+                    if (!item.isDir() && MimeTypeUtils::fileItemKind(item) == MimeTypeUtils::KIND_VIDEO)
+                        videos.append(item.url());
+                if (videos.isEmpty())
+                    notice(i18n("Select videos to play them on the wall"));
+                else
+                    Q_EMIT playOnWallRequested(videos);
+            });
+        if (modifiers == Qt::AltModifier)
+            return run([this, pane] {
+                const KFileItemList items = pane->selectedItems();
+                if (!items.isEmpty())
+                    KPropertiesDialog::showDialog(items, window(), false);
+            });
+        break;
+    case Qt::Key_Delete:
+        if (plain || modifiers == Qt::ShiftModifier)
+            return run([this, pane, plain] {
+                trashSelection(pane, !plain);
+            });
+        break;
+    case Qt::Key_F2:
+        if (plain)
+            return run([this, pane] {
+                renameSelection(pane);
+            });
+        break;
+    case Qt::Key_F10:
+    case Qt::Key_N:
+        if ((key == Qt::Key_F10 && plain) || (key == Qt::Key_N && modifiers == (Qt::ControlModifier | Qt::ShiftModifier)))
+            return run([this, pane] {
+                mOrigin = pane;
+                mOperations->createFolder(pane->url());
+            });
+        break;
+    case Qt::Key_Tab:
+    case Qt::Key_Backtab:
+        if (plain || modifiers == Qt::ShiftModifier) {
+            const int step = key == Qt::Key_Backtab || modifiers == Qt::ShiftModifier ? -1 : 1;
+            return run([this, pane, step] {
+                focusPane((mPanes.indexOf(pane) + step + mPanes.size()) % mPanes.size());
+            });
+        }
+        break;
+    case Qt::Key_Z:
+        if (control)
+            return run([this] {
+                mOperations->undo();
+            });
+        if (modifiers == (Qt::ControlModifier | Qt::ShiftModifier))
+            return run([this] {
+                mOperations->redo();
+            });
+        break;
+    case Qt::Key_Y:
+        if (control)
+            return run([this] {
+                mOperations->redo();
+            });
+        break;
+    case Qt::Key_C:
+    case Qt::Key_X:
+        if (control)
+            return run([this, pane, key] {
+                const QList<QUrl> urls = pane->selectedUrls();
+                if (urls.isEmpty())
+                    notice(i18n("Select something first"));
+                else
+                    mOperations->putOnClipboard(urls, key == Qt::Key_X);
+            });
+        break;
+    case Qt::Key_V:
+        if (control)
+            return run([this, pane] {
+                mOrigin = pane;
+                mOperations->paste(pane->url());
+            });
+        break;
+    case Qt::Key_L:
+        if (control)
+            return run([pane] {
+                pane->editLocation();
+            });
+        break;
+    case Qt::Key_F:
+        if (control)
+            return run([pane] {
+                pane->focusFilter();
+            });
+        break;
+    case Qt::Key_H:
+        if (control)
+            return run([this] {
+                setShowHidden(!mShowHidden);
+            });
+        break;
+    case Qt::Key_Period:
+        if (modifiers == Qt::AltModifier)
+            return run([this] {
+                setShowHidden(!mShowHidden);
+            });
+        break;
+    case Qt::Key_Question:
+        if (plain || modifiers == Qt::ShiftModifier)
+            return run([this] {
+                setKeyHintsVisible(mKeyHints->isHidden());
+            });
+        break;
+    default:
+        break;
+    }
+    return {};
+}
+bool SortPage::eventFilter(QObject *watched, QEvent *event)
+{
+    if (event->type() != QEvent::ShortcutOverride && event->type() != QEvent::KeyPress)
+        return QWidget::eventFilter(watched, event);
+    if (!mActive || !isVisible())
+        return QWidget::eventFilter(watched, event);
+    QWidget *focus = QApplication::focusWidget();
+    // Each key once, at the widget that has the keyboard.
+    if (!focus || watched != focus || !isAncestorOf(focus) || QApplication::activePopupWidget())
+        return QWidget::eventFilter(watched, event);
+    const auto key = static_cast<QKeyEvent *>(event);
+    if (const auto run = sortKey(focus, key)) {
+        if (event->type() == QEvent::KeyPress) {
+            mEscapeTimer->stop();
+            run();
+        }
+        event->accept();
+        return true;
+    }
+    if (event->type() != QEvent::ShortcutOverride)
+        return QWidget::eventFilter(watched, event);
+    const Qt::KeyboardModifiers modifiers = key->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
+    if (key->key() == Qt::Key_Escape && modifiers == Qt::NoModifier) {
+        // Text fields and the rename editor take Escape themselves, ahead
+        // of the window's Escape.
+        if (isTextField(focus)) {
+            event->accept();
+            return false;
+        }
+        // Leaving stops the players, so one stray Escape only asks.
+        if (mEscapeTimer->isActive() && !key->isAutoRepeat()) {
+            mEscapeTimer->stop();
+            mNotice.clear();
+            QMetaObject::invokeMethod(this, &SortPage::leaveRequested, Qt::QueuedConnection);
+        } else if (!key->isAutoRepeat()) {
+            notice(i18n("Press Esc again to return to browsing"));
+            mEscapeTimer->start();
+        }
+        event->accept();
+        return true;
+    }
+    // The list's own keys: moving through it, selecting, type-ahead search.
+    // They come before the window's single-key shortcuts for the hidden
+    // browser, such as Home and End.
+    if (paneOf(focus) && focus == paneOf(focus)->view()) {
+        const int code = key->key();
+        const bool navigation = code == Qt::Key_Up || code == Qt::Key_Down || code == Qt::Key_PageUp || code == Qt::Key_PageDown || code == Qt::Key_Home
+            || code == Qt::Key_End;
+        const bool typing = !(modifiers & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier)) && !key->text().isEmpty() && key->text().at(0).isPrint();
+        if (navigation || typing || key->matches(QKeySequence::SelectAll)) {
+            event->accept();
+            return false;
+        }
+    }
+    return QWidget::eventFilter(watched, event);
+}
+}
+#include "moc_sortpage.cpp"

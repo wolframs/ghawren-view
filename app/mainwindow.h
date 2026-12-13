@@ -65,6 +65,8 @@ public Q_SLOTS:
     void goToUrl(const QUrl &);
 
     void showVideoWall(const QList<QUrl> &urls = {});
+    // Sort mode, with folders side by side from the first pane on.
+    void showSortMode(const QList<QUrl> &folders = {});
 
 Q_SIGNALS:
     void viewModeChanged();

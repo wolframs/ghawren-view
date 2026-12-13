@@ -60,6 +60,12 @@ ecm_add_test(videowalltest.cpp
 )
 add_dependencies(buildtests videowalltest)
 
+ecm_add_test(sortmodetest.cpp
+    TEST_NAME sortmodetest
+    LINK_LIBRARIES Qt::Test gwenview_app
+)
+add_dependencies(buildtests sortmodetest)
+
 if (HAVE_QTDBUS)
     ecm_add_test(wallmpristest.cpp
         TEST_NAME wallmpristest

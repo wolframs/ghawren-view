@@ -94,6 +94,8 @@ Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA.
 #include "gwenview_app_debug.h"
 #include "imageopscontextmanageritem.h"
 #include "infocontextmanageritem.h"
+#include "sortoperations.h"
+#include "sortpage.h"
 #include "videopane.h"
 #include "videowallpage.h"
 #include "viewmainpage.h"
@@ -158,6 +160,7 @@ enum MainPageId {
     BrowseMainPageId,
     ViewMainPageId,
     VideoWallPageId,
+    SortPageId,
 };
 
 struct MainWindowState {
@@ -190,6 +193,7 @@ struct MainWindow::Private {
     QWidget *mContentWidget = nullptr;
     ViewMainPage *mViewMainPage = nullptr;
     VideoWallPage *mVideoWallPage = nullptr;
+    SortPage *mSortPage = nullptr;
     KUrlNavigator *mUrlNavigator = nullptr;
     ThumbnailView *mThumbnailView = nullptr;
     ThumbnailView *mActiveThumbnailView = nullptr;
@@ -216,6 +220,10 @@ struct MainWindow::Private {
     QAction *mBrowseAction = nullptr;
     QAction *mViewAction = nullptr;
     QAction *mWallAction = nullptr;
+    QAction *mSortAction = nullptr;
+    // Commands for the hidden browser's selection and the viewed image,
+    // switched off in Sort mode so they cannot act on files out of sight.
+    QActionGroup *mSortLockedActions = nullptr;
     QAction *mWallAddAction = nullptr;
     QAction *mWallVideosOnlyAction = nullptr;
     KActionMenu *mWallSplitAction = nullptr;
@@ -229,7 +237,8 @@ struct MainWindow::Private {
     // The main toolbar as XMLGUI built it, while wall mode has taken items out.
     QList<QPointer<QAction>> mToolBarBeforeWall;
     QList<std::pair<QPointer<QWidget>, QSizePolicy>> mCollapsedSpacers;
-    bool mToolBarMerged = false;
+    // 0: as XMLGUI built it; 1: Sort mode; 2: merged with the wall's header.
+    int mToolBarStrip = 0;
     QPointer<VideoPane> mFocusPreviousPane;
     QAction *mGoUpAction = nullptr;
     QAction *mGoToPreviousAction = nullptr;
@@ -311,6 +320,8 @@ struct MainWindow::Private {
         mViewStackedWidget->addWidget(mStartMainPage);
         mVideoWallPage = new VideoWallPage(mViewStackedWidget);
         mViewStackedWidget->addWidget(mVideoWallPage);
+        mSortPage = new SortPage(mViewStackedWidget);
+        mViewStackedWidget->addWidget(mSortPage);
         mViewStackedWidget->setCurrentWidget(mBrowseMainPage);
 
         mCentralSplitter->setStretchFactor(0, 0);
@@ -547,6 +558,30 @@ struct MainWindow::Private {
         mWallAction->setIcon(QIcon::fromTheme(QStringLiteral("view-grid")));
         mWallAction->setCheckable(true);
         actionCollection->setDefaultShortcut(mWallAction, Qt::CTRL | Qt::SHIFT | Qt::Key_W);
+
+        mSortAction = view->addAction(QStringLiteral("sorter"));
+        mSortAction->setText(i18nc("@action:intoolbar Switch to the side-by-side folders", "Sort"));
+        mSortAction->setToolTip(i18n("Sort files between folders side by side, with a player in each"));
+        mSortAction->setIcon(QIcon::fromTheme(QStringLiteral("view-split-left-right")));
+        mSortAction->setCheckable(true);
+        actionCollection->setDefaultShortcut(mSortAction, Qt::CTRL | Qt::SHIFT | Qt::Key_O);
+        connect(mSortPage, &SortPage::leaveRequested, mBrowseAction, &QAction::trigger);
+        connect(mSortPage, &SortPage::playOnWallRequested, q, [this](const QList<QUrl> &urls) {
+            q->showVideoWall(urls);
+        });
+        connect(mSortPage->operations(), &SortOperations::moved, q, [this](const UrlMoves &moves) {
+            // Files that moved under the wall keep playing there, and are
+            // found again by Undo, session recovery and Show in browser.
+            mVideoWallPage->relocate(moves);
+            for (const auto &[from, to] : moves) {
+                ThumbnailProvider::moveThumbnail(from, to);
+                DocumentFactory::instance()->forget(from);
+            }
+        });
+        connect(mSortPage->operations(), &SortOperations::removed, q, [](const QList<QUrl> &urls) {
+            for (const QUrl &url : urls)
+                DocumentFactory::instance()->forget(url);
+        });
 
         mWallAddAction = view->addAction(QStringLiteral("wall_add_selected"), q, SLOT(addSelectedVideosToWall()));
         mWallAddAction->setText(i18n("Add selected"));
@@ -805,6 +840,7 @@ struct MainWindow::Private {
         mViewModeActionGroup->addAction(mBrowseAction);
         mViewModeActionGroup->addAction(mViewAction);
         mViewModeActionGroup->addAction(mWallAction);
+        mViewModeActionGroup->addAction(mSortAction);
 
         connect(mViewModeActionGroup, &QActionGroup::triggered, q, &MainWindow::setActiveViewModeAction);
 
@@ -1186,11 +1222,92 @@ struct MainWindow::Private {
         }
     }
 
+    void setupSortLock()
+    {
+        mSortLockedActions = new QActionGroup(q);
+        mSortLockedActions->setExclusionPolicy(QActionGroup::ExclusionPolicy::None);
+        const QStringList names{QStringLiteral("edit_cut"),
+                                QStringLiteral("edit_copy"),
+                                QStringLiteral("edit_paste"),
+                                QStringLiteral("edit_undo"),
+                                QStringLiteral("edit_redo"),
+                                QStringLiteral("file_copy_to"),
+                                QStringLiteral("file_move_to"),
+                                QStringLiteral("file_link_to"),
+                                QStringLiteral("file_rename"),
+                                QStringLiteral("file_trash"),
+                                KStandardAction::name(KStandardAction::DeleteFile),
+                                QStringLiteral("file_restore"),
+                                QStringLiteral("file_show_properties"),
+                                QStringLiteral("file_create_folder"),
+                                QStringLiteral("file_open_in_new_window"),
+                                QStringLiteral("file_open_with"),
+                                QStringLiteral("file_open_containing_folder"),
+                                QStringLiteral("file_save"),
+                                QStringLiteral("file_save_as"),
+                                QStringLiteral("file_print"),
+                                QStringLiteral("file_print_preview"),
+                                QStringLiteral("reload"),
+                                QStringLiteral("go_previous"),
+                                QStringLiteral("go_next"),
+                                QStringLiteral("go_first"),
+                                QStringLiteral("go_last"),
+                                KStandardAction::name(KStandardAction::Up),
+                                QStringLiteral("toggle_slideshow"),
+                                QStringLiteral("view_toggle_spotlightmode"),
+                                QStringLiteral("view_toggle_showhiddenfiles"),
+                                QStringLiteral("add_folder_to_places"),
+                                QStringLiteral("toggle_sidebar"),
+                                QStringLiteral("toggle_operations_sidebar"),
+                                QStringLiteral("share"),
+                                QStringLiteral("wall_add_selected"),
+                                QStringLiteral("rotate_left"),
+                                QStringLiteral("rotate_right"),
+                                QStringLiteral("mirror"),
+                                QStringLiteral("flip"),
+                                QStringLiteral("resize"),
+                                QStringLiteral("crop"),
+                                QStringLiteral("brightness_contrast_gamma"),
+                                QStringLiteral("red_eye_reduction"),
+                                QStringLiteral("annotate"),
+                                QStringLiteral("edit_tags"),
+                                QStringLiteral("rate_0"),
+                                QStringLiteral("rate_1"),
+                                QStringLiteral("rate_2"),
+                                QStringLiteral("rate_3"),
+                                QStringLiteral("rate_4"),
+                                QStringLiteral("rate_5")};
+        for (const QString &name : names)
+            if (QAction *action = q->actionCollection()->action(name); action && !action->actionGroup())
+                mSortLockedActions->addAction(action);
+    }
+
+    void setSortLock(bool locked)
+    {
+        if (!mSortLockedActions || locked == !mSortLockedActions->isEnabled())
+            return;
+        if (!locked) {
+            mSortLockedActions->setEnabled(true);
+            return;
+        }
+        // A disabled group forgets whether its actions were enabled on their
+        // own; telling each its state again keeps it, and whatever its owner
+        // sets meanwhile, for when the group comes back.
+        const auto actions = mSortLockedActions->actions();
+        QList<bool> enabled;
+        for (QAction *action : actions)
+            enabled.append(action->isEnabled());
+        mSortLockedActions->setEnabled(false);
+        for (int i = 0; i < actions.size(); ++i)
+            actions[i]->setEnabled(enabled[i]);
+    }
+
     void setActionsDisabledOnStartMainPageEnabled(bool enabled)
     {
         mBrowseAction->setEnabled(enabled);
         mViewAction->setEnabled(enabled);
         mWallAction->setEnabled(enabled);
+        mSortAction->setEnabled(enabled);
         if (!enabled) {
             mWallAddAction->setEnabled(false);
         }
@@ -1220,6 +1337,18 @@ struct MainWindow::Private {
 #endif
         return false;
     }
+    // In Sort mode the items for the hidden browser and the viewed image go;
+    // fullscreen stays.
+    bool leavesToolBarInSort(QAction *action) const
+    {
+        if (action == mGoToPreviousAction || action == mGoToNextAction || action == mToggleOperationsSideBarAction)
+            return true;
+#if HAVE_PURPOSE
+        if (action == mShareAction)
+            return true;
+#endif
+        return false;
+    }
     // XMLGUI's <Spacer/>: a plain expanding widget. In wall mode the header's
     // status line takes its room, so it stops expanding; it stays in place,
     // since the toolbar may delete a widget action it created when one is
@@ -1241,23 +1370,23 @@ struct MainWindow::Private {
         QAction *header = mVideoWallPage->headerAction();
         const bool wall = mCurrentMainPageId == VideoWallPageId;
         header->setVisible(wall);
-        const bool merge = wall && bar->actions().contains(header);
-        if (merge && !mToolBarMerged) {
+        const int strip = wall && bar->actions().contains(header) ? 2 : mCurrentMainPageId == SortPageId ? 1 : 0;
+        if (strip != mToolBarStrip && mToolBarStrip != 0)
+            restoreToolBar();
+        if (strip != 0 && mToolBarStrip == 0) {
             const auto actions = bar->actions();
             mToolBarBeforeWall.clear();
             for (QAction *action : actions)
                 mToolBarBeforeWall.append(action);
             for (QAction *action : actions) {
-                if (leavesToolBarOnWall(action)) {
+                if (strip == 2 ? leavesToolBarOnWall(action) : leavesToolBarInSort(action)) {
                     bar->removeAction(action);
-                } else if (QWidget *spacer = toolBarSpacer(action)) {
+                } else if (QWidget *spacer = strip == 2 ? toolBarSpacer(action) : nullptr) {
                     mCollapsedSpacers.append({spacer, spacer->sizePolicy()});
                     spacer->setSizePolicy(QSizePolicy::Fixed, spacer->sizePolicy().verticalPolicy());
                 }
             }
-            mToolBarMerged = true;
-        } else if (!merge && mToolBarMerged) {
-            restoreToolBar();
+            mToolBarStrip = strip;
         }
         mBrowseMainPage->setWallNavigationVisible(wall && !bar->actions().contains(mGoToPreviousAction));
     }
@@ -1281,7 +1410,7 @@ struct MainWindow::Private {
             if (spacer)
                 spacer->setSizePolicy(policy);
         mCollapsedSpacers.clear();
-        mToolBarMerged = false;
+        mToolBarStrip = 0;
     }
 
     // A fullscreen wall is for watching: the browser steps aside and the
@@ -1401,6 +1530,9 @@ struct MainWindow::Private {
             command->setEnabled(wallMode && selectedVideoCount > 0 && sourcePane);
         mWallSplitAction->setEnabled(mCurrentMainPageId == BrowseMainPageId || wallMode);
         mVideoWallPage->setActive(wallMode);
+        const bool sortMode = mCurrentMainPageId == SortPageId;
+        setSortLock(sortMode);
+        mSortPage->setActive(sortMode);
         updateWallMedia();
         mToggleOperationsSideBarAction->setVisible(!wallMode);
         mGoToPreviousAction->setToolTip(wallMode ? i18n("Select previous media file") : i18n("Previous image"));
@@ -1435,6 +1567,8 @@ struct MainWindow::Private {
         case BrowseMainPageId:
         case VideoWallPageId:
             return GwenviewConfig::sideBarVisible();
+        case SortPageId:
+            return false;
         case ViewMainPageId:
             return q->isFullScreen()              ? GwenviewConfig::sideBarVisibleViewModeFullScreen()
                 : GwenviewConfig::spotlightMode() ? GwenviewConfig::sideBarVisibleSpotlightMode()
@@ -1453,6 +1587,9 @@ struct MainWindow::Private {
         case VideoWallPageId:
             GwenviewConfig::setSideBarVisible(visible);
             break;
+        case SortPageId:
+            // Sort mode has no sidebar; Browse keeps its own choice.
+            break;
         case ViewMainPageId:
             q->isFullScreen()                     ? GwenviewConfig::setSideBarVisibleViewModeFullScreen(visible)
                 : GwenviewConfig::spotlightMode() ? GwenviewConfig::setSideBarVisibleSpotlightMode(visible)
@@ -1470,6 +1607,8 @@ struct MainWindow::Private {
         case BrowseMainPageId:
         case VideoWallPageId:
             return GwenviewConfig::statusBarVisibleBrowseMode();
+        case SortPageId:
+            return false;
         case ViewMainPageId:
             return q->isFullScreen()              ? GwenviewConfig::statusBarVisibleViewModeFullScreen()
                 : GwenviewConfig::spotlightMode() ? GwenviewConfig::statusBarVisibleSpotlightMode()
@@ -1487,6 +1626,8 @@ struct MainWindow::Private {
         case BrowseMainPageId:
         case VideoWallPageId:
             GwenviewConfig::setStatusBarVisibleBrowseMode(visible);
+            break;
+        case SortPageId:
             break;
         case ViewMainPageId:
             q->isFullScreen()                     ? GwenviewConfig::setStatusBarVisibleViewModeFullScreen(visible)
@@ -1673,6 +1814,7 @@ MainWindow::MainWindow()
     d->setupActions();
     d->setupUndoActions();
     d->setupContextManagerItems();
+    d->setupSortLock();
     d->setupFullScreenContent();
 
     d->updateActions();
@@ -1683,7 +1825,7 @@ MainWindow::MainWindow()
     // hand it the toolbar as it built it, and merge again afterwards.
     connect(guiFactory(), &KXMLGUIFactory::makingChanges, this, [this](bool starting) {
         if (starting) {
-            if (d->mToolBarMerged)
+            if (d->mToolBarStrip != 0)
                 d->restoreToolBar();
         } else {
             d->updateWallToolBar();
@@ -1844,6 +1986,14 @@ void MainWindow::setActiveViewModeAction(QAction *action)
         d->mViewStackedWidget->setCurrentWidget(d->mVideoWallPage);
         d->mVideoWallPage->setImmersive(isFullScreen());
         setCaption(d->mUrlNavigator->locationUrl().toDisplayString(QUrl::PreferLocalFile));
+    } else if (action == d->mSortAction) {
+        d->mCurrentMainPageId = SortPageId;
+        d->mViewMainPage->reset();
+        d->mSlideShow->pause();
+        d->mViewStackedWidget->setCurrentWidget(d->mSortPage);
+        const QUrl folder = d->mContextManager->currentDirUrl();
+        d->mSortPage->setBrowserFolder(folder.isValid() ? folder : d->mUrlNavigator->locationUrl());
+        setCaption(i18nc("@title:window", "Sort"));
     } else if (action == d->mViewAction) {
         d->mCurrentMainPageId = ViewMainPageId;
         // Switching to view mode
@@ -1883,6 +2033,13 @@ void MainWindow::showVideoWall(const QList<QUrl> &urls)
     if (!urls.isEmpty()) {
         d->mVideoWallPage->addUrls(urls);
     }
+}
+
+void MainWindow::showSortMode(const QList<QUrl> &folders)
+{
+    if (d->mCurrentMainPageId != SortPageId)
+        d->mSortAction->trigger();
+    d->mSortPage->openFolders(folders);
 }
 
 void MainWindow::addSelectedVideosToWall()
@@ -2061,6 +2218,7 @@ void MainWindow::folderViewUrlChanged(const QUrl &url)
             break;
         case StartMainPageId:
         case VideoWallPageId:
+        case SortPageId:
             break;
         }
     } else {
@@ -2571,6 +2729,14 @@ void MainWindow::updateSlideShowAction()
 bool MainWindow::queryClose()
 {
     saveConfig();
+    if (SortOperations *operations = d->mSortPage->operations(); operations->runningCount() > 0) {
+        const QString text = i18n("Files are still being moved or copied:\n%1\n\nQuitting stops this. Files not moved yet stay where they are.",
+                                  operations->progressText());
+        if (KMessageBox::warningContinueCancel(this, text, QString(), KGuiItem(i18n("Stop and Quit"), QStringLiteral("process-stop")))
+            != KMessageBox::Continue)
+            return false;
+        operations->cancelAll();
+    }
     QList<QUrl> list = DocumentFactory::instance()->modifiedDocumentList();
     if (list.size() == 0) {
         return true;
@@ -2837,6 +3003,8 @@ void MainWindow::readProperties(const KConfigGroup &group)
         d->mBrowseAction->trigger();
     } else if (pageId == VideoWallPageId) {
         d->mWallAction->trigger();
+    } else if (pageId == SortPageId) {
+        d->mSortAction->trigger();
     } else {
         d->mViewAction->trigger();
     }

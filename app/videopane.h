@@ -6,6 +6,7 @@
 #include <QPointer>
 #include <QUrl>
 #include <QIcon>
+#include <functional>
 #include <initializer_list>
 class QAudioOutput;
 class QDialog;
@@ -37,6 +38,9 @@ public:
     QList<QUrl> playlist() const;
     int currentIndex() const;
     void setPlaylist(const QList<QUrl> &urls, int index = 0);
+    // Files that moved on disk: the entries follow them, and what plays
+    // keeps playing.
+    bool relocate(const std::function<QUrl(const QUrl &)> &where);
     void appendUrls(const QList<QUrl> &urls);
     void selectTrack(int index);
     void previousTrack();

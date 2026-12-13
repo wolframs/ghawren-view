@@ -1,0 +1,793 @@
+/*
+    SPDX-License-Identifier: GPL-2.0-or-later
+*/
+#include <app/mainwindow.h>
+#include <app/sortoperations.h>
+#include <app/sortpage.h>
+#include <app/sortpane.h>
+#include <app/sortplayer.h>
+#include <app/videopane.h>
+#include <app/videowallpage.h>
+
+#include <QAbstractItemModel>
+#include <QAction>
+#include <QApplication>
+#include <QAudioOutput>
+#include <QDialog>
+#include <QDir>
+#include <QDropEvent>
+#include <QFile>
+#include <QFileInfo>
+#include <QImage>
+#include <QScreen>
+#include <QTimer>
+#include <QLineEdit>
+#include <QMediaPlayer>
+#include <QMimeData>
+#include <QProcess>
+#include <QPushButton>
+#include <QSignalSpy>
+#include <QStandardPaths>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QTreeView>
+
+#include <KAboutData>
+#include <KActionCollection>
+#include <KConfig>
+#include <KConfigGroup>
+#include <KIO/FileUndoManager>
+#include <KLocalizedString>
+#include <KSharedConfig>
+#include <KUrlMimeData>
+
+using namespace Gwenview;
+
+class SortModeTest : public QObject
+{
+    Q_OBJECT
+private Q_SLOTS:
+    void initTestCase();
+    void init();
+    void cleanup();
+    void entersBesideTheBrowsedFolder();
+    void browserFileCommandsAreOffInSortMode();
+    void clickPlaysInThatPaneAndItTakesTheSound();
+    void arrowKeysPlayTheFileTheyRestOn();
+    void altDigitMovesSelectionAndNextFilePlays();
+    void undoBringsMovedFileBackAndSelectsIt();
+    void controlAltDigitCopies();
+    void trashAndUndo();
+    void renameInPlaceKeepsPlayingPosition();
+    void renameRefusesTakenNameAndEscapeStaysInSortMode();
+    void folderCannotMoveIntoItself();
+    void sameFolderIsNotAMove();
+    void conflictAsksAndSkipKeepsBoth();
+    void paneFollowsItsMovedFolder();
+    void sameFolderInTwoPanesListsEachFileOnce();
+    void wallFollowsMovedFile();
+    void shiftDropMovesWithoutAsking();
+    void newFolderIsSelected();
+    void listKeysBeatWindowShortcuts();
+    void escapeTwiceReturnsToBrowse();
+    void leavingStopsPlayersAndSpaceResumes();
+    void paneCountAndFoldersPersist();
+    void sortShortcutsAreUnambiguous();
+    void renderedForReview();
+
+private:
+    QString path(const QString &relative) const;
+    QUrl url(const QString &relative) const;
+    SortPage *page() const;
+    SortPane *pane(int number) const;
+    QModelIndex indexOf(SortPane *pane, const QString &name) const;
+    bool listed(SortPane *pane, const QString &name) const;
+    void waitListed(SortPane *pane, const QString &name);
+    void clickItem(SortPane *pane, const QString &name);
+    void makeCurrent(SortPane *pane, const QString &name);
+    void press(int key, Qt::KeyboardModifiers modifiers = Qt::NoModifier);
+    void openSort(const QList<QUrl> &folders);
+    QString mVideo;
+    QString mOtherVideo;
+    QTemporaryDir *mWork = nullptr;
+    MainWindow *mWindow = nullptr;
+};
+
+static bool encode(const QString &ffmpeg, const QString &source, const QString &target)
+{
+    QProcess encoder;
+    encoder.start(ffmpeg,
+                  {QStringLiteral("-hide_banner"),
+                   QStringLiteral("-loglevel"),
+                   QStringLiteral("error"),
+                   QStringLiteral("-f"),
+                   QStringLiteral("lavfi"),
+                   QStringLiteral("-i"),
+                   source,
+                   QStringLiteral("-f"),
+                   QStringLiteral("lavfi"),
+                   QStringLiteral("-i"),
+                   QStringLiteral("sine=frequency=440:sample_rate=48000"),
+                   QStringLiteral("-t"),
+                   QStringLiteral("10"),
+                   QStringLiteral("-c:v"),
+                   QStringLiteral("mpeg4"),
+                   QStringLiteral("-q:v"),
+                   QStringLiteral("8"),
+                   QStringLiteral("-pix_fmt"),
+                   QStringLiteral("yuv420p"),
+                   QStringLiteral("-c:a"),
+                   QStringLiteral("aac"),
+                   QStringLiteral("-y"),
+                   target});
+    return encoder.waitForFinished(20000) && encoder.exitCode() == 0;
+}
+
+void SortModeTest::initTestCase()
+{
+    QStandardPaths::setTestModeEnabled(true);
+    static QTemporaryDir settings;
+    QVERIFY(settings.isValid());
+    KConfig::setMainConfigName(settings.filePath(QStringLiteral("sort-test-settingsrc")));
+    KAboutData::setApplicationData(KAboutData(QStringLiteral("ghawren-view-tests"), QStringLiteral("Ghawren View tests"), QStringLiteral("0.1")));
+    KLocalizedString::setApplicationDomain("gwenview");
+    const QString ffmpeg = QStandardPaths::findExecutable(QStringLiteral("ffmpeg"));
+    QVERIFY2(!ffmpeg.isEmpty(), "ffmpeg is required to generate the playback fixtures");
+    mVideo = settings.filePath(QStringLiteral("clip.mp4"));
+    mOtherVideo = settings.filePath(QStringLiteral("other.mp4"));
+    QVERIFY(encode(ffmpeg, QStringLiteral("testsrc2=size=160x90:rate=15"), mVideo));
+    QVERIFY(encode(ffmpeg, QStringLiteral("testsrc=size=160x90:rate=15"), mOtherVideo));
+}
+
+void SortModeTest::init()
+{
+    auto config = KSharedConfig::openConfig();
+    KConfigGroup sort(config, QStringLiteral("Sort"));
+    sort.deleteGroup();
+    sort.writeEntry("Volume", 0);
+    KConfigGroup(config, QStringLiteral("VideoWall")).deleteGroup();
+    KConfigGroup(config, QStringLiteral("VideoWall")).writeEntry("Volume", 0);
+    config->sync();
+
+    mWork = new QTemporaryDir;
+    QVERIFY(mWork->isValid());
+    for (const QString &folder : {QStringLiteral("src/sub"), QStringLiteral("dst"), QStringLiteral("other")})
+        QVERIFY(QDir().mkpath(path(folder)));
+    for (const QString &name : {QStringLiteral("a.mp4"), QStringLiteral("c.mp4")})
+        QVERIFY(QFile::copy(mVideo, path(QStringLiteral("src/") + name)));
+    QVERIFY(QFile::copy(mOtherVideo, path(QStringLiteral("src/b.mp4"))));
+    QFile notes(path(QStringLiteral("src/notes.txt")));
+    QVERIFY(notes.open(QIODevice::WriteOnly));
+    notes.write("not a video\n");
+    notes.close();
+
+    mWindow = new MainWindow;
+    mWindow->resize(1500, 900);
+    mWindow->setInitialUrl(url(QStringLiteral("src")));
+    mWindow->show();
+    QVERIFY(QTest::qWaitForWindowExposed(mWindow));
+    mWindow->activateWindow();
+    QVERIFY(QTest::qWaitForWindowActive(mWindow));
+}
+
+void SortModeTest::cleanup()
+{
+    delete mWindow;
+    mWindow = nullptr;
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    delete mWork;
+    mWork = nullptr;
+}
+
+QString SortModeTest::path(const QString &relative) const
+{
+    return mWork->filePath(relative);
+}
+
+QUrl SortModeTest::url(const QString &relative) const
+{
+    return QUrl::fromLocalFile(path(relative));
+}
+
+SortPage *SortModeTest::page() const
+{
+    return mWindow->findChild<SortPage *>();
+}
+
+SortPane *SortModeTest::pane(int number) const
+{
+    return page()->panes().value(number - 1);
+}
+
+QModelIndex SortModeTest::indexOf(SortPane *pane, const QString &name) const
+{
+    QAbstractItemModel *model = pane->view()->model();
+    for (int row = 0; row < model->rowCount(); ++row) {
+        const QModelIndex index = model->index(row, 0);
+        if (index.data(Qt::DisplayRole).toString() == name)
+            return index;
+    }
+    return {};
+}
+
+bool SortModeTest::listed(SortPane *pane, const QString &name) const
+{
+    return indexOf(pane, name).isValid();
+}
+
+void SortModeTest::waitListed(SortPane *pane, const QString &name)
+{
+    QTRY_VERIFY2_WITH_TIMEOUT(listed(pane, name), qPrintable(name + QStringLiteral(" not listed in ") + pane->url().toLocalFile()), 10000);
+}
+
+void SortModeTest::clickItem(SortPane *pane, const QString &name)
+{
+    waitListed(pane, name);
+    const QRect rect = pane->view()->visualRect(indexOf(pane, name));
+    QTest::mouseClick(pane->view()->viewport(), Qt::LeftButton, Qt::NoModifier, rect.center());
+}
+
+void SortModeTest::makeCurrent(SortPane *pane, const QString &name)
+{
+    clickItem(pane, name);
+    pane->view()->setFocus();
+    QTRY_VERIFY(pane->view()->hasFocus());
+    QTRY_COMPARE(pane->currentItem().name(), name);
+}
+
+void SortModeTest::press(int key, Qt::KeyboardModifiers modifiers)
+{
+    QWidget *target = QApplication::focusWidget();
+    QVERIFY(target);
+    QTest::keyClick(target, Qt::Key(key), modifiers);
+}
+
+void SortModeTest::openSort(const QList<QUrl> &folders)
+{
+    mWindow->showSortMode(folders);
+    QVERIFY(page()->isVisible());
+    for (int i = 0; i < folders.size(); ++i)
+        QTRY_VERIFY(pane(i + 1)->url().matches(folders[i], QUrl::StripTrailingSlash));
+}
+
+void SortModeTest::entersBesideTheBrowsedFolder()
+{
+    // The browser is in src; Sort mode opens it with its parent beside it.
+    mWindow->actionCollection()->action(QStringLiteral("browse"))->trigger();
+    mWindow->actionCollection()->action(QStringLiteral("sorter"))->trigger();
+    QVERIFY(page()->isVisible());
+    QCOMPARE(page()->paneCount(), 2);
+    QTRY_VERIFY(pane(1)->url().matches(url(QStringLiteral("src")), QUrl::StripTrailingSlash));
+    QVERIFY(pane(2)->url().matches(QUrl::fromLocalFile(mWork->path()), QUrl::StripTrailingSlash));
+    waitListed(pane(1), QStringLiteral("a.mp4"));
+    waitListed(pane(1), QStringLiteral("sub"));
+    waitListed(pane(2), QStringLiteral("dst"));
+    // Folders come first, then files in name order.
+    QCOMPARE(indexOf(pane(1), QStringLiteral("sub")).row(), 0);
+    QVERIFY(indexOf(pane(1), QStringLiteral("a.mp4")).row() < indexOf(pane(1), QStringLiteral("b.mp4")).row());
+    // The list has the keyboard, and nothing plays until a file is picked.
+    QTRY_VERIFY(pane(1)->view()->hasFocus());
+    QVERIFY(pane(1)->player()->source().isEmpty());
+    QVERIFY(pane(2)->player()->source().isEmpty());
+}
+
+void SortModeTest::browserFileCommandsAreOffInSortMode()
+{
+    auto action = [this](const char *name) {
+        return mWindow->actionCollection()->action(QString::fromLatin1(name));
+    };
+    mWindow->actionCollection()->action(QStringLiteral("browse"))->trigger();
+    QTRY_VERIFY(action("file_create_folder")->isEnabled());
+    openSort({url(QStringLiteral("src")), url(QStringLiteral("dst"))});
+    for (const char *name : {"file_create_folder", "file_trash", "file_rename", "file_move_to", "edit_paste", "go_first", "go_next", "rotate_left"})
+        QVERIFY2(!action(name) || !action(name)->isEnabled(), name);
+    // Back in Browse they are as their owners left them.
+    mWindow->actionCollection()->action(QStringLiteral("browse"))->trigger();
+    QTRY_VERIFY(action("file_create_folder")->isEnabled());
+    QVERIFY(!action("file_trash")->isEnabled());
+}
+
+void SortModeTest::clickPlaysInThatPaneAndItTakesTheSound()
+{
+    openSort({url(QStringLiteral("src")), url(QStringLiteral("src"))});
+    clickItem(pane(1), QStringLiteral("a.mp4"));
+    QTRY_COMPARE(pane(1)->player()->source(), url(QStringLiteral("src/a.mp4")));
+    QTRY_VERIFY_WITH_TIMEOUT(pane(1)->player()->player()->position() > 200, 10000);
+    QVERIFY(pane(2)->player()->source().isEmpty());
+    QVERIFY(pane(1)->player()->isAudible());
+
+    clickItem(pane(2), QStringLiteral("b.mp4"));
+    QTRY_COMPARE(pane(2)->player()->source(), url(QStringLiteral("src/b.mp4")));
+    QTRY_VERIFY_WITH_TIMEOUT(pane(2)->player()->player()->position() > 200, 10000);
+    // Both play; only the pane worked in is heard.
+    QCOMPARE(pane(1)->player()->player()->playbackState(), QMediaPlayer::PlayingState);
+    QVERIFY(pane(2)->player()->isAudible());
+    QVERIFY(!pane(1)->player()->isAudible());
+    QVERIFY(pane(1)->player()->audioOutput()->isMuted());
+    QVERIFY(!pane(2)->player()->audioOutput()->isMuted());
+
+    // Clicking a folder shows it without playing anything there.
+    clickItem(pane(1), QStringLiteral("sub"));
+    QTRY_VERIFY(pane(1)->player()->source().isEmpty());
+    QCOMPARE(pane(1)->player()->item().name(), QStringLiteral("sub"));
+}
+
+void SortModeTest::arrowKeysPlayTheFileTheyRestOn()
+{
+    openSort({url(QStringLiteral("src")), url(QStringLiteral("dst"))});
+    makeCurrent(pane(1), QStringLiteral("a.mp4"));
+    QTRY_COMPARE(pane(1)->player()->source(), url(QStringLiteral("src/a.mp4")));
+    QSignalSpy sources(pane(1)->player()->player(), &QMediaPlayer::sourceChanged);
+    // b.mp4, c.mp4, then notes.txt, quickly: only the last one is shown.
+    press(Qt::Key_Down);
+    press(Qt::Key_Down);
+    QTRY_COMPARE(pane(1)->player()->item().name(), QStringLiteral("c.mp4"));
+    QTRY_COMPARE(pane(1)->player()->source(), url(QStringLiteral("src/c.mp4")));
+    // b.mp4 was passed over without being opened.
+    for (const auto &arguments : std::as_const(sources))
+        QVERIFY(arguments.at(0).toUrl() != url(QStringLiteral("src/b.mp4")));
+    press(Qt::Key_Down);
+    QTRY_COMPARE(pane(1)->player()->item().name(), QStringLiteral("notes.txt"));
+    QVERIFY(pane(1)->player()->source().isEmpty());
+    // Space and the arrows drive the player of a video.
+    press(Qt::Key_Up);
+    QTRY_COMPARE(pane(1)->player()->source(), url(QStringLiteral("src/c.mp4")));
+    QTRY_VERIFY_WITH_TIMEOUT(pane(1)->player()->isPlaying(), 10000);
+    press(Qt::Key_Space);
+    QTRY_COMPARE(pane(1)->player()->player()->playbackState(), QMediaPlayer::PausedState);
+    const qint64 before = pane(1)->player()->player()->position();
+    press(Qt::Key_Right);
+    QTRY_VERIFY(pane(1)->player()->player()->position() >= before + 4000);
+    press(Qt::Key_Space);
+    QTRY_COMPARE(pane(1)->player()->player()->playbackState(), QMediaPlayer::PlayingState);
+}
+
+void SortModeTest::altDigitMovesSelectionAndNextFilePlays()
+{
+    openSort({url(QStringLiteral("src")), url(QStringLiteral("dst"))});
+    makeCurrent(pane(1), QStringLiteral("a.mp4"));
+    QTRY_COMPARE(pane(1)->player()->source(), url(QStringLiteral("src/a.mp4")));
+    press(Qt::Key_2, Qt::AltModifier);
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(path(QStringLiteral("dst/a.mp4"))), 10000);
+    QVERIFY(!QFileInfo::exists(path(QStringLiteral("src/a.mp4"))));
+    // The next file is current and plays at once; the moved one is gone
+    // from the list and shows up in pane 2.
+    QTRY_COMPARE(pane(1)->currentItem().name(), QStringLiteral("b.mp4"));
+    QTRY_COMPARE(pane(1)->player()->source(), url(QStringLiteral("src/b.mp4")));
+    QTRY_VERIFY(!listed(pane(1), QStringLiteral("a.mp4")));
+    waitListed(pane(2), QStringLiteral("a.mp4"));
+    QTRY_VERIFY(page()->statusText().contains(QStringLiteral("Moved a.mp4 to dst")));
+    // Several at once, keeping their order.
+    pane(1)->view()->selectAll();
+    pane(1)->view()->selectionModel()->select(indexOf(pane(1), QStringLiteral("sub")), QItemSelectionModel::Deselect | QItemSelectionModel::Rows);
+    press(Qt::Key_2, Qt::AltModifier);
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(path(QStringLiteral("dst/notes.txt"))), 10000);
+    for (const QString &name : {QStringLiteral("b.mp4"), QStringLiteral("c.mp4")})
+        QTRY_VERIFY(QFileInfo::exists(path(QStringLiteral("dst/") + name)));
+    QVERIFY(QFileInfo(path(QStringLiteral("src/sub"))).isDir());
+}
+
+void SortModeTest::undoBringsMovedFileBackAndSelectsIt()
+{
+    openSort({url(QStringLiteral("src")), url(QStringLiteral("dst"))});
+    makeCurrent(pane(1), QStringLiteral("b.mp4"));
+    press(Qt::Key_2, Qt::AltModifier);
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(path(QStringLiteral("dst/b.mp4"))), 10000);
+    QTRY_VERIFY(page()->operations()->canUndo());
+    QTRY_COMPARE(pane(1)->currentItem().name(), QStringLiteral("c.mp4"));
+    press(Qt::Key_Z, Qt::ControlModifier);
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(path(QStringLiteral("src/b.mp4"))), 10000);
+    QVERIFY(!QFileInfo::exists(path(QStringLiteral("dst/b.mp4"))));
+    // Back in its list, selected and playing.
+    QTRY_COMPARE(pane(1)->currentItem().name(), QStringLiteral("b.mp4"));
+    QTRY_COMPARE(pane(1)->player()->source(), url(QStringLiteral("src/b.mp4")));
+    // Redo moves it again.
+    QTRY_VERIFY(page()->operations()->canRedo());
+    press(Qt::Key_Z, Qt::ControlModifier | Qt::ShiftModifier);
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(path(QStringLiteral("dst/b.mp4"))), 10000);
+    QVERIFY(!QFileInfo::exists(path(QStringLiteral("src/b.mp4"))));
+}
+
+void SortModeTest::controlAltDigitCopies()
+{
+    openSort({url(QStringLiteral("src")), url(QStringLiteral("dst"))});
+    makeCurrent(pane(1), QStringLiteral("c.mp4"));
+    press(Qt::Key_2, Qt::ControlModifier | Qt::AltModifier);
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(path(QStringLiteral("dst/c.mp4"))), 10000);
+    QVERIFY(QFileInfo::exists(path(QStringLiteral("src/c.mp4"))));
+    QCOMPARE(QFileInfo(path(QStringLiteral("dst/c.mp4"))).size(), QFileInfo(path(QStringLiteral("src/c.mp4"))).size());
+    // A copy leaves the current file where it is.
+    QCOMPARE(pane(1)->currentItem().name(), QStringLiteral("c.mp4"));
+}
+
+void SortModeTest::trashAndUndo()
+{
+    openSort({url(QStringLiteral("src")), url(QStringLiteral("dst"))});
+    makeCurrent(pane(1), QStringLiteral("a.mp4"));
+    QTRY_COMPARE(pane(1)->player()->source(), url(QStringLiteral("src/a.mp4")));
+    press(Qt::Key_Delete);
+    QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(path(QStringLiteral("src/a.mp4"))), 10000);
+    QTRY_COMPARE(pane(1)->currentItem().name(), QStringLiteral("b.mp4"));
+    QTRY_VERIFY(page()->statusText().contains(QStringLiteral("trash")));
+    QTRY_VERIFY(page()->operations()->canUndo());
+    QVERIFY(page()->operations()->undoText().contains(QStringLiteral("Trash"), Qt::CaseInsensitive));
+    press(Qt::Key_Z, Qt::ControlModifier);
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(path(QStringLiteral("src/a.mp4"))), 10000);
+    QTRY_COMPARE(pane(1)->currentItem().name(), QStringLiteral("a.mp4"));
+}
+
+void SortModeTest::renameInPlaceKeepsPlayingPosition()
+{
+    openSort({url(QStringLiteral("src")), url(QStringLiteral("dst"))});
+    makeCurrent(pane(1), QStringLiteral("a.mp4"));
+    QTRY_VERIFY_WITH_TIMEOUT(pane(1)->player()->player()->position() > 1500, 10000);
+    press(Qt::Key_F2);
+    QLineEdit *editor = nullptr;
+    QTRY_VERIFY((editor = pane(1)->view()->viewport()->findChild<QLineEdit *>()) && editor->isVisible());
+    // The name is selected without its extension.
+    QTRY_COMPARE(editor->selectedText(), QStringLiteral("a"));
+    QTest::keyClicks(editor, QStringLiteral("renamed"));
+    QCOMPARE(editor->text(), QStringLiteral("renamed.mp4"));
+    QTest::keyClick(editor, Qt::Key_Return);
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(path(QStringLiteral("src/renamed.mp4"))), 10000);
+    QVERIFY(!QFileInfo::exists(path(QStringLiteral("src/a.mp4"))));
+    // The renamed file is current and continues where it was.
+    QTRY_COMPARE(pane(1)->currentItem().name(), QStringLiteral("renamed.mp4"));
+    QTRY_COMPARE(pane(1)->player()->source(), url(QStringLiteral("src/renamed.mp4")));
+    QTRY_VERIFY_WITH_TIMEOUT(pane(1)->player()->player()->position() > 1300, 10000);
+    // Undo gives the old name back.
+    QTRY_VERIFY(pane(1)->view()->hasFocus());
+    QTRY_VERIFY2(page()->operations()->canUndo(), qPrintable(page()->operations()->undoText() + QLatin1Char('|') + page()->statusText()));
+    press(Qt::Key_Z, Qt::ControlModifier);
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(path(QStringLiteral("src/a.mp4"))), 10000);
+    QVERIFY(!QFileInfo::exists(path(QStringLiteral("src/renamed.mp4"))));
+    QTRY_COMPARE(pane(1)->currentItem().name(), QStringLiteral("a.mp4"));
+}
+
+void SortModeTest::renameRefusesTakenNameAndEscapeStaysInSortMode()
+{
+    openSort({url(QStringLiteral("src")), url(QStringLiteral("dst"))});
+    makeCurrent(pane(1), QStringLiteral("a.mp4"));
+    press(Qt::Key_F2);
+    QLineEdit *editor = nullptr;
+    QTRY_VERIFY((editor = pane(1)->view()->viewport()->findChild<QLineEdit *>()) && editor->isVisible());
+    editor->setText(QStringLiteral("b.mp4"));
+    QTest::keyClick(editor, Qt::Key_Return);
+    QTest::qWait(200);
+    // Still editing; nothing renamed or overwritten.
+    QVERIFY(editor->isVisible());
+    QVERIFY(QFileInfo::exists(path(QStringLiteral("src/a.mp4"))));
+    QCOMPARE(QFileInfo(path(QStringLiteral("src/b.mp4"))).size(), QFileInfo(mOtherVideo).size());
+    press(Qt::Key_Escape);
+    QTRY_VERIFY(!pane(1)->view()->viewport()->findChild<QLineEdit *>() || !pane(1)->view()->viewport()->findChild<QLineEdit *>()->isVisible());
+    QTest::qWait(100);
+    QVERIFY(page()->isVisible());
+    QVERIFY(mWindow->actionCollection()->action(QStringLiteral("sorter"))->isChecked());
+    QVERIFY(QFileInfo::exists(path(QStringLiteral("src/a.mp4"))));
+}
+
+void SortModeTest::folderCannotMoveIntoItself()
+{
+    openSort({url(QStringLiteral("src")), url(QStringLiteral("src/sub"))});
+    makeCurrent(pane(1), QStringLiteral("sub"));
+    press(Qt::Key_2, Qt::AltModifier);
+    QTRY_VERIFY(page()->statusText().contains(QStringLiteral("inside itself")));
+    QTest::qWait(200);
+    QVERIFY(QFileInfo(path(QStringLiteral("src/sub"))).isDir());
+    QVERIFY(!page()->operations()->runningCount());
+}
+
+void SortModeTest::sameFolderIsNotAMove()
+{
+    openSort({url(QStringLiteral("src")), url(QStringLiteral("src"))});
+    makeCurrent(pane(1), QStringLiteral("a.mp4"));
+    press(Qt::Key_2, Qt::AltModifier);
+    QTRY_VERIFY(page()->statusText().contains(QStringLiteral("same folder")));
+    QVERIFY(QFileInfo::exists(path(QStringLiteral("src/a.mp4"))));
+    // Neither is the pane that already holds the file.
+    press(Qt::Key_1, Qt::AltModifier);
+    QTRY_VERIFY(page()->statusText().contains(QStringLiteral("same folder")));
+    QCOMPARE(pane(1)->currentItem().name(), QStringLiteral("a.mp4"));
+}
+
+void SortModeTest::conflictAsksAndSkipKeepsBoth()
+{
+    QFile taken(path(QStringLiteral("dst/a.mp4")));
+    QVERIFY(taken.open(QIODevice::WriteOnly));
+    taken.write("already here\n");
+    taken.close();
+    openSort({url(QStringLiteral("src")), url(QStringLiteral("dst"))});
+    makeCurrent(pane(1), QStringLiteral("a.mp4"));
+    pane(1)->view()->selectionModel()->select(indexOf(pane(1), QStringLiteral("b.mp4")), QItemSelectionModel::Select | QItemSelectionModel::Rows);
+    press(Qt::Key_2, Qt::AltModifier);
+    // KIO asks what to do with the name that is taken.
+    QDialog *question = nullptr;
+    QTRY_VERIFY_WITH_TIMEOUT(
+        [&question] {
+            for (QWidget *widget : QApplication::topLevelWidgets())
+                if (auto dialog = qobject_cast<QDialog *>(widget); dialog && dialog->isVisible() && dialog->inherits("KIO::RenameDialog"))
+                    question = dialog;
+            return question != nullptr;
+        }(),
+        10000);
+    QPushButton *skip = nullptr;
+    for (QPushButton *button : question->findChildren<QPushButton *>())
+        if (button->text().remove(QLatin1Char('&')) == QStringLiteral("Skip"))
+            skip = button;
+    QVERIFY(skip);
+    skip->click();
+    QTRY_COMPARE_WITH_TIMEOUT(page()->operations()->runningCount(), 0, 10000);
+    // The other file moved; the one in the way stayed, and so did the one there.
+    QVERIFY(QFileInfo::exists(path(QStringLiteral("dst/b.mp4"))));
+    QVERIFY(QFileInfo::exists(path(QStringLiteral("src/a.mp4"))));
+    QCOMPARE(QFileInfo(path(QStringLiteral("dst/a.mp4"))).size(), qint64(13));
+    QTRY_VERIFY(page()->statusText().contains(QStringLiteral("1 skipped")));
+    QTRY_VERIFY(listed(pane(1), QStringLiteral("a.mp4")));
+    // Not busy any more: it can be moved elsewhere.
+    QVERIFY(!page()->operations()->isBusy(url(QStringLiteral("src/a.mp4"))));
+}
+
+void SortModeTest::paneFollowsItsMovedFolder()
+{
+    openSort({QUrl::fromLocalFile(mWork->path()), url(QStringLiteral("src/sub")), url(QStringLiteral("dst"))});
+    QCOMPARE(page()->paneCount(), 3);
+    makeCurrent(pane(1), QStringLiteral("src"));
+    press(Qt::Key_3, Qt::AltModifier);
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(path(QStringLiteral("dst/src/sub"))).isDir(), 10000);
+    QTRY_VERIFY(pane(2)->url().matches(url(QStringLiteral("dst/src/sub")), QUrl::StripTrailingSlash));
+}
+
+void SortModeTest::sameFolderInTwoPanesListsEachFileOnce()
+{
+    // Two panes and the browser list src at the same moment.
+    openSort({url(QStringLiteral("src")), url(QStringLiteral("src")), url(QStringLiteral("dst"))});
+    const auto names = [this](int number) {
+        QStringList result;
+        QAbstractItemModel *model = pane(number)->view()->model();
+        for (int row = 0; row < model->rowCount(); ++row)
+            result << model->index(row, 0).data(Qt::DisplayRole).toString();
+        return result;
+    };
+    const QStringList expected{QStringLiteral("sub"), QStringLiteral("a.mp4"), QStringLiteral("b.mp4"), QStringLiteral("c.mp4"), QStringLiteral("notes.txt")};
+    QTRY_COMPARE(names(1), expected);
+    QTRY_COMPARE(names(2), expected);
+    makeCurrent(pane(1), QStringLiteral("a.mp4"));
+    press(Qt::Key_3, Qt::AltModifier);
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(path(QStringLiteral("dst/a.mp4"))), 10000);
+    const QStringList left{QStringLiteral("sub"), QStringLiteral("b.mp4"), QStringLiteral("c.mp4"), QStringLiteral("notes.txt")};
+    QTRY_COMPARE(names(1), left);
+    QTRY_COMPARE(names(2), left);
+    QTest::qWait(300);
+    QCOMPARE(names(1), left);
+}
+
+void SortModeTest::wallFollowsMovedFile()
+{
+    mWindow->showVideoWall({url(QStringLiteral("src/a.mp4"))});
+    auto wall = mWindow->findChild<VideoWallPage *>();
+    QTRY_COMPARE(wall->paneCount(), 1);
+    openSort({url(QStringLiteral("src")), url(QStringLiteral("dst"))});
+    makeCurrent(pane(1), QStringLiteral("a.mp4"));
+    press(Qt::Key_2, Qt::AltModifier);
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(path(QStringLiteral("dst/a.mp4"))), 10000);
+    QTRY_COMPARE(wall->panes().first()->url(), url(QStringLiteral("dst/a.mp4")));
+    QCOMPARE(wall->panes().first()->playlist(), QList<QUrl>{url(QStringLiteral("dst/a.mp4"))});
+    QTRY_VERIFY(page()->operations()->canUndo());
+    press(Qt::Key_Z, Qt::ControlModifier);
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(path(QStringLiteral("src/a.mp4"))), 10000);
+    QTRY_COMPARE(wall->panes().first()->url(), url(QStringLiteral("src/a.mp4")));
+}
+
+void SortModeTest::shiftDropMovesWithoutAsking()
+{
+    openSort({url(QStringLiteral("src")), url(QStringLiteral("dst"))});
+    waitListed(pane(1), QStringLiteral("c.mp4"));
+    QMimeData data;
+    KUrlMimeData::setUrls({url(QStringLiteral("src/c.mp4"))}, {url(QStringLiteral("src/c.mp4"))}, &data);
+    QWidget *target = pane(2)->view()->viewport();
+    const QPointF point(target->width() / 2.0, target->height() - 10.0);
+    QDragEnterEvent enter(point.toPoint(), Qt::CopyAction | Qt::MoveAction, &data, Qt::LeftButton, Qt::ShiftModifier);
+    QApplication::sendEvent(target, &enter);
+    QVERIFY(enter.isAccepted());
+    QDropEvent drop(point, Qt::CopyAction | Qt::MoveAction, &data, Qt::LeftButton, Qt::ShiftModifier);
+    drop.setDropAction(Qt::MoveAction);
+    QApplication::sendEvent(target, &drop);
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(path(QStringLiteral("dst/c.mp4"))), 10000);
+    QTRY_VERIFY(!QFileInfo::exists(path(QStringLiteral("src/c.mp4"))));
+    // Dropped files are selected where they landed.
+    QTRY_COMPARE(pane(2)->currentItem().name(), QStringLiteral("c.mp4"));
+}
+
+void SortModeTest::newFolderIsSelected()
+{
+    openSort({url(QStringLiteral("dst")), url(QStringLiteral("src"))});
+    pane(1)->view()->setFocus();
+    QTRY_VERIFY(pane(1)->view()->hasFocus());
+    press(Qt::Key_F10);
+    QDialog *dialog = nullptr;
+    QTRY_VERIFY_WITH_TIMEOUT(
+        [&dialog] {
+            for (QWidget *widget : QApplication::topLevelWidgets())
+                if (auto candidate = qobject_cast<QDialog *>(widget); candidate && candidate->isVisible() && candidate->findChild<QLineEdit *>())
+                    dialog = candidate;
+            return dialog != nullptr;
+        }(),
+        10000);
+    auto name = dialog->findChild<QLineEdit *>();
+    name->setText(QStringLiteral("Keepers"));
+    QTest::keyClick(name, Qt::Key_Return);
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo(path(QStringLiteral("dst/Keepers"))).isDir(), 10000);
+    QTRY_COMPARE(pane(1)->currentItem().name(), QStringLiteral("Keepers"));
+}
+
+void SortModeTest::listKeysBeatWindowShortcuts()
+{
+    openSort({url(QStringLiteral("src")), url(QStringLiteral("dst"))});
+    makeCurrent(pane(1), QStringLiteral("b.mp4"));
+    // Home and End are the hidden browser's First and Last elsewhere.
+    press(Qt::Key_End);
+    QTRY_COMPARE(pane(1)->currentItem().name(), QStringLiteral("notes.txt"));
+    press(Qt::Key_Home);
+    QTRY_COMPARE(pane(1)->currentItem().name(), QStringLiteral("sub"));
+    // Type-ahead finds a file by its name.
+    QTest::keyClicks(pane(1)->view(), QStringLiteral("c"));
+    QTRY_COMPARE(pane(1)->currentItem().name(), QStringLiteral("c.mp4"));
+    // Tab and Ctrl+digit move between panes.
+    press(Qt::Key_Tab);
+    QTRY_VERIFY(pane(2)->view()->hasFocus());
+    QCOMPARE(page()->activePane(), pane(2));
+    press(Qt::Key_1, Qt::ControlModifier);
+    QTRY_VERIFY(pane(1)->view()->hasFocus());
+    // Ctrl+F reaches this pane's filter; Escape there clears it and comes back.
+    press(Qt::Key_F, Qt::ControlModifier);
+    QTRY_VERIFY(pane(1)->filterField()->hasFocus());
+    QTest::keyClicks(pane(1)->filterField(), QStringLiteral("b."));
+    QTRY_VERIFY(!listed(pane(1), QStringLiteral("a.mp4")));
+    QVERIFY(listed(pane(1), QStringLiteral("b.mp4")));
+    QVERIFY(listed(pane(1), QStringLiteral("sub")));
+    press(Qt::Key_Escape);
+    QTRY_VERIFY(listed(pane(1), QStringLiteral("a.mp4")));
+    press(Qt::Key_Escape);
+    QTRY_VERIFY(pane(1)->view()->hasFocus());
+    QVERIFY(page()->isVisible());
+}
+
+void SortModeTest::escapeTwiceReturnsToBrowse()
+{
+    openSort({url(QStringLiteral("src")), url(QStringLiteral("dst"))});
+    makeCurrent(pane(1), QStringLiteral("a.mp4"));
+    press(Qt::Key_Escape);
+    QTest::qWait(100);
+    QVERIFY(page()->isVisible());
+    QVERIFY(page()->statusText().contains(QStringLiteral("Esc again")));
+    press(Qt::Key_Escape);
+    QTRY_VERIFY(mWindow->actionCollection()->action(QStringLiteral("browse"))->isChecked());
+    QTRY_VERIFY(!page()->isVisible());
+}
+
+void SortModeTest::leavingStopsPlayersAndSpaceResumes()
+{
+    openSort({url(QStringLiteral("src")), url(QStringLiteral("dst"))});
+    makeCurrent(pane(1), QStringLiteral("a.mp4"));
+    QTRY_VERIFY_WITH_TIMEOUT(pane(1)->player()->player()->position() > 1000, 10000);
+    mWindow->actionCollection()->action(QStringLiteral("browse"))->trigger();
+    QTRY_VERIFY(pane(1)->player()->source().isEmpty());
+    mWindow->actionCollection()->action(QStringLiteral("sorter"))->trigger();
+    QTRY_VERIFY(pane(1)->view()->hasFocus());
+    QCOMPARE(pane(1)->player()->item().name(), QStringLiteral("a.mp4"));
+    QVERIFY(pane(1)->player()->source().isEmpty());
+    press(Qt::Key_Space);
+    QTRY_COMPARE(pane(1)->player()->source(), url(QStringLiteral("src/a.mp4")));
+    QTRY_VERIFY_WITH_TIMEOUT(pane(1)->player()->player()->position() > 900, 10000);
+}
+
+void SortModeTest::paneCountAndFoldersPersist()
+{
+    openSort({url(QStringLiteral("src")), url(QStringLiteral("dst")), url(QStringLiteral("other"))});
+    QCOMPARE(page()->paneCount(), 3);
+    page()->setMuted(true);
+    mWindow->actionCollection()->action(QStringLiteral("browse"))->trigger();
+    delete mWindow;
+    mWindow = new MainWindow;
+    mWindow->resize(1500, 900);
+    mWindow->setInitialUrl(url(QStringLiteral("src")));
+    mWindow->show();
+    QVERIFY(QTest::qWaitForWindowExposed(mWindow));
+    mWindow->actionCollection()->action(QStringLiteral("sorter"))->trigger();
+    QCOMPARE(page()->paneCount(), 3);
+    QTRY_VERIFY(pane(2)->url().matches(url(QStringLiteral("dst")), QUrl::StripTrailingSlash));
+    QVERIFY(pane(3)->url().matches(url(QStringLiteral("other")), QUrl::StripTrailingSlash));
+    QVERIFY(page()->isMuted());
+    // Fewer panes, then more: the third comes back where it was.
+    page()->setPaneCount(2);
+    QCOMPARE(page()->paneCount(), 2);
+    page()->setPaneCount(3);
+    QTRY_VERIFY(pane(3)->url().matches(url(QStringLiteral("other")), QUrl::StripTrailingSlash));
+}
+
+void SortModeTest::sortShortcutsAreUnambiguous()
+{
+    openSort({url(QStringLiteral("src")), url(QStringLiteral("dst"))});
+    QHash<QKeySequence, QString> owners;
+    QStringList clashes;
+    const auto actions = mWindow->actionCollection()->actions();
+    for (QAction *action : actions) {
+        if (!action->isEnabled())
+            continue;
+        for (const QKeySequence &key : action->shortcuts()) {
+            if (key.isEmpty())
+                continue;
+            if (owners.contains(key))
+                clashes << key.toString() + QStringLiteral(": ") + owners.value(key) + QStringLiteral(" / ") + action->objectName();
+            else
+                owners.insert(key, action->objectName());
+        }
+    }
+    QVERIFY2(clashes.isEmpty(), qPrintable(clashes.join(QStringLiteral("; "))));
+    // The mode's own key comes back to it from the wall.
+    QAction *sorter = mWindow->actionCollection()->action(QStringLiteral("sorter"));
+    QVERIFY(!sorter->shortcut().isEmpty());
+    mWindow->actionCollection()->action(QStringLiteral("video_wall"))->trigger();
+    QTRY_VERIFY(!page()->isVisible());
+    const QKeyCombination combination = sorter->shortcut()[0];
+    QTest::keyClick(mWindow, combination.key(), combination.keyboardModifiers());
+    QTRY_VERIFY(page()->isVisible());
+}
+
+// Screenshots of a realistic sorting session, for looking at rather than
+// checking: only when GHAWREN_TEST_SCREENSHOTS names a folder.
+void SortModeTest::renderedForReview()
+{
+    const QString screenshots = qEnvironmentVariable("GHAWREN_TEST_SCREENSHOTS");
+    if (screenshots.isEmpty())
+        QSKIP("GHAWREN_TEST_SCREENSHOTS is not set");
+    QVERIFY(QDir().mkpath(screenshots));
+    const QString ffmpeg = QStandardPaths::findExecutable(QStringLiteral("ffmpeg"));
+    for (const QString &folder : {QStringLiteral("Inbox"), QStringLiteral("Keep/Concerts"), QStringLiteral("Maybe")})
+        QVERIFY(QDir().mkpath(path(folder)));
+    const QList<std::pair<QString, QString>> clips{{QStringLiteral("Inbox/beach-sunset.mp4"), QStringLiteral("gradients=size=320x180:speed=0.05:rate=15")},
+                                                   {QStringLiteral("Inbox/city-timelapse.mp4"), QStringLiteral("cellauto=size=320x180:rate=15")},
+                                                   {QStringLiteral("Inbox/concert-2024-front-row.mp4"), QStringLiteral("mandelbrot=size=320x180:rate=15")},
+                                                   {QStringLiteral("Inbox/drone-flight.mp4"), QStringLiteral("testsrc2=size=320x180:rate=15")},
+                                                   {QStringLiteral("Inbox/screen-recording.mp4"), QStringLiteral("smptebars=size=320x180:rate=15")},
+                                                   {QStringLiteral("Keep/birthday-candles.mp4"), QStringLiteral("life=size=320x180:rate=15:mold=10")}};
+    for (const auto &[name, source] : clips)
+        QVERIFY2(encode(ffmpeg, source, path(name)), qPrintable(name));
+    QImage receipt(64, 48, QImage::Format_RGB32);
+    receipt.fill(QColor(230, 225, 210));
+    QVERIFY(receipt.save(path(QStringLiteral("Inbox/receipt.png"))));
+    openSort({url(QStringLiteral("Inbox")), url(QStringLiteral("Keep")), url(QStringLiteral("Maybe"))});
+    page()->setKeyHintsVisible(true);
+    clickItem(pane(2), QStringLiteral("birthday-candles.mp4"));
+    makeCurrent(pane(1), QStringLiteral("concert-2024-front-row.mp4"));
+    QTRY_VERIFY_WITH_TIMEOUT(pane(1)->player()->player()->position() > 1500, 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(pane(2)->player()->player()->position() > 1500, 10000);
+    // One move done, so the header shows what Undo would take back.
+    makeCurrent(pane(1), QStringLiteral("beach-sunset.mp4"));
+    press(Qt::Key_3, Qt::AltModifier);
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(path(QStringLiteral("Maybe/beach-sunset.mp4"))), 10000);
+    QTRY_COMPARE(pane(1)->currentItem().name(), QStringLiteral("city-timelapse.mp4"));
+    makeCurrent(pane(1), QStringLiteral("concert-2024-front-row.mp4"));
+    QTRY_VERIFY_WITH_TIMEOUT(pane(1)->player()->player()->position() > 1500, 10000);
+    QTest::qWait(1500);
+    QVERIFY(mWindow->screen()->grabWindow(mWindow->winId()).save(screenshots + QStringLiteral("/sort-mode.png")));
+
+    // The menu of a file, over the playing panes.
+    const QRect row = pane(1)->view()->visualRect(indexOf(pane(1), QStringLiteral("concert-2024-front-row.mp4")));
+    QTimer::singleShot(800, this, [this, screenshots] {
+        QVERIFY(mWindow->screen()->grabWindow(0).save(screenshots + QStringLiteral("/sort-mode-menu.png")));
+        if (QWidget *menu = QApplication::activePopupWidget())
+            menu->close();
+    });
+    QMetaObject::invokeMethod(
+        pane(1),
+        [this, row] {
+            Q_EMIT pane(1)->contextMenuRequested(pane(1)->view()->viewport()->mapToGlobal(row.center()));
+        },
+        Qt::QueuedConnection);
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(screenshots + QStringLiteral("/sort-mode-menu.png")), 10000);
+}
+
+QTEST_MAIN(SortModeTest)
+
+#include "sortmodetest.moc"

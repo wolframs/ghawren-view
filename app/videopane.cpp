@@ -494,6 +494,26 @@ void VideoPane::setPlaylist(const QList<QUrl> &urls, int index)
     loadTrack(mCurrentIndex);
     Q_EMIT playlistChanged();
 }
+bool VideoPane::relocate(const std::function<QUrl(const QUrl &)> &where)
+{
+    bool changed = false;
+    for (QUrl &entry : mPlaylist) {
+        const QUrl moved = where(entry);
+        if (moved != entry) {
+            entry = moved;
+            changed = true;
+        }
+    }
+    const QUrl current = where(mUrl);
+    if (!changed && current == mUrl)
+        return false;
+    // The player has the file open already; only the name changes.
+    mUrl = current;
+    updateTitle();
+    updateState();
+    Q_EMIT playlistChanged();
+    return true;
+}
 void VideoPane::appendUrls(const QList<QUrl> &urls)
 {
     insertUrls(mPlaylist.size(), urls);

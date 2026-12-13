@@ -1,5 +1,15 @@
 # Ghawren View changelog
 
+## 2026-12-13 — Sort mode: folders side by side, a player in each
+
+- New **Sort** mode (`Ctrl+Shift+O`, `--sort DIR…`, or the launcher's *Sort Folders*): two to four folders side by side, each with back / forward / up, an editable path bar, a name filter, file sizes and dates, the free space on its disk, and a player under the list.
+- Clicking a file plays it in its pane, on a loop; the arrow keys play the file they rest on without opening every one on the way. Images show as pictures. The pane you work in has the sound; the others keep playing quietly. `Space` pauses, `←` / `→` seek.
+- `Alt+1`…`4` move the selection into that pane's folder and the next file starts playing; `Ctrl+Alt+1`…`4` copy. `Del` trashes, `Shift+Del` deletes after asking, `F2` renames in place (or several at once with KDE's batch rename), `F10` makes a folder, `Ctrl+X` / `C` / `V` cut, copy and paste, dragging moves or copies between panes.
+- Everything goes through KDE's file operations and can be undone (`Ctrl+Z`, redo `Ctrl+Shift+Z`); the Undo button names the step. Taken names ask before overwriting, a folder cannot go into itself, files on their way are greyed out and left out of further moves, and **Stop** cancels. Players let go of a file before it moves; a renamed video continues where it was; panes and wall playlists follow moved files and folders, also through Undo.
+- Browse's file, image and navigation commands are off while Sort mode shows, so nothing acts on the hidden browser's files. `Esc` twice returns to Browse.
+- Worked around two KIO 6.24 problems: a folder listed twice when two views open it at once, and Undo of a plain rename doing nothing.
+- Verified: 26 Sort mode checks and 83 wall checks passed on Xvfb, and the screenshots looked at. Not yet used on the real desktop, with real input or on Wayland.
+
 ## 2026-11-26 — pick panes with one key
 
 - In windowed wall mode the wall's controls share the toolbar row: one row instead of two, about a row more height for the videos. Buttons keep their labels while there is room, then Add selected alone, then icons only; the choice depends on width alone, so it does not flicker. Fullscreen puts the header back above the panes with the same auto-hide. The previous/next-file arrows move to the browser's path bar on the wall; Browse and View keep their toolbar. The toolbar entry can be moved or removed in Configure Toolbars (without it, the wall falls back to two rows).

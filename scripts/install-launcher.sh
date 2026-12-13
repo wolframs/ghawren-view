@@ -39,7 +39,12 @@ Terminal=false
 StartupNotify=true
 StartupWMClass=org.kde.ghawren-view
 Categories=Qt;KDE;Graphics;Viewer;
-Keywords=Ghawren;Gwenview;Video;Wall;Images;Browse;
+Keywords=Ghawren;Gwenview;Video;Wall;Images;Browse;Sort;
+Actions=sort;
+
+[Desktop Action sort]
+Name=Sort Folders
+Exec={exec_argument(project / 'run.sh')} --sort
 '''
 with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', suffix='.desktop', dir=applications, delete=False) as staged:
     staged.write(entry)

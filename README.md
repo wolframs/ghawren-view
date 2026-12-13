@@ -7,7 +7,8 @@
 **Up to six videos side by side, right next to your folders.**
 
 A fork of KDE's Gwenview image viewer with a video wall built in: browse on the left,<br>
-watch, mix and queue on the right, and keep everything playing while you look around.
+watch, mix and queue on the right, and keep everything playing while you look around.<br>
+A Sort mode puts folders side by side, each with its own player, for clearing out and filing clips.
 
 <img src="docs/screenshots/wall.webp" alt="Six music visualizers playing side by side next to the folder browser">
 
@@ -29,6 +30,7 @@ Gwenview is a lovely way to browse a folder of media, but it plays one video at 
 - 🖥️ **Fullscreen that gets out of the way.** The controls appear while the mouse moves and leave after a few seconds. Keys never bring them back.
 - ↩️ **Undo** for closing, clearing and replacing panes, and a paused wall waiting for you after a restart.
 - 🎛️ **Desktop media keys** and MPRIS control the pane you are listening to.
+- 🗂️ **Sort mode** for cleaning up: two to four folders side by side, each with a player. Click a clip and it plays; `Alt+2` moves it to the second folder and the next clip starts. Every move, rename and trash can be undone.
 
 <table>
 <tr>
@@ -51,9 +53,10 @@ cd ghawren-view
 ./scripts/build-local.sh          # builds into build/, no root needed on Kubuntu
 ./run.sh ~/Videos                 # opens the folder with the wall
 ./run.sh first.mp4 second.webm    # or put videos straight onto the wall
+./run.sh --sort ~/Videos/Inbox ~/Videos/Keep   # or sort between folders
 ```
 
-Add it to the app launcher with `./scripts/install-launcher.sh`. The launcher always starts the latest build of this checkout in wall mode and opens the last folder you used. Ghawren View keeps its own settings and runs alongside an installed Gwenview.
+Add it to the app launcher with `./scripts/install-launcher.sh`. The launcher always starts the latest build of this checkout in wall mode and opens the last folder you used; its **Sort Folders** entry opens Sort mode as you left it. Ghawren View keeps its own settings and runs alongside an installed Gwenview.
 
 ## Using the wall
 
@@ -89,6 +92,37 @@ Add it to the app launcher with `./scripts/install-launcher.sh`. The launcher al
 - On restart, the last wall can be restored, paused. Live-stream URLs and named walls are not part of this interface.
 
 </details>
+
+## Sorting videos
+
+**Sort** (`Ctrl+Shift+O`) shows two to four folders side by side, each with a small player under its file list. Click a file, or step onto it with the arrow keys, and it plays in that pane, on a loop. The pane you work in has the sound; the others keep playing quietly. Images show as pictures, other files as their icon and details.
+
+**Moving files.** `Alt+1` … `Alt+4` move the selected files into that pane's folder; `Ctrl+Alt+1` … `4` copy them. The next file in the list becomes current and starts playing, so a folder can be sorted one key per clip. The right-click menu has the same under **Move to** and **Copy to**, plus *Choose folder…*. Dragging works between panes, onto folders and onto the path bar; hold `Shift` to move without being asked.
+
+**Trash, rename, new folder.** `Del` moves the selection to the trash; `Shift+Del` deletes it after asking. `F2` renames in place with the extension left out of the selection, and several selected files open KDE's batch rename. `F10` makes a new folder and selects it.
+
+**Undo.** `Ctrl+Z` takes back the last move, copy, rename, trash or new folder; `Ctrl+Shift+Z` does it again. The Undo button names the step it would take back. Undo waits while files are still being moved.
+
+**Nothing gets tangled.** Everything goes through KDE's file operations. A name that is already taken asks before anything is overwritten; a folder cannot go into itself; moving a file to the folder it is in does nothing. Files still on their way are greyed out and left out of further moves until they arrive, and **Stop** cancels what is running. A player lets go of a file before it moves, and a renamed video carries on where it was. Videos on the wall follow their files when they are moved or renamed here, and a pane showing a folder that moved follows it.
+
+Each pane has back, forward and up, an editable path bar, a name filter (`Ctrl+F`) and a line with the number of files, the selection's size and the free space on that disk. The number of panes, their folders, the column widths and the player sizes are remembered. Press `?` for the keys along the bottom.
+
+| Key | In Sort mode |
+| --- | --- |
+| Click, `↑` `↓` | Play the file |
+| `Space` / `←` `→` | Play or pause / seek 5 s (`Shift`: 30 s) |
+| `Alt+1` … `Alt+4` | Move the selection to that pane's folder |
+| `Ctrl+Alt+1` … `Ctrl+Alt+4` | Copy it there |
+| `Del` / `Shift+Del` | Move to the trash / delete after asking |
+| `F2` / `F10` | Rename / new folder |
+| `Ctrl+Z` / `Ctrl+Shift+Z` | Undo / redo |
+| `Ctrl+X` `Ctrl+C` `Ctrl+V` | Cut, copy, paste files |
+| `Tab` / `Ctrl+1` … `Ctrl+4` | Next pane / that pane |
+| `Enter` / `Backspace` / `Alt+←` `Alt+→` | Open a folder / go up / back and forward |
+| `Ctrl+F` / `Ctrl+L` | Filter names / type a location |
+| `Ctrl+Enter` | Play the selected videos on the wall |
+| `Ctrl+H` | Show hidden files |
+| `Esc` twice | Back to Browse |
 
 ## Keyboard
 
@@ -149,7 +183,7 @@ The buttons' tooltips name the same keys.
 
 ## Status
 
-Ghawren View is a personal project, used daily on Kubuntu with Plasma 6 on Wayland. It is based on Gwenview 25.12.3 (upstream commit `8ba679805fc516ccfb3363db83e973092e632fdd`) and is not affiliated with KDE. Building, tests and screenshot tools are described in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md); changes are listed in the [changelog](CHANGELOG.md).
+Ghawren View is a personal project, used daily on Kubuntu with Plasma 6 on Wayland. Sort mode is new and so far tested by its automated checks, not yet by daily use. It is based on Gwenview 25.12.3 (upstream commit `8ba679805fc516ccfb3363db83e973092e632fdd`) and is not affiliated with KDE. Building, tests and screenshot tools are described in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md); changes are listed in the [changelog](CHANGELOG.md).
 
 ## Credits and licence
 

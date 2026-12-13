@@ -49,4 +49,4 @@ if [ -d build-deps/usr ]; then
     done
 fi
 cmake "$@"
-cmake --build build --target gwenview videowalltest -j "${GHAWREN_BUILD_JOBS:-6}"
+cmake --build build --target gwenview videowalltest sortmodetest -j "${GHAWREN_BUILD_JOBS:-6}"
