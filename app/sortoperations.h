@@ -107,6 +107,7 @@ private:
     bool folderOnItsWay(const QUrl &folder);
     // Narrows urls to what can go into folder, with a notice for the rest.
     QList<QUrl> usable(const QList<QUrl> &urls, const QUrl &folder, bool moving);
+    void startMove(const QList<QUrl> &sources, const QUrl &folder, bool select);
     void track(KIO::CopyJob *job, const QString &description, bool select = false);
     void started(KJob *job, const QString &description, const QList<QUrl> &busy, const QUrl &target = {});
     void finished(KJob *job);

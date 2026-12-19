@@ -12,6 +12,7 @@ class QDropEvent;
 class QLabel;
 class QLineEdit;
 class QModelIndex;
+class QMouseEvent;
 class QSplitter;
 class QTimer;
 class QToolButton;
@@ -104,6 +105,7 @@ Q_SIGNALS:
 
 protected:
     void paintEvent(QPaintEvent *event) override;
+    void mousePressEvent(QMouseEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:

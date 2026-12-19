@@ -593,6 +593,8 @@ struct MainWindow::Private {
             const UrlMoves moves{{from, to}};
             mVideoWallPage->relocate(moves);
             mSortPage->filesMoved(moves);
+            ThumbnailProvider::moveThumbnail(from, to);
+            DocumentFactory::instance()->forget(from);
         });
 #endif
         connect(mSortPage->operations(), &SortOperations::removed, q, [this](const QList<QUrl> &urls) {
@@ -1266,6 +1268,7 @@ struct MainWindow::Private {
                                 QStringLiteral("file_print"),
                                 QStringLiteral("file_print_preview"),
                                 QStringLiteral("reload"),
+                                QStringLiteral("edit_location"),
                                 QStringLiteral("replace_location"),
                                 QStringLiteral("go_previous"),
                                 QStringLiteral("go_next"),
@@ -2750,12 +2753,20 @@ bool MainWindow::queryClose()
     saveConfig();
     d->mSortPage->saveConfig();
     if (SortOperations *operations = d->mSortPage->operations(); operations->runningCount() > 0) {
-        const QString text = i18n("Files are still being moved or copied:\n%1\n\nQuitting stops this. Files not moved yet stay where they are.",
-                                  operations->progressText());
-        if (KMessageBox::warningContinueCancel(this, text, QString(), KGuiItem(i18n("Stop and Quit"), QStringLiteral("process-stop")))
-            != KMessageBox::Continue)
-            return false;
-        operations->cancelAll();
+        if (operations->canCancel()) {
+            const QString text = i18n("Files are still being moved or copied:\n%1\n\nQuitting stops this. Files not moved yet stay where they are.",
+                                      operations->progressText());
+            if (KMessageBox::warningContinueCancel(this, text, QString(), KGuiItem(i18n("Stop and Quit"), QStringLiteral("process-stop")))
+                != KMessageBox::Continue)
+                return false;
+            operations->cancelAll();
+        } else {
+            const QString text = i18n("An undo or redo is still moving files and cannot be stopped cleanly:\n%1\n\nWait until it finishes, or quit anyway?",
+                                      operations->progressText());
+            if (KMessageBox::warningContinueCancel(this, text, QString(), KGuiItem(i18n("Quit Anyway"), QStringLiteral("application-exit")))
+                != KMessageBox::Continue)
+                return false;
+        }
     }
     QList<QUrl> list = DocumentFactory::instance()->modifiedDocumentList();
     if (list.size() == 0) {

@@ -12,6 +12,7 @@
 #include <KIO/Global>
 #include <KIO/Job>
 #include <KLocalizedString>
+#include <KSqueezedTextLabel>
 #include <KUrlComboBox>
 #include <KUrlNavigator>
 #include <QApplication>
@@ -28,6 +29,8 @@
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QScrollBar>
+#include <QSlider>
 #include <QSplitter>
 #include <QStyledItemDelegate>
 #include <QTimer>
@@ -85,7 +88,7 @@ public:
             if (!entry.isNull() && model->indexForUrl(entry.url()).row() != row)
                 ++stale;
         }
-        if (stale != mStale) {
+        if (stale > 0 || mStale > 0) {
             mStale = stale;
             invalidateRowsFilter();
         }
@@ -497,10 +500,28 @@ SortPane::SortPane(SortOperations *operations, QWidget *parent)
         mNavigator->setUrlEditable(false);
         focusList();
     });
-    connect(mBackButton, &QToolButton::clicked, this, &SortPane::goBack);
-    connect(mForwardButton, &QToolButton::clicked, this, &SortPane::goForward);
-    connect(mUpButton, &QToolButton::clicked, this, &SortPane::goUp);
+    connect(mNavigator, &KUrlNavigator::editableStateChanged, this, [this](bool editable) {
+        if (!editable && mActive && !QApplication::activePopupWidget()) {
+            QWidget *focus = QApplication::focusWidget();
+            if (!focus || (isAncestorOf(focus) && focus != mFilter && !mFilter->isAncestorOf(focus)))
+                focusList();
+        }
+    });
+    connect(mBackButton, &QToolButton::clicked, this, [this] {
+        Q_EMIT activated();
+        goBack();
+    });
+    connect(mForwardButton, &QToolButton::clicked, this, [this] {
+        Q_EMIT activated();
+        goForward();
+    });
+    connect(mUpButton, &QToolButton::clicked, this, [this] {
+        Q_EMIT activated();
+        goUp();
+    });
     connect(mPlayer, &SortPlayer::activated, this, &SortPane::activated);
+    if (auto seek = mPlayer->findChild<QSlider *>())
+        connect(seek, &QSlider::actionTriggered, this, &SortPane::activated);
     KDirLister *lister = mModel->dirLister();
     connect(lister, &KCoreDirLister::completed, this, [this] {
         applyPendingSelection();
@@ -512,13 +533,19 @@ SortPane::SortPane(SortOperations *operations, QWidget *parent)
     });
     connect(lister, &KCoreDirLister::itemsDeleted, this, [this](const KFileItemList &items) {
         // The folder itself went away: show the nearest one still there.
+        const QUrl gone = url();
         for (const KFileItem &item : items) {
-            if (item.url().matches(url(), QUrl::StripTrailingSlash)) {
-                QUrl parent = url();
-                while (parent.isLocalFile() && !QFileInfo(parent.toLocalFile()).isDir() && parent.path() != QLatin1String("/"))
-                    parent = KIO::upUrl(parent);
-                QTimer::singleShot(0, this, [this, parent] {
-                    setUrl(parent);
+            if (item.url().matches(gone, QUrl::StripTrailingSlash)) {
+                QUrl parent = gone;
+                while (parent.isLocalFile() && !QFileInfo(parent.toLocalFile()).isDir() && parent.path() != QLatin1String("/")) {
+                    const QUrl up = KIO::upUrl(parent);
+                    if (up.matches(parent, QUrl::StripTrailingSlash))
+                        break;
+                    parent = up;
+                }
+                QTimer::singleShot(0, this, [this, gone, parent] {
+                    if (url().matches(gone, QUrl::StripTrailingSlash))
+                        setUrl(parent);
                 });
                 return;
             }
@@ -534,8 +561,18 @@ SortPane::SortPane(SortOperations *operations, QWidget *parent)
     connect(mProxy, &QAbstractItemModel::modelReset, this, &SortPane::scheduleStatus);
     connect(mProxy, &QAbstractItemModel::layoutChanged, this, &SortPane::scheduleStatus);
 
-    for (QWidget *watched : {static_cast<QWidget *>(mView), mView->viewport(), static_cast<QWidget *>(mFilter), static_cast<QWidget *>(mPlayer)})
+    for (QWidget *watched : {static_cast<QWidget *>(mView),
+                             mView->viewport(),
+                             static_cast<QWidget *>(mView->header()),
+                             static_cast<QWidget *>(mView->verticalScrollBar()),
+                             static_cast<QWidget *>(mView->horizontalScrollBar()),
+                             static_cast<QWidget *>(mFilter),
+                             static_cast<QWidget *>(mPlayer)})
         watched->installEventFilter(this);
+    if (QWidget *handle = mSplitter->handle(1))
+        handle->installEventFilter(this);
+    if (auto info = mPlayer->findChild<KSqueezedTextLabel *>())
+        info->installEventFilter(this);
     mNavigator->installEventFilter(this);
     setFocusProxy(mView);
     updateNumber();
@@ -567,6 +604,8 @@ void SortPane::setActive(bool active)
     if (mActive == active)
         return;
     mActive = active;
+    if (isBigPlayer())
+        mPlayer->setFocusPolicy(active ? Qt::StrongFocus : Qt::TabFocus);
     updateNumber();
     update();
 }
@@ -582,6 +621,16 @@ void SortPane::paintEvent(QPaintEvent *event)
     painter.fillRect(QRect(0, 0, width(), ActiveBarHeight), accent);
     painter.setPen(QPen(accent, 2));
     painter.drawRect(QRectF(rect()).adjusted(1, 1, -1, -1));
+}
+void SortPane::mousePressEvent(QMouseEvent *event)
+{
+    Q_EMIT activated();
+    if (event->button() == Qt::BackButton || event->button() == Qt::ForwardButton) {
+        event->button() == Qt::BackButton ? goBack() : goForward();
+        event->accept();
+        return;
+    }
+    QFrame::mousePressEvent(event);
 }
 void SortPane::setUrl(const QUrl &folder)
 {
@@ -658,6 +707,11 @@ void SortPane::setShowHidden(bool show)
 }
 void SortPane::focusList()
 {
+    if (isBigPlayer()) {
+        mPlayer->setFocusPolicy(Qt::StrongFocus);
+        mPlayer->setFocus(Qt::OtherFocusReason);
+        return;
+    }
     mView->setFocus(Qt::OtherFocusReason);
     if (!mView->currentIndex().isValid() && mProxy->rowCount() > 0) {
         mQuietCurrent = true;
@@ -667,11 +721,15 @@ void SortPane::focusList()
 }
 void SortPane::focusFilter()
 {
+    if (isBigPlayer())
+        toggleBigPlayer();
     mFilter->setFocus(Qt::ShortcutFocusReason);
     mFilter->selectAll();
 }
 void SortPane::editLocation()
 {
+    if (isBigPlayer())
+        toggleBigPlayer();
     mNavigator->setUrlEditable(true);
     mNavigator->setFocus();
     if (auto editor = mNavigator->editor(); editor && editor->lineEdit())
@@ -728,6 +786,8 @@ void SortPane::startRename()
     }
     if (!index.isValid() || !(index.flags() & Qt::ItemIsEditable))
         return;
+    if (isBigPlayer())
+        toggleBigPlayer();
     mView->scrollTo(index);
     mView->edit(index);
 }
@@ -855,21 +915,26 @@ void SortPane::refreshFreeSpace()
 void SortPane::toggleBigPlayer()
 {
     QWidget *browser = mSplitter->widget(0);
-    const bool big = browser->isVisible();
+    const bool big = !browser->isHidden();
     // The player holds the keys while the list is hidden; they act on the
     // list's selection as before.
     // Only then: a click on a player beside its list must not take focus,
     // which would change the active pane before the click is handled.
-    mPlayer->setFocusPolicy(big ? Qt::StrongFocus : Qt::NoFocus);
-    if (big)
+    if (big) {
+        mPlayer->setFocusPolicy(Qt::StrongFocus);
+        setFocusProxy(mPlayer);
         mPlayer->setFocus(Qt::OtherFocusReason);
-    browser->setVisible(!big);
-    if (!big)
+        browser->setVisible(false);
+    } else {
+        browser->setVisible(true);
+        setFocusProxy(mView);
         mView->setFocus(Qt::OtherFocusReason);
+        mPlayer->setFocusPolicy(Qt::NoFocus);
+    }
 }
 bool SortPane::isBigPlayer() const
 {
-    return !mSplitter->widget(0)->isVisible();
+    return mSplitter->widget(0)->isHidden();
 }
 int SortPane::selectFilesOrAll()
 {
@@ -962,13 +1027,15 @@ bool SortPane::eventFilter(QObject *watched, QEvent *event)
 {
     switch (event->type()) {
     case QEvent::MouseButtonPress: {
-        Q_EMIT activated();
         // The mouse's own back and forward buttons walk this pane's history.
         const auto button = static_cast<QMouseEvent *>(event)->button();
         if (button == Qt::BackButton || button == Qt::ForwardButton) {
+            Q_EMIT activated();
             button == Qt::BackButton ? goBack() : goForward();
             return true;
         }
+        if (watched != mFilter && watched != mView && watched != mView->viewport())
+            Q_EMIT activated();
         break;
     }
     case QEvent::FocusIn:

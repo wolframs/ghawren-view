@@ -95,7 +95,8 @@ private:
     void renameSelection(SortPane *pane);
     void showContextMenu(SortPane *pane, const QPoint &globalPos);
     void focusPane(int index);
-    void releaseFiles(const QList<QUrl> &urls);
+    void syncFocusToActivePane();
+    void releaseFiles(const QList<QUrl> &urls, bool keepPosition = true);
     void filesRemoved(const QList<QUrl> &urls);
     void selectCreated(const QList<QUrl> &urls);
     void notice(const QString &text);

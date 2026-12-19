@@ -94,6 +94,19 @@ bool hasVideoUrls(const QMimeData *data)
     }
     return false;
 }
+QStorageInfo storageFor(const QUrl &url)
+{
+    if (!url.isLocalFile())
+        return {};
+    QString dir = QFileInfo(url.toLocalFile()).absolutePath();
+    while (!dir.isEmpty() && !QFileInfo(dir).isDir()) {
+        const QString parent = QFileInfo(dir).absolutePath();
+        if (parent == dir)
+            break;
+        dir = parent;
+    }
+    return dir.isEmpty() ? QStorageInfo() : QStorageInfo(dir);
+}
 QString timestamp(qint64 milliseconds)
 {
     const qint64 seconds = qMax<qint64>(0, milliseconds) / 1000;
@@ -513,9 +526,12 @@ bool VideoPane::relocate(const std::function<QUrl(const QUrl &)> &where)
     // From another disk the player still holds the old copy, whose space
     // stays taken until it lets go: it opens the new one where it was.
     const QUrl previous = mUrl;
-    const bool otherDisk = current != previous && current.isLocalFile() && previous.isLocalFile() && !mPlayer->source().isEmpty()
-        && QStorageInfo(QFileInfo(current.toLocalFile()).absolutePath()).device()
-            != QStorageInfo(QFileInfo(previous.toLocalFile()).absolutePath()).device();
+    bool otherDisk = false;
+    if (current != previous && current.isLocalFile() && previous.isLocalFile() && !mPlayer->source().isEmpty()) {
+        const QStorageInfo currentStorage = storageFor(current);
+        const QStorageInfo previousStorage = storageFor(previous);
+        otherDisk = currentStorage.isValid() && previousStorage.isValid() && currentStorage.device() != previousStorage.device();
+    }
     mUrl = current;
     if (otherDisk) {
         const qint64 position = mPlayer->position();

@@ -6,6 +6,8 @@
 #include <KLocalizedString>
 #include <KSqueezedTextLabel>
 #include <QAudioOutput>
+#include <QDir>
+#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QImageReader>
 #include <QLabel>
@@ -16,6 +18,7 @@
 #include <QMouseEvent>
 #include <QSlider>
 #include <QStackedWidget>
+#include <QStorageInfo>
 #include <QStyle>
 #include <QTimer>
 #include <QToolButton>
@@ -45,6 +48,29 @@ bool isAudio(const KFileItem &item)
 bool covers(const QUrl &outer, const QUrl &url)
 {
     return outer.matches(url, QUrl::StripTrailingSlash) || outer.isParentOf(url);
+}
+QStorageInfo storageFor(const QUrl &url)
+{
+    if (!url.isLocalFile())
+        return {};
+    const QString local = url.toLocalFile();
+    if (local.isEmpty())
+        return {};
+    QString path = QDir::cleanPath(QFileInfo(local).absolutePath());
+    while (!path.isEmpty() && !QFileInfo(path).isDir()) {
+        const QString parent = QFileInfo(path).path();
+        if (parent == path)
+            break;
+        path = parent;
+    }
+    return QFileInfo(path).isDir() ? QStorageInfo(path) : QStorageInfo();
+}
+bool onDifferentDisk(const QUrl &from, const QUrl &to)
+{
+    const QStorageInfo fromStorage = storageFor(from);
+    const QStorageInfo toStorage = storageFor(to);
+    return fromStorage.isValid() && toStorage.isValid()
+        && (fromStorage.device() != toStorage.device() || fromStorage.rootPath() != toStorage.rootPath());
 }
 constexpr qreal Speeds[] = {0.5, 1.0, 1.5, 2.0, 3.0};
 }
@@ -175,7 +201,7 @@ SortPlayer::SortPlayer(QWidget *parent)
 }
 QUrl SortPlayer::source() const
 {
-    return mPlayer->source();
+    return mPlayer->source().isEmpty() ? QUrl() : mItem.url();
 }
 bool SortPlayer::isPlaying() const
 {
@@ -187,8 +213,10 @@ void SortPlayer::clear()
     mPlayable = false;
     mFailed = false;
     mResumePosition = -1;
+    mResumePlaying = false;
     mPendingSeek = -1;
     mPausedInBackground = false;
+    mClickToggled = false;
     mPlayer->stop();
     mPlayer->setSource(QUrl());
     mStill->setPixmap({});
@@ -203,20 +231,30 @@ void SortPlayer::showItem(const KFileItem &item)
         clear();
         return;
     }
+    const bool same = mItem.url() == item.url();
     // The same video again keeps playing where it is.
-    if (!mFailed && mItem.url() == item.url() && !mPlayer->source().isEmpty()) {
+    if (!mFailed && same && !mPlayer->source().isEmpty()) {
         mItem = item;
         updateInfo();
         return;
     }
+    const qint64 resume = same && mResumePosition > 0 ? mResumePosition : -1;
     mItem = item;
     mFailed = false;
     mPendingSeek = -1;
     mPlayable = isVideo(item) || isAudio(item);
     if (mPlayable) {
-        load(mRenamedPositions.take(item.url()), true);
+        const auto renamed = mRenamedPositions.find(item.url());
+        qint64 position = resume;
+        if (renamed != mRenamedPositions.end()) {
+            position = renamed.value();
+            mRenamedPositions.erase(renamed);
+        }
+        load(position, true);
     } else {
         mResumePosition = -1;
+        mResumePlaying = false;
+        mPausedInBackground = false;
         mPlayer->stop();
         mPlayer->setSource(QUrl());
         showStill();
@@ -227,7 +265,9 @@ void SortPlayer::showItem(const KFileItem &item)
 void SortPlayer::load(qint64 position, bool play)
 {
     mResumePosition = -1;
+    mResumePlaying = false;
     mFailed = false;
+    mPausedInBackground = false;
     mPendingSeek = position > 0 ? position : -1;
     if (isVideo(mItem)) {
         mSurface->setCurrentWidget(mVideo);
@@ -270,22 +310,46 @@ void SortPlayer::showStill()
     const int extent = qBound(32, qMin(mStill->width(), mStill->height()) / 2, 128);
     mStill->setPixmap(QIcon::fromTheme(mItem.iconName(), QIcon::fromTheme(QStringLiteral("unknown"))).pixmap(extent, extent));
 }
-bool SortPlayer::release(const QList<QUrl> &urls)
+bool SortPlayer::release(const QList<QUrl> &urls, bool keepPosition)
 {
-    const QUrl playing = mPlayer->source();
-    if (playing.isEmpty() || !std::any_of(urls.cbegin(), urls.cend(), [&playing](const QUrl &url) {
-            return covers(url, playing);
-        }))
+    const auto matches = [&urls](const QUrl &target) {
+        return !target.isEmpty() && std::any_of(urls.cbegin(), urls.cend(), [&target](const QUrl &url) {
+            return covers(url, target);
+        });
+    };
+    const QUrl playing = source();
+    if (!matches(playing)) {
+        // An already-suspended player whose item was replaced drops its old
+        // timestamp, unless this move itself just relocated it here.
+        if (!keepPosition && matches(mItem.url()) && !mRenamedPositions.contains(mItem.url())) {
+            mResumePosition = -1;
+            mResumePlaying = false;
+            updateControls();
+        }
         return false;
+    }
     suspend();
+    if (!keepPosition) {
+        for (auto it = mRenamedPositions.begin(); it != mRenamedPositions.end();) {
+            if (matches(it.key()))
+                it = mRenamedPositions.erase(it);
+            else
+                ++it;
+        }
+        mResumePosition = -1;
+        mResumePlaying = false;
+        updateControls();
+    }
     return true;
 }
 void SortPlayer::suspend()
 {
+    mPausedInBackground = false;
     if (mPlayer->source().isEmpty())
         return;
-    mResumePosition = mPlayer->position();
+    mResumePosition = mPendingSeek >= 0 ? mPendingSeek : mPlayer->position();
     mResumePlaying = isPlaying();
+    mPendingSeek = -1;
     mPlayer->stop();
     mPlayer->setSource(QUrl());
     updateControls();
@@ -295,20 +359,32 @@ void SortPlayer::follow(const UrlMoves &moves)
     for (const auto &[from, to] : moves)
         remember(from, to);
     // A file shown here moved away: it is shown, and plays, from its new place.
-    if (!mItem.isNull()) {
-        const QUrl moved = SortOperations::relocated(mItem.url(), moves);
-        if (moved != mItem.url() && mPlayer->source().isEmpty()) {
-            mResumePosition = mRenamedPositions.value(moved, mResumePosition);
-            mItem = KFileItem(moved, mItem.mimetype(), mItem.mode());
-            updateInfo();
-        }
+    if (mItem.isNull())
+        return;
+    const QUrl previous = mItem.url();
+    const QUrl moved = SortOperations::relocated(previous, moves);
+    if (moved.matches(previous, QUrl::StripTrailingSlash))
+        return;
+    mItem = moved.isLocalFile() ? KFileItem(moved) : KFileItem(moved, mItem.mimetype(), mItem.mode());
+    if (mPlayer->source().isEmpty()) {
+        mResumePosition = mRenamedPositions.value(moved, mResumePosition);
+        updateInfo();
+    } else if (onDifferentDisk(previous, moved)) {
+        const qint64 position = mPendingSeek >= 0 ? mPendingSeek : mPlayer->position();
+        const bool wasPlaying = isPlaying() || mPausedInBackground;
+        load(position, wasPlaying);
+        updateInfo();
+        updateControls();
+    } else {
+        updateInfo();
     }
 }
 void SortPlayer::remember(const QUrl &from, const QUrl &to)
 {
     if (mItem.isNull() || mResumePosition < 0 || !covers(from, mItem.url()))
         return;
-    mRenamedPositions.insert(to, mResumePosition);
+    const QUrl moved = SortOperations::relocated(mItem.url(), {{from, to}});
+    mRenamedPositions.insert(moved, mResumePosition);
 }
 void SortPlayer::togglePlayback()
 {
@@ -431,17 +507,18 @@ bool SortPlayer::eventFilter(QObject *watched, QEvent *event)
     if (surface && event->type() == QEvent::MouseButtonPress && static_cast<QMouseEvent *>(event)->button() == Qt::LeftButton) {
         // In the pane you work in, a click plays or pauses. Elsewhere it
         // brings that pane forward first, playing, not paused.
-        if (mAudible) {
+        mClickToggled = mAudible || (!isPlaying() && !mPausedInBackground);
+        if (mClickToggled)
             togglePlayback();
-        } else if (!isPlaying() && !mPausedInBackground) {
-            togglePlayback();
-        }
         Q_EMIT activated();
         return true;
     }
     if (surface && event->type() == QEvent::MouseButtonDblClick && static_cast<QMouseEvent *>(event)->button() == Qt::LeftButton) {
         // The first click of the two paused or played; take that back.
-        togglePlayback();
+        if (mClickToggled) {
+            mClickToggled = false;
+            togglePlayback();
+        }
         Q_EMIT enlargeRequested();
         return true;
     }

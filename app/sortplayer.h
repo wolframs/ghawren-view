@@ -38,8 +38,9 @@ public:
         return mPlayable;
     }
     // Lets go of the file when it is one of urls or inside one, so a job can
-    // move it; playing again picks it up where it was.
-    bool release(const QList<QUrl> &urls);
+    // move it; playing again picks it up where it was unless keepPosition is
+    // false (as when another file replaced it).
+    bool release(const QList<QUrl> &urls, bool keepPosition = true);
     // Stops decoding but keeps the item and its place for Space to resume.
     void suspend();
     // When the released file comes back under a new name, it continues from
@@ -106,6 +107,7 @@ private:
     bool mFailed = false;
     bool mPausedInBackground = false;
     bool mBackground = false;
+    bool mClickToggled = false;
     int mSpeedIndex = 1;
     // Where a released or suspended file was, to continue from there.
     qint64 mResumePosition = -1;

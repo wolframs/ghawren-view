@@ -222,7 +222,7 @@ SortPage::SortPage(QWidget *parent)
         QList<QUrl> replaced;
         for (const auto &move : moves)
             replaced.append(move.second);
-        releaseFiles(replaced);
+        releaseFiles(replaced, false);
         filesMoved(moves);
     });
     connect(mOperations, &SortOperations::removed, this, &SortPage::filesRemoved);
@@ -239,7 +239,8 @@ SortPage::SortPage(QWidget *parent)
         if (!isTextField(now) && now != pane->view() && !pane->view()->isAncestorOf(now) && !qobject_cast<QComboBox *>(now) && !pane->isBigPlayer())
             QTimer::singleShot(0, pane, [pane] {
                 QWidget *focus = QApplication::focusWidget();
-                if (focus && pane->isAncestorOf(focus) && !isTextField(focus) && focus != pane->view() && !pane->isBigPlayer())
+                if (focus && pane->isAncestorOf(focus) && !QApplication::activePopupWidget() && !isTextField(focus) && !qobject_cast<QComboBox *>(focus)
+                    && focus != pane->view() && !pane->view()->isAncestorOf(focus) && !pane->isBigPlayer())
                     pane->view()->setFocus(Qt::OtherFocusReason);
             });
     });
@@ -343,11 +344,13 @@ void SortPage::setActive(bool active)
             pane->setUrl(QUrl::fromLocalFile(QDir::homePath()));
     if (!mActivePane && !mPanes.isEmpty())
         setActivePane(mPanes.first());
+    else
+        syncFocusToActivePane();
     updateAudio();
     if (mActivePane)
-        QTimer::singleShot(0, mActivePane, [pane = mActivePane] {
-            if (pane)
-                pane->focusList();
+        QTimer::singleShot(0, this, [this, pane = mActivePane] {
+            if (pane && pane == mActivePane)
+                syncFocusToActivePane();
         });
 }
 void SortPage::setBrowserFolder(const QUrl &folder)
@@ -399,6 +402,7 @@ SortPane *SortPage::createPane()
     connect(pane->player(), &SortPlayer::soundRequested, this, [this, pane] {
         if (pane == mActivePane) {
             setMuted(!mMuted);
+            syncFocusToActivePane();
         } else {
             setActivePane(pane);
             setMuted(false);
@@ -438,14 +442,29 @@ void SortPage::setPaneCount(int count)
             else if (mPanes.size() > 1)
                 pane->setUrl(mPanes[mPanes.size() - 2]->url());
         }
-        if (mPanes.size() > count)
+        if (mPanes.size() > count) {
             saveConfig();
-        while (mPanes.size() > count) {
-            SortPane *pane = mPanes.takeLast();
-            pane->player()->suspend();
-            if (mActivePane == pane)
+            QWidget *focus = QApplication::focusWidget();
+            bool activeRemoved = false;
+            bool focusRemoved = false;
+            QList<SortPane *> removed;
+            while (mPanes.size() > count) {
+                SortPane *pane = mPanes.takeLast();
+                pane->player()->suspend();
+                if (mActivePane == pane)
+                    activeRemoved = true;
+                if (focus && (pane == focus || pane->isAncestorOf(focus)))
+                    focusRemoved = true;
+                removed.append(pane);
+            }
+            if (activeRemoved && !mPanes.isEmpty())
                 setActivePane(mPanes.last());
-            pane->deleteLater();
+            if ((focusRemoved || (activeRemoved && mActive)) && mActivePane && !QApplication::activePopupWidget() && !QApplication::activeModalWidget())
+                mActivePane->focusList();
+            for (SortPane *pane : std::as_const(removed)) {
+                pane->hide();
+                pane->deleteLater();
+            }
         }
         QList<int> sizes;
         for (int i = 0; i < count; ++i)
@@ -464,12 +483,24 @@ SortPane *SortPage::activePane() const
 }
 void SortPage::setActivePane(SortPane *pane)
 {
-    if (!pane || mActivePane == pane)
+    if (!pane)
         return;
-    mActivePane = pane;
-    for (SortPane *each : std::as_const(mPanes))
-        each->setActive(each == pane);
-    updateAudio();
+    if (mActivePane != pane) {
+        mActivePane = pane;
+        for (SortPane *each : std::as_const(mPanes))
+            each->setActive(each == pane);
+        updateAudio();
+    }
+    syncFocusToActivePane();
+}
+void SortPage::syncFocusToActivePane()
+{
+    if (!mActive || !mActivePane || !isVisible() || QApplication::activePopupWidget() || QApplication::activeModalWidget())
+        return;
+    QWidget *focus = QApplication::focusWidget();
+    if (focus && (paneOf(focus) == mActivePane || focus->window() != window()))
+        return;
+    mActivePane->focusList();
 }
 SortPane *SortPage::paneOf(const QWidget *widget) const
 {
@@ -541,14 +572,16 @@ void SortPage::updateKeyHints()
 void SortPage::updateHeader()
 {
     const bool canUndo = mOperations->canUndo();
-    const QString undo = mOperations->undoText();
+    const QString undo = KLocalizedString::removeAcceleratorMarker(mOperations->undoText());
     mUndoButton->setEnabled(canUndo);
     // KIO names the step: "Undo: Move".
-    mUndoButton->setText(canUndo && !undo.isEmpty() ? undo : i18n("Undo"));
-    mUndoButton->setToolTip(canUndo ? i18n("%1 (Ctrl+Z)", undo) : i18n("Nothing to undo"));
+    const QString undoLabel = canUndo && !undo.isEmpty() ? undo : i18n("Undo");
+    mUndoButton->setText(undoLabel);
+    mUndoButton->setToolTip(canUndo ? i18n("%1 (Ctrl+Z)", undoLabel) : i18n("Nothing to undo"));
     const bool canRedo = mOperations->canRedo();
+    const QString redo = KLocalizedString::removeAcceleratorMarker(mOperations->redoText());
     mRedoButton->setEnabled(canRedo);
-    mRedoButton->setToolTip(canRedo ? i18n("%1 (Ctrl+Shift+Z)", mOperations->redoText()) : i18n("Nothing to redo"));
+    mRedoButton->setToolTip(canRedo ? i18n("%1 (Ctrl+Shift+Z)", !redo.isEmpty() ? redo : i18n("Redo")) : i18n("Nothing to redo"));
 }
 QString SortPage::statusText() const
 {
@@ -584,10 +617,10 @@ void SortPage::updateProgress()
     }
     mStatus->setText(!mNotice.isEmpty() ? mNotice : i18n("Click a file to play it. Alt+1…%1 moves the selection to that pane.", mPanes.size()));
 }
-void SortPage::releaseFiles(const QList<QUrl> &urls)
+void SortPage::releaseFiles(const QList<QUrl> &urls, bool keepPosition)
 {
     for (SortPane *pane : std::as_const(mPanes))
-        pane->player()->release(urls);
+        pane->player()->release(urls, keepPosition);
 }
 void SortPage::filesMoved(const UrlMoves &moves)
 {
@@ -615,8 +648,12 @@ void SortPage::filesRemoved(const QList<QUrl> &urls)
             continue;
         while (std::any_of(urls.cbegin(), urls.cend(), [&folder](const QUrl &url) {
             return covers(url, folder);
-        }))
-            folder = KIO::upUrl(folder);
+        })) {
+            const QUrl up = KIO::upUrl(folder);
+            if (up.matches(folder, QUrl::StripTrailingSlash))
+                break;
+            folder = up;
+        }
         pane->setUrl(folder);
     }
 }

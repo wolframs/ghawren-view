@@ -26,11 +26,38 @@ namespace
 {
 QUrl parentOf(const QUrl &url)
 {
-    return url.adjusted(QUrl::RemoveFilename | QUrl::StripTrailingSlash);
+    return url.adjusted(QUrl::StripTrailingSlash).adjusted(QUrl::RemoveFilename | QUrl::StripTrailingSlash);
 }
 bool sameUrl(const QUrl &a, const QUrl &b)
 {
     return a.matches(b, QUrl::StripTrailingSlash);
+}
+bool hasAncestorIn(const QUrl &url, const QSet<QUrl> &ancestors)
+{
+    QUrl current = url.adjusted(QUrl::StripTrailingSlash);
+    for (;;) {
+        const QUrl parent = parentOf(current);
+        if (sameUrl(parent, current) || parent.path().size() >= current.path().size())
+            return false;
+        if (ancestors.contains(parent))
+            return true;
+        current = parent;
+    }
+}
+// Entries whose ancestor is not also listed: a moved folder stands for its contents.
+QList<QUrl> topLevel(const QList<QUrl> &urls)
+{
+    if (urls.size() <= 1)
+        return urls;
+    QSet<QUrl> all;
+    all.reserve(urls.size());
+    for (const QUrl &url : urls)
+        all.insert(url.adjusted(QUrl::StripTrailingSlash));
+    QList<QUrl> result;
+    for (const QUrl &url : urls)
+        if (!hasAncestorIn(url, all))
+            result.append(url);
+    return result;
 }
 QString folderName(const QUrl &folder)
 {
@@ -40,7 +67,7 @@ QString folderName(const QUrl &folder)
 // "clip.mp4" for one file, "3 files" for more.
 QString what(const QList<QUrl> &urls)
 {
-    return urls.size() == 1 ? urls.first().fileName() : i18np("%1 file", "%1 files", urls.size());
+    return urls.size() == 1 ? urls.first().adjusted(QUrl::StripTrailingSlash).fileName() : i18np("%1 file", "%1 files", urls.size());
 }
 // Whether the file system answered. Only local files can be checked cheaply.
 bool present(const QUrl &url)
@@ -114,6 +141,7 @@ SortOperations::SortOperations(QWidget *window)
                     deleted.append(copy);
             if (!deleted.isEmpty())
                 Q_EMIT removed(deleted);
+            returned = topLevel(returned);
             if (!returned.isEmpty())
                 Q_EMIT created(returned);
             Q_EMIT notice(returned.isEmpty() ? i18n("Undone") : i18n("Undone: %1 back where it was", what(returned)));
@@ -122,16 +150,23 @@ SortOperations::SortOperations(QWidget *window)
             const quint64 serial = mRedoSerials.isEmpty() ? 0 : mRedoSerials.takeLast();
             const Record record = mHistory.value(serial);
             UrlMoves again;
-            QList<QUrl> arrived;
-            bool renames = true;
+            QSet<QUrl> sources;
+            sources.reserve(record.moves.size());
             for (const auto &move : record.moves)
                 if (present(move.second)) {
                     again.append(move);
-                    arrived.append(move.second);
-                    renames = renames && sameUrl(parentOf(move.first), parentOf(move.second));
+                    sources.insert(move.first.adjusted(QUrl::StripTrailingSlash));
                 }
             if (!again.isEmpty())
                 Q_EMIT moved(again);
+            QList<QUrl> arrived;
+            bool renames = true;
+            for (const auto &move : std::as_const(again)) {
+                if (hasAncestorIn(move.first, sources))
+                    continue;
+                arrived.append(move.second);
+                renames = renames && sameUrl(parentOf(move.first), parentOf(move.second));
+            }
             // A renamed file is selected under its name again.
             if (!arrived.isEmpty() && renames)
                 Q_EMIT created(arrived);
@@ -328,17 +363,21 @@ void SortOperations::track(KIO::CopyJob *job, const QString &description, bool s
     if (!moving)
         mJobs[job].reading = sources;
 }
-bool SortOperations::move(const QList<QUrl> &urls, const QUrl &folder, bool select)
+void SortOperations::startMove(const QList<QUrl> &sources, const QUrl &folder, bool select)
 {
-    const QList<QUrl> sources = usable(urls, folder, true);
-    if (sources.isEmpty())
-        return false;
     Q_EMIT aboutToChange(sources, true);
     auto job = KIO::move(sources, folder);
     KJobWidgets::setWindow(job, mWindow);
     job->uiDelegate()->setAutoErrorHandlingEnabled(true);
     undoManager()->recordCopyJob(job);
     track(job, i18n("Moving %1 to %2", what(sources), folderName(folder)), select);
+}
+bool SortOperations::move(const QList<QUrl> &urls, const QUrl &folder, bool select)
+{
+    const QList<QUrl> sources = usable(urls, folder, true);
+    if (sources.isEmpty())
+        return false;
+    startMove(sources, folder, select);
     return true;
 }
 bool SortOperations::copy(const QList<QUrl> &urls, const QUrl &folder, bool select)
@@ -394,6 +433,8 @@ bool SortOperations::deletePermanently(const QList<QUrl> &urls)
     for (const QUrl &url : urls)
         if (!touchesRunningWork(url))
             sources.append(url);
+    if (sources.size() < urls.size())
+        Q_EMIT notice(i18np("%1 file is still in use by a running move or copy", "%1 files are still in use by a running move or copy", urls.size() - sources.size()));
     if (sources.isEmpty())
         return false;
     // No Undo brings these back: always ask, whatever KDE's setting says.
@@ -430,7 +471,8 @@ bool SortOperations::rename(const QUrl &url, const QString &name)
         return false;
     }
     QUrl target = parentOf(url);
-    target.setPath(target.path() + QLatin1Char('/') + name);
+    const QString dir = target.path();
+    target.setPath(dir.endsWith(QLatin1Char('/')) ? dir + name : dir + QLatin1Char('/') + name);
     // A case-only change on a case-insensitive disk finds the file itself.
     if (target.isLocalFile() && QFileInfo::exists(target.toLocalFile()) && name.compare(url.fileName(), Qt::CaseInsensitive) != 0) {
         Q_EMIT notice(i18n("\"%1\" already exists here", name));
@@ -516,32 +558,57 @@ void SortOperations::paste(const QUrl &folder)
     if (!urls.isEmpty()) {
         if (!KIO::isClipboardDataCut(data)) {
             copy(urls, folder, true);
-        } else if (move(urls, folder, true)) {
-            // Cut files are pasted once.
-            QApplication::clipboard()->clear();
+        } else {
+            const QList<QUrl> sources = usable(urls, folder, true);
+            if (!sources.isEmpty()) {
+                startMove(sources, folder, true);
+                QList<QUrl> remaining;
+                for (const QUrl &url : urls)
+                    if (std::none_of(sources.cbegin(), sources.cend(), [&url](const QUrl &moved) {
+                            return sameUrl(moved, url);
+                        }))
+                        remaining.append(url);
+                if (remaining.isEmpty()) {
+                    // Cut files are pasted once.
+                    QApplication::clipboard()->clear();
+                } else {
+                    auto kept = new QMimeData;
+                    KUrlMimeData::setUrls(remaining, remaining, kept);
+                    KIO::setClipboardDataCut(kept, true);
+                    QApplication::clipboard()->setMimeData(kept);
+                }
+            }
         }
         return;
     }
     // Other content, such as an image, is saved as a new file.
+    if (folderOnItsWay(folder))
+        return;
     auto job = KIO::paste(data, folder);
     KJobWidgets::setWindow(job, mWindow);
     auto arrived = std::make_shared<QList<QUrl>>();
     connect(job, &KIO::PasteJob::itemCreated, this, [arrived](const QUrl &url) {
         arrived->append(url);
     });
-    connect(job, &KJob::result, this, [this, arrived] {
+    connect(job, &KJob::result, this, [this, job, arrived] {
+        if (job->error() && job->error() != KIO::ERR_USER_CANCELED)
+            Q_EMIT notice(i18n("Stopped: %1", job->errorString()));
+        finished(job);
         if (!arrived->isEmpty())
             Q_EMIT created(*arrived);
     });
+    started(job, i18n("Pasting into %1", folderName(folder)), {}, folder);
 }
 void SortOperations::drop(QDropEvent *event, const QUrl &folder)
 {
     const QList<QUrl> urls = KUrlMimeData::urlsFromMimeData(event->mimeData());
     if (urls.isEmpty())
         return;
-    if (std::all_of(urls.cbegin(), urls.cend(), [&folder](const QUrl &url) {
-            return sameUrl(parentOf(url), folder) || sameUrl(url, folder);
-        })) {
+    const bool explicitCopy = event->proposedAction() == Qt::CopyAction || event->dropAction() == Qt::CopyAction || (event->modifiers() & Qt::ControlModifier);
+    if (!explicitCopy
+        && std::all_of(urls.cbegin(), urls.cend(), [&folder](const QUrl &url) {
+               return sameUrl(parentOf(url), folder) || sameUrl(url, folder);
+           })) {
         // Dropped back where it came from.
         return;
     }
@@ -562,8 +629,26 @@ void SortOperations::drop(QDropEvent *event, const QUrl &folder)
     }
     auto job = KIO::drop(event, folder);
     KJobWidgets::setWindow(job, mWindow);
-    connect(job, &KIO::DropJob::copyJobStarted, this, [=, this](KIO::CopyJob *copy) {
+    connect(job, &KIO::DropJob::copyJobStarted, this, [this, job, folder](KIO::CopyJob *copy) {
         const QList<QUrl> sources = copy->srcUrls();
+        const auto abortDrop = [job, copy] {
+            const QPointer<KIO::CopyJob> subjob(copy);
+            job->kill(KJob::Quietly);
+            if (subjob && !subjob->error())
+                subjob->kill(KJob::Quietly);
+        };
+        if (folderOnItsWay(folder)) {
+            abortDrop();
+            return;
+        }
+        const int busy = std::count_if(sources.cbegin(), sources.cend(), [this](const QUrl &url) {
+            return touchesRunningWork(url);
+        });
+        if (busy > 0) {
+            Q_EMIT notice(i18np("%1 file is still in use by a running move or copy", "%1 files are still in use by a running move or copy", busy));
+            abortDrop();
+            return;
+        }
         if (copy->operationMode() == KIO::CopyJob::Move)
             Q_EMIT aboutToChange(sources, true);
         const QString text = copy->operationMode() == KIO::CopyJob::Move ? i18n("Moving %1 to %2", what(sources), folderName(folder))
@@ -572,13 +657,17 @@ void SortOperations::drop(QDropEvent *event, const QUrl &folder)
         track(copy, text);
     });
     // What arrived is selected once, when the drop is done.
+    auto top = std::make_shared<QList<QUrl>>();
     auto arrived = std::make_shared<QList<QUrl>>();
-    connect(job, &KIO::DropJob::itemCreated, this, [arrived](const QUrl &url) {
+    connect(job, &KIO::DropJob::itemCreated, this, [top, arrived, folder](const QUrl &url) {
+        if (sameUrl(parentOf(url), folder))
+            top->append(url);
         arrived->append(url);
     });
-    connect(job, &KJob::result, this, [this, arrived] {
-        if (!arrived->isEmpty())
-            Q_EMIT created(*arrived);
+    connect(job, &KJob::result, this, [this, top, arrived] {
+        const QList<QUrl> &createdUrls = !top->isEmpty() ? *top : *arrived;
+        if (!createdUrls.isEmpty())
+            Q_EMIT created(createdUrls);
     });
 }
 bool SortOperations::canUndo() const
