@@ -16,12 +16,15 @@
 #include <QClipboard>
 #include <QDir>
 #include <QDropEvent>
+#include <QFile>
 #include <QFileInfo>
 #include <QMimeData>
 #include <QStorageInfo>
 #include <QTimer>
 #include <QWidget>
 #include <memory>
+#include <sys/stat.h>
+#include <unistd.h>
 namespace Gwenview
 {
 namespace
@@ -241,6 +244,28 @@ bool SortOperations::onDifferentDisk(const QUrl &from, const QUrl &to)
     return fromStorage.isValid() && toStorage.isValid()
         && (fromStorage.device() != toStorage.device() || fromStorage.rootPath() != toStorage.rootPath());
 }
+bool SortOperations::hasTrash(const QUrl &url)
+{
+    const QStorageInfo storage = storageFor(url);
+    struct stat home, disk;
+    const QByteArray root = QFile::encodeName(storage.rootPath());
+    if (!storage.isValid() || ::stat(QFile::encodeName(QDir::homePath()).constData(), &home) != 0 || ::stat(root.constData(), &disk) != 0)
+        return false;
+    // Files on the disk of the home folder go to the trash there.
+    if (home.st_dev == disk.st_dev)
+        return true;
+    struct stat shared;
+    if (::lstat((root + "/.Trash").constData(), &shared) == 0 && S_ISDIR(shared.st_mode) && (shared.st_mode & S_ISVTX))
+        return true;
+    // The same check KIO makes, on the folder it would make.
+    const QByteArray own = root + "/.Trash-" + QByteArray::number(::getuid());
+    const bool made = ::mkdir(own.constData(), 0700) == 0;
+    struct stat trash;
+    const bool usable = ::lstat(own.constData(), &trash) == 0 && S_ISDIR(trash.st_mode) && trash.st_uid == ::getuid() && (trash.st_mode & 0777) == 0700;
+    if (made)
+        ::rmdir(own.constData());
+    return usable;
+}
 bool SortOperations::touchesRunningWork(const QUrl &url) const
 {
     for (auto it = mJobs.cbegin(); it != mJobs.cend(); ++it) {
@@ -437,8 +462,11 @@ bool SortOperations::trash(const QList<QUrl> &urls)
     connect(job, &KJob::result, this, [=, this] {
         const quint64 serial = mJustRecorded;
         mJustRecorded = 0;
-        if (!mJobs.contains(job))
+        if (!mJobs.contains(job)) {
+            // Declined when KDE asked: nothing is on its way after all.
+            Q_EMIT busyChanged();
             return;
+        }
         if (serial && !job->error())
             mHistory[serial].restoredByUndo = sources;
         if (job->error() && job->error() != KIO::ERR_USER_CANCELED)
@@ -470,8 +498,11 @@ bool SortOperations::deletePermanently(const QList<QUrl> &urls)
         started(job, i18n("Deleting %1", what(sources)), sources);
     });
     connect(job, &KJob::result, this, [=, this] {
-        if (!mJobs.contains(job))
+        if (!mJobs.contains(job)) {
+            // Declined when KDE asked: nothing is on its way after all.
+            Q_EMIT busyChanged();
             return;
+        }
         if (job->error() && job->error() != KIO::ERR_USER_CANCELED)
             Q_EMIT notice(i18n("Stopped: %1", job->errorString()));
         else if (!job->error())

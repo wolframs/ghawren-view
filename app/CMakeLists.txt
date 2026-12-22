@@ -37,6 +37,8 @@ set(gwenview_SRCS
     videopane.cpp
     videowallpage.cpp
     foldersplit.cpp
+    duplicatefinder.cpp
+    duplicatesview.cpp
     sortoperations.cpp
     sortpage.cpp
     sortpane.cpp
@@ -70,6 +72,8 @@ set(gwenview_SRCS
     videopane.h
     videowallpage.h
     foldersplit.h
+    duplicatefinder.h
+    duplicatesview.h
     sortoperations.h
     sortpage.h
     sortpane.h

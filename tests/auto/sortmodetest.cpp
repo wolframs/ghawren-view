@@ -2,6 +2,8 @@
     SPDX-License-Identifier: GPL-2.0-or-later
 */
 #include <config-gwenview.h>
+#include <app/duplicatefinder.h>
+#include <app/duplicatesview.h>
 #include <app/mainwindow.h>
 #include <app/sortoperations.h>
 #include <app/sortpage.h>
@@ -24,6 +26,7 @@
 #include <QDBusConnection>
 #endif
 #include <QDialog>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QDropEvent>
 #include <QFile>
@@ -48,6 +51,8 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTreeView>
+#include <QTreeWidget>
+#include <QPainter>
 #include <QWheelEvent>
 
 #include <KAboutData>
@@ -118,6 +123,11 @@ private Q_SLOTS:
     void doubleClickManuallyPausedInactivePlayerKeepsPause();
     void wheelOnInactiveSeekSliderDoesNotStealFocus();
     void clickingBreadcrumbInInactivePaneActivatesIt();
+    void duplicateRulesKeepTheRightFile();
+    void duplicatesAreFoundTrashedAndUndone();
+    void duplicatesLeaveChangedAndLastFilesAlone();
+    void duplicateSearchStopsAndSeesEachFileOnce();
+    void duplicatesOnADiskWithoutTrash();
     void renderedForReview();
     void slowMoveBetweenDisks();
 
@@ -133,9 +143,14 @@ private:
     void makeCurrent(SortPane *pane, const QString &name);
     void press(int key, Qt::KeyboardModifiers modifiers = Qt::NoModifier);
     void openSort(const QList<QUrl> &folders);
+    // Opens Duplicates and searches; false when czkawka_cli is not there.
+    bool searchDuplicates();
+    void makeDuplicates();
     QString mVideo;
     QString mOtherVideo;
     QTemporaryDir *mWork = nullptr;
+    // Removed once no player holds a file in it.
+    QTemporaryDir *mTrashless = nullptr;
     MainWindow *mWindow = nullptr;
 };
 
@@ -223,6 +238,8 @@ void SortModeTest::cleanup()
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     delete mWork;
     mWork = nullptr;
+    delete mTrashless;
+    mTrashless = nullptr;
 }
 
 QString SortModeTest::path(const QString &relative) const
@@ -1655,6 +1672,353 @@ void SortModeTest::slowMoveBetweenDisks()
 
 // Screenshots of a realistic sorting session, for looking at rather than
 // checking: only when GHAWREN_TEST_SCREENSHOTS names a folder.
+static DuplicateFile duplicate(const QString &path, qint64 size, qint64 modified, const QString &hash = {}, QSize dimensions = {}, qreal seconds = 0)
+{
+    return {QUrl::fromLocalFile(path), size, modified, hash, dimensions, seconds};
+}
+
+static bool savePicture(const QString &path, const QSize &size, int quality = -1)
+{
+    QImage image(800, 600, QImage::Format_RGB32);
+    QLinearGradient sky(0, 0, 800, 600);
+    sky.setColorAt(0, QColor(30, 60, 160));
+    sky.setColorAt(1, QColor(240, 170, 90));
+    QPainter painter(&image);
+    painter.fillRect(image.rect(), sky);
+    painter.setBrush(QColor(250, 240, 200));
+    painter.drawEllipse(QPoint(560, 180), 90, 90);
+    painter.setBrush(QColor(20, 50, 30));
+    painter.drawPolygon(QPolygon({QPoint(0, 600), QPoint(180, 260), QPoint(330, 600)}));
+    painter.drawPolygon(QPolygon({QPoint(260, 600), QPoint(470, 330), QPoint(720, 600)}));
+    painter.end();
+    return image.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation).save(path, nullptr, quality);
+}
+
+void SortModeTest::makeDuplicates()
+{
+    // src holds a.mp4 and c.mp4 with the same bytes, and b.mp4 of its own.
+    const QString ffmpeg = QStandardPaths::findExecutable(QStringLiteral("ffmpeg"));
+    QProcess encoder;
+    encoder.start(ffmpeg,
+                  {QStringLiteral("-loglevel"),
+                   QStringLiteral("error"),
+                   QStringLiteral("-i"),
+                   mOtherVideo,
+                   QStringLiteral("-vf"),
+                   QStringLiteral("scale=128:72"),
+                   QStringLiteral("-c:v"),
+                   QStringLiteral("mpeg4"),
+                   QStringLiteral("-y"),
+                   path(QStringLiteral("dst/b smaller.mp4"))});
+    QVERIFY(encoder.waitForFinished(20000) && encoder.exitCode() == 0);
+    QVERIFY(savePicture(path(QStringLiteral("src/hills.png")), QSize(800, 600)));
+    QVERIFY(savePicture(path(QStringLiteral("src/sub/hills.jpg")), QSize(400, 300), 80));
+}
+
+bool SortModeTest::searchDuplicates()
+{
+    if (DuplicateFinder::program().isEmpty())
+        return false;
+    press(Qt::Key_D, Qt::ControlModifier);
+    DuplicatesView *view = page()->duplicates();
+    QSignalSpy finished(view, &DuplicatesView::searchFinished);
+    [&] {
+        QTRY_VERIFY(view->list()->hasFocus());
+        press(Qt::Key_F5);
+        QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 60000);
+    }();
+    return finished.size() == 1;
+}
+
+void SortModeTest::duplicateRulesKeepTheRightFile()
+{
+    using Keep = DuplicateFinder::Keep;
+    const QString hash = QStringLiteral("h1");
+    // Of identical files the plain name stays, then the older one.
+    const DuplicateGroup identical{duplicate(QStringLiteral("/in/clip (1).mp4"), 10, 100, hash),
+                                   duplicate(QStringLiteral("/in/clip.mp4"), 10, 200, hash),
+                                   duplicate(QStringLiteral("/keep/clip.mp4"), 10, 150, hash)};
+    QCOMPARE(DuplicateFinder::marks(identical, Keep::OneOfIdentical), (QList<bool>{true, true, false}));
+    QVERIFY(DuplicateFinder::isIdentical(identical));
+    // Similar files are left for the eye, and a cut is never a spare copy.
+    const DuplicateGroup similar{duplicate(QStringLiteral("/in/big.mp4"), 900, 100, {}, QSize(1280, 720), 60),
+                                 duplicate(QStringLiteral("/in/sharp.mp4"), 500, 200, {}, QSize(1920, 1080), 60.4),
+                                 duplicate(QStringLiteral("/in/cut.mp4"), 300, 300, {}, QSize(1280, 720), 41)};
+    QCOMPARE(DuplicateFinder::marks(similar, Keep::OneOfIdentical), (QList<bool>{false, false, false}));
+    QVERIFY(!DuplicateFinder::isIdentical(similar));
+    QCOMPARE(DuplicateFinder::marks(similar, Keep::BestQuality), (QList<bool>{true, false, false}));
+    QCOMPARE(DuplicateFinder::marks(similar, Keep::Biggest), (QList<bool>{false, true, false}));
+    QCOMPARE(DuplicateFinder::marks(similar, Keep::Oldest), (QList<bool>{false, true, false}));
+    QCOMPARE(DuplicateFinder::marks(similar, Keep::Newest), (QList<bool>{false, false, false}));
+    // Keeping a folder's own marks only what is elsewhere, and nothing when
+    // the folder has no copy.
+    const QString kept = QFileInfo(path(QStringLiteral("dst"))).canonicalFilePath();
+    const DuplicateGroup across{duplicate(kept + QStringLiteral("/x.mp4"), 10, 100, hash), duplicate(QStringLiteral("/in/x.mp4"), 10, 50, hash)};
+    QCOMPARE(DuplicateFinder::marks(across, Keep::InFolder, url(QStringLiteral("dst"))), (QList<bool>{false, true}));
+    QCOMPARE(DuplicateFinder::marks(identical, Keep::InFolder, url(QStringLiteral("dst"))), (QList<bool>{false, false, false}));
+    // Groups of different searches that share a file become one, with what
+    // each of them knew.
+    const QList<DuplicateGroup> merged = DuplicateFinder::merged(
+        {{duplicate(QStringLiteral("/a"), 10, 1, hash), duplicate(QStringLiteral("/b"), 10, 2, hash)},
+         {duplicate(QStringLiteral("/p"), 900, 1), duplicate(QStringLiteral("/q"), 800, 1)},
+         {duplicate(QStringLiteral("/b"), 10, 2, {}, QSize(64, 48), 5), duplicate(QStringLiteral("/c"), 20, 3, {}, QSize(32, 24), 5)}});
+    QCOMPARE(merged.size(), 2);
+    QCOMPARE(merged[0].size(), 2);
+    QCOMPARE(merged[1].size(), 3);
+    QCOMPARE(merged[1][0].url.path(), QStringLiteral("/c"));
+    QCOMPARE(merged[1][2].hash, hash);
+    QCOMPARE(merged[1][2].dimensions, QSize(64, 48));
+    // Both shapes czkawka writes.
+    QCOMPARE(DuplicateFinder::parse(R"({"5":[[{"path":"/a","size":5,"modified_date":7,"hash":"z"},{"path":"/b","size":5,"modified_date":8,"hash":"z"}]]})").value(0).size(), 2);
+    const auto video = DuplicateFinder::parse(R"([[{"path":"/a","size":5,"width":4,"height":3,"duration":1.5},{"path":"/b","size":6,"width":null}]])");
+    QCOMPARE(video.value(0).value(0).seconds, 1.5);
+    QCOMPARE(video.value(0).value(0).dimensions, QSize(4, 3));
+    QVERIFY(DuplicateFinder::parse("[]").isEmpty());
+    QVERIFY(DuplicateFinder::parse("{}").isEmpty());
+}
+
+void SortModeTest::duplicatesAreFoundTrashedAndUndone()
+{
+    makeDuplicates();
+    openSort({url(QStringLiteral("src")), url(QStringLiteral("dst"))});
+    makeCurrent(pane(1), QStringLiteral("a.mp4"));
+    QTRY_VERIFY_WITH_TIMEOUT(pane(1)->player()->isPlaying(), 10000);
+    if (!searchDuplicates())
+        QSKIP("czkawka_cli is not installed: run scripts/fetch-czkawka.sh");
+    DuplicatesView *view = page()->duplicates();
+    QVERIFY(view->isVisible());
+    QVERIFY(!pane(1)->isVisible());
+    QVERIFY(!pane(1)->player()->isPlaying());
+    // The same bytes, the smaller video in the other folder, and the
+    // smaller picture in a subfolder.
+    QCOMPARE(view->groupCount(), 3);
+    // Only the identical copy comes ticked.
+    const QList<QUrl> marked = view->markedUrls();
+    QCOMPARE(marked.size(), 1);
+    QVERIFY(marked.first() == url(QStringLiteral("src/a.mp4")) || marked.first() == url(QStringLiteral("src/c.mp4")));
+
+    // The arrow keys go from file to file, past the groups' headings.
+    press(Qt::Key_Home);
+    QSet<QUrl> visited{view->currentUrl()};
+    for (int i = 0; i < 5; ++i) {
+        press(Qt::Key_Down);
+        visited.insert(view->currentUrl());
+    }
+    QCOMPARE(visited.size(), 6);
+    QVERIFY(!visited.contains(QUrl()));
+    press(Qt::Key_P);
+    press(Qt::Key_P);
+    QCOMPARE(view->list()->indexOfTopLevelItem(view->list()->currentItem()->parent()), 0);
+    press(Qt::Key_Up);
+    QVERIFY(view->currentUrl().isValid());
+
+    // The copies play side by side, only the current one heard.
+    view->setCurrentUrl(url(QStringLiteral("src/b.mp4")));
+    QCOMPARE(view->players().size(), 2);
+    for (SortPlayer *player : view->players())
+        QTRY_VERIFY_WITH_TIMEOUT(player->player()->position() > 200, 10000);
+    const QList<SortPlayer *> shown = view->players();
+    QCOMPARE(std::count_if(shown.cbegin(), shown.cend(), [](SortPlayer *player) {
+                 return player->isAudible();
+             }),
+             1);
+    press(Qt::Key_Space);
+    for (SortPlayer *player : view->players())
+        QTRY_COMPARE(player->player()->playbackState(), QMediaPlayer::PausedState);
+    // K keeps this one: the other is ticked. X does not untick the last.
+    press(Qt::Key_K);
+    QVERIFY(view->markedUrls().contains(url(QStringLiteral("dst/b smaller.mp4"))));
+    press(Qt::Key_X);
+    QVERIFY(!view->markedUrls().contains(url(QStringLiteral("src/b.mp4"))));
+    QVERIFY(page()->statusText().contains(QStringLiteral("One file of each group stays")));
+
+    press(Qt::Key_Return, Qt::ControlModifier);
+    QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(path(QStringLiteral("dst/b smaller.mp4"))), 10000);
+    QTRY_VERIFY(!QFileInfo::exists(marked.first().toLocalFile()));
+    QVERIFY(QFileInfo::exists(path(QStringLiteral("src/b.mp4"))));
+    QCOMPARE(QFileInfo::exists(path(QStringLiteral("src/a.mp4"))) + QFileInfo::exists(path(QStringLiteral("src/c.mp4"))), 1);
+    QTRY_COMPARE(view->groupCount(), 1);
+    // Still in the list, on the group that is left.
+    QTRY_VERIFY(view->list()->hasFocus());
+    QTRY_VERIFY(view->currentUrl().fileName().startsWith(QStringLiteral("hills")));
+
+    // Undo brings files and groups back.
+    QTRY_VERIFY(page()->operations()->canUndo());
+    press(Qt::Key_Z, Qt::ControlModifier);
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(path(QStringLiteral("dst/b smaller.mp4"))), 10000);
+    QTRY_COMPARE(view->groupCount(), 3);
+    QVERIFY(QFileInfo::exists(marked.first().toLocalFile()));
+
+    // Best quality ticks the smaller picture too.
+    view->mark(DuplicateFinder::Keep::BestQuality);
+    QVERIFY(view->markedUrls().contains(url(QStringLiteral("src/sub/hills.jpg"))));
+    QVERIFY(view->markedUrls().contains(url(QStringLiteral("dst/b smaller.mp4"))));
+    QCOMPARE(view->markedUrls().size(), 3);
+
+    // Enter shows the file in its folder; Ctrl+D comes back to the results.
+    view->setCurrentUrl(url(QStringLiteral("src/sub/hills.jpg")));
+    press(Qt::Key_Return);
+    QVERIFY(!page()->isDuplicatesVisible());
+    QVERIFY(pane(1)->isVisible());
+    QTRY_COMPARE(pane(1)->currentItem().name(), QStringLiteral("hills.jpg"));
+    QTRY_VERIFY(pane(1)->view()->hasFocus());
+    press(Qt::Key_D, Qt::ControlModifier);
+    QVERIFY(page()->isDuplicatesVisible());
+    QCOMPARE(view->groupCount(), 3);
+    // One Escape leaves the duplicates, not Sort mode.
+    press(Qt::Key_Escape);
+    QTRY_VERIFY(!page()->isDuplicatesVisible());
+    QVERIFY(page()->isVisible());
+    for (SortPlayer *player : view->players())
+        QVERIFY(!player->isPlaying());
+}
+
+void SortModeTest::duplicatesLeaveChangedAndLastFilesAlone()
+{
+    openSort({url(QStringLiteral("src")), url(QStringLiteral("dst"))});
+    makeCurrent(pane(1), QStringLiteral("b.mp4"));
+    if (!searchDuplicates())
+        QSKIP("czkawka_cli is not installed: run scripts/fetch-czkawka.sh");
+    DuplicatesView *view = page()->duplicates();
+    QCOMPARE(view->groupCount(), 1);
+    const QUrl spare = view->markedUrls().value(0);
+    const QUrl stays = spare == url(QStringLiteral("src/a.mp4")) ? url(QStringLiteral("src/c.mp4")) : url(QStringLiteral("src/a.mp4"));
+    // While one copy is on its way to the trash, the other stays, however
+    // fast the keys come.
+    view->trashMarked();
+    view->setCurrentUrl(spare);
+    press(Qt::Key_K);
+    press(Qt::Key_Return, Qt::ControlModifier);
+    QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(spare.toLocalFile()), 10000);
+    QTest::qWait(500);
+    QVERIFY(QFileInfo::exists(stays.toLocalFile()));
+    QTRY_VERIFY(page()->operations()->canUndo());
+    press(Qt::Key_Z, Qt::ControlModifier);
+    QTRY_COMPARE_WITH_TIMEOUT(view->groupCount(), 1, 10000);
+    view->mark(DuplicateFinder::Keep::OneOfIdentical);
+    QCOMPARE(view->markedUrls(), QList<QUrl>{spare});
+    // Del on the whole group leaves it alone.
+    view->list()->selectAll();
+    press(Qt::Key_Delete);
+    QTRY_VERIFY(page()->statusText().contains(QStringLiteral("left alone")));
+    // The one that would stay was replaced meanwhile: the other is no spare
+    // copy any more.
+    const QString kept = stays.toLocalFile();
+    QVERIFY(QFile::remove(kept));
+    QVERIFY(QFile::copy(mOtherVideo, kept));
+    view->trashMarked();
+    QTest::qWait(500);
+    QVERIFY(QFileInfo::exists(spare.toLocalFile()));
+    // It is back but the marked one changed.
+    QVERIFY(QFile::remove(kept));
+    QVERIFY(QFile::copy(mVideo, kept));
+    QFile file(spare.toLocalFile());
+    QVERIFY(file.open(QIODevice::Append));
+    file.write("more");
+    file.close();
+    view->trashMarked();
+    QTest::qWait(500);
+    QVERIFY(QFileInfo::exists(spare.toLocalFile()));
+    QVERIFY(QFileInfo::exists(kept));
+    QCOMPARE(page()->operations()->runningCount(), 0);
+}
+
+void SortModeTest::duplicateSearchStopsAndSeesEachFileOnce()
+{
+    if (DuplicateFinder::program().isEmpty())
+        QSKIP("czkawka_cli is not installed: run scripts/fetch-czkawka.sh");
+    // One file reached by a linked folder, a linked file, a folder named
+    // twice and one inside another is still one file.
+    QVERIFY(QFile::remove(path(QStringLiteral("src/c.mp4"))));
+    QVERIFY(QFile::copy(mVideo, path(QStringLiteral("src/sub/only.webm"))));
+    QVERIFY(QFile::remove(path(QStringLiteral("src/a.mp4"))));
+    QVERIFY(QFile::link(path(QStringLiteral("src")), path(QStringLiteral("linked"))));
+    QVERIFY(QFile::link(path(QStringLiteral("src/b.mp4")), path(QStringLiteral("dst/b.mp4"))));
+    DuplicateSearch search;
+    search.folders = {url(QStringLiteral("src")), url(QStringLiteral("linked")), url(QStringLiteral("src/")), url(QStringLiteral("src/sub")), url(QStringLiteral("dst"))};
+    DuplicateFinder finder;
+    QSignalSpy finished(&finder, &DuplicateFinder::finished);
+    QSignalSpy stopped(&finder, &DuplicateFinder::stopped);
+    QSignalSpy failed(&finder, &DuplicateFinder::failed);
+    QSignalSpy progress(&finder, &DuplicateFinder::progress);
+    finder.start(search);
+    QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 1, 60000);
+    QVERIFY(finished.first().first().value<QList<DuplicateGroup>>().isEmpty());
+    // Numbers came through the pseudo-terminal.
+    QVERIFY(std::any_of(progress.cbegin(), progress.cend(), [](const QList<QVariant> &arguments) {
+        return arguments.at(1).toInt() >= 0;
+    }));
+    // A stopped search reports no result, and the next one runs.
+    for (int i = 0; i < 12; ++i)
+        QVERIFY(encode(QStandardPaths::findExecutable(QStringLiteral("ffmpeg")),
+                       QStringLiteral("gradients=size=640x360:rate=25:seed=%1").arg(i + 1),
+                       path(QStringLiteral("other/%1.mp4").arg(i))));
+    search.folders = {url(QStringLiteral("other"))};
+    finder.start(search);
+    finder.stop();
+    QTRY_COMPARE_WITH_TIMEOUT(stopped.size(), 1, 10000);
+    QCOMPARE(finished.size(), 1);
+    QVERIFY(!finder.isRunning());
+    finder.start(search);
+    QTRY_COMPARE_WITH_TIMEOUT(finished.size(), 2, 60000);
+    // Nothing to search is said, not searched.
+    search.folders = {url(QStringLiteral("nowhere"))};
+    finder.start(search);
+    QCOMPARE(failed.size(), 1);
+    QVERIFY(!finder.isRunning());
+}
+
+void SortModeTest::duplicatesOnADiskWithoutTrash()
+{
+    QVERIFY(SortOperations::hasTrash(url(QStringLiteral("src/a.mp4"))));
+    const QString disk = qEnvironmentVariable("GHAWREN_SORT_NO_TRASH");
+    if (disk.isEmpty())
+        QSKIP("GHAWREN_SORT_NO_TRASH names no folder on a disk without a trash");
+    mTrashless = new QTemporaryDir(disk + QStringLiteral("/ghawren-no-trash-XXXXXX"));
+    const QTemporaryDir &work = *mTrashless;
+    QVERIFY(work.isValid());
+    const QString first = work.filePath(QStringLiteral("clip.mp4"));
+    const QString second = work.filePath(QStringLiteral("clip (1).mp4"));
+    QVERIFY(QFile::copy(mVideo, first));
+    QVERIFY(QFile::copy(mVideo, second));
+    QVERIFY(!SortOperations::hasTrash(QUrl::fromLocalFile(first)));
+    openSort({QUrl::fromLocalFile(work.path()), url(QStringLiteral("dst"))});
+    makeCurrent(pane(1), QStringLiteral("clip.mp4"));
+    QVERIFY(searchDuplicates());
+    DuplicatesView *view = page()->duplicates();
+    QCOMPARE(view->markedUrls(), QList<QUrl>{QUrl::fromLocalFile(second)});
+    QVERIFY(view->findChild<QToolButton *>(QStringLiteral("duplicatesTrash"))->text().startsWith(QStringLiteral("Delete")));
+    // Refused, nothing happens; agreed to, it is gone.
+    const auto answer = [](bool agree) {
+        auto dialog = QApplication::activeModalWidget();
+        const auto buttons = dialog ? dialog->findChildren<QPushButton *>() : QList<QPushButton *>();
+        for (QPushButton *button : buttons) {
+            auto box = qobject_cast<QDialogButtonBox *>(button->parentWidget());
+            const auto role = box ? box->buttonRole(button) : QDialogButtonBox::InvalidRole;
+            const bool agrees = role == QDialogButtonBox::AcceptRole || role == QDialogButtonBox::YesRole;
+            if (box && agrees == agree) {
+                button->click();
+                return true;
+            }
+        }
+        return false;
+    };
+    press(Qt::Key_Return, Qt::ControlModifier);
+    QTRY_VERIFY(QApplication::activeModalWidget());
+    QVERIFY(answer(false));
+    QTRY_VERIFY(!QApplication::activeModalWidget());
+    QTest::qWait(500);
+    QVERIFY(QFileInfo::exists(second));
+    QCOMPARE(view->groupCount(), 1);
+    view->focusList();
+    press(Qt::Key_Return, Qt::ControlModifier);
+    QTRY_VERIFY(QApplication::activeModalWidget());
+    QVERIFY(answer(true));
+    QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(second), 10000);
+    QVERIFY(QFileInfo::exists(first));
+    QTRY_COMPARE(view->groupCount(), 0);
+}
+
 void SortModeTest::renderedForReview()
 {
     const QString screenshots = qEnvironmentVariable("GHAWREN_TEST_SCREENSHOTS");
@@ -1709,6 +2073,31 @@ void SortModeTest::renderedForReview()
         },
         Qt::QueuedConnection);
     QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(menuShot), 10000);
+
+    // The duplicates of these folders.
+    if (DuplicateFinder::program().isEmpty())
+        return;
+    QVERIFY(QFile::copy(path(QStringLiteral("Inbox/drone-flight.mp4")), path(QStringLiteral("Keep/Concerts/drone-flight (1).mp4"))));
+    QProcess smaller;
+    smaller.start(ffmpeg,
+                  {QStringLiteral("-i"),
+                   path(QStringLiteral("Inbox/concert-2024-front-row.mp4")),
+                   QStringLiteral("-vf"),
+                   QStringLiteral("scale=160:90"),
+                   QStringLiteral("-y"),
+                   path(QStringLiteral("Keep/Concerts/front-row.mp4"))});
+    QVERIFY(smaller.waitForFinished(20000) && smaller.exitCode() == 0);
+    QVERIFY(savePicture(path(QStringLiteral("Inbox/hills.png")), QSize(800, 600)));
+    QVERIFY(savePicture(path(QStringLiteral("Maybe/hills-web.jpg")), QSize(400, 300), 80));
+    page()->setPaneCount(3);
+    makeCurrent(pane(1), QStringLiteral("concert-2024-front-row.mp4"));
+    QVERIFY(searchDuplicates());
+    DuplicatesView *view = page()->duplicates();
+    view->setCurrentUrl(url(QStringLiteral("Inbox/concert-2024-front-row.mp4")));
+    for (SortPlayer *player : view->players())
+        QTRY_VERIFY_WITH_TIMEOUT(player->player()->position() > 1500, 10000);
+    QTest::qWait(500);
+    QVERIFY(mWindow->screen()->grabWindow(mWindow->winId()).save(screenshots + QStringLiteral("/duplicates.png")));
 }
 
 QTEST_MAIN(SortModeTest)

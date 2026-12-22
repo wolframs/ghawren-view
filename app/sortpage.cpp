@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "sortpage.h"
+#include "duplicatesview.h"
 #include "sortpane.h"
 #include "sortplayer.h"
 #include "videopane.h"
@@ -32,6 +33,7 @@
 #include <QToolButton>
 #include <QTreeView>
 #include <QVBoxLayout>
+#include <QTreeWidget>
 #include <lib/mimetypeutils.h>
 namespace Gwenview
 {
@@ -83,6 +85,7 @@ QList<SortPage::KeyHint> SortPage::keyHints()
         {i18n("Tab, Ctrl+1…4"), i18n("other pane")},
         {i18n("Enter, Backspace"), i18n("open folder, go up")},
         {i18n("Ctrl+F"), i18n("filter")},
+        {i18n("Ctrl+D"), i18n("find duplicates")},
         {i18n("Ctrl+Enter"), i18n("play on the wall")},
         {i18n("Esc Esc"), i18n("back to browsing")},
         {i18n("?"), i18n("hide these hints")},
@@ -115,6 +118,10 @@ SortPage::SortPage(QWidget *parent)
     mPlayAllButton->setCheckable(true);
     mPlayAllButton->setObjectName(QStringLiteral("sortPlayAll"));
     headerLayout->addWidget(mPlayAllButton);
+    mDuplicatesButton = headerButton(header, "edit-duplicate", i18n("Duplicates"), i18n("Find pictures and videos you have more than once in these folders (Ctrl+D)"));
+    mDuplicatesButton->setCheckable(true);
+    mDuplicatesButton->setObjectName(QStringLiteral("sortDuplicates"));
+    headerLayout->addWidget(mDuplicatesButton);
     headerLayout->addSpacing(8);
     auto separator = new QFrame(header);
     separator->setFrameShape(QFrame::VLine);
@@ -155,6 +162,8 @@ SortPage::SortPage(QWidget *parent)
     mSplitter = new QSplitter(Qt::Horizontal, this);
     mSplitter->setChildrenCollapsible(false);
     mSplitter->setHandleWidth(4);
+    mDuplicates = new DuplicatesView(mOperations, this);
+    mDuplicates->hide();
     mKeyHints = new QLabel(this);
     mKeyHints->setWordWrap(true);
     mKeyHints->setTextFormat(Qt::RichText);
@@ -165,6 +174,7 @@ SortPage::SortPage(QWidget *parent)
     layout->setSpacing(0);
     layout->addWidget(header);
     layout->addWidget(mSplitter, 1);
+    layout->addWidget(mDuplicates, 1);
     layout->addWidget(mKeyHints);
 
     mNoticeTimer = new QTimer(this);
@@ -188,6 +198,24 @@ SortPage::SortPage(QWidget *parent)
         mPlayAll = all;
         updateAudio();
         scheduleSave();
+    });
+    connect(mDuplicatesButton, &QToolButton::toggled, this, &SortPage::setDuplicatesVisible);
+    connect(mDuplicates, &DuplicatesView::closeRequested, this, [this] {
+        setDuplicatesVisible(false);
+    });
+    connect(mDuplicates, &DuplicatesView::notice, this, &SortPage::notice);
+    connect(mDuplicates, &DuplicatesView::muteRequested, this, &SortPage::setMuted);
+    connect(mDuplicates, &DuplicatesView::showInFolderRequested, this, [this](const QUrl &url) {
+        setDuplicatesVisible(false);
+        SortPane *pane = activePane() ? activePane() : mPanes.value(0);
+        if (!pane || !url.isValid())
+            return;
+        pane->setUrl(url.adjusted(QUrl::RemoveFilename | QUrl::StripTrailingSlash));
+        pane->select({url}, true);
+    });
+    connect(mDuplicates, &DuplicatesView::searchFinished, this, [this](int groups) {
+        if (!isDuplicatesVisible())
+            notice(groups > 0 ? i18np("Found %1 group of duplicates; Ctrl+D shows it", "Found %1 groups of duplicates; Ctrl+D shows them", groups) : i18n("No duplicates found"));
     });
     connect(mMuteButton, &QToolButton::toggled, this, &SortPage::setMuted);
     connect(mVolume, &QSlider::valueChanged, this, [this] {
@@ -227,6 +255,7 @@ SortPage::SortPage(QWidget *parent)
     });
     connect(mOperations, &SortOperations::removed, this, &SortPage::filesRemoved);
     connect(mOperations, &SortOperations::created, this, &SortPage::selectCreated);
+    connect(mOperations, &SortOperations::created, mDuplicates, &DuplicatesView::filesReturned);
     connect(mOperations, &SortOperations::notice, this, &SortPage::notice);
     connect(mOperations, &SortOperations::undoChanged, this, &SortPage::updateHeader);
     connect(qApp, &QApplication::focusChanged, this, [this](QWidget *, QWidget *now) {
@@ -334,6 +363,7 @@ void SortPage::setActive(bool active)
         // Out of sight, nothing keeps decoding or holds a file open.
         for (SortPane *pane : std::as_const(mPanes))
             pane->player()->suspend();
+        mDuplicates->setActive(false);
         mEscapeTimer->stop();
         saveConfig();
         return;
@@ -347,7 +377,10 @@ void SortPage::setActive(bool active)
     else
         syncFocusToActivePane();
     updateAudio();
-    if (mActivePane)
+    if (isDuplicatesVisible()) {
+        mDuplicates->setActive(true);
+        QTimer::singleShot(0, mDuplicates, &DuplicatesView::focusList);
+    } else if (mActivePane)
         QTimer::singleShot(0, this, [this, pane = mActivePane] {
             if (pane && pane == mActivePane)
                 syncFocusToActivePane();
@@ -495,7 +528,7 @@ void SortPage::setActivePane(SortPane *pane)
 }
 void SortPage::syncFocusToActivePane()
 {
-    if (!mActive || !mActivePane || !isVisible() || QApplication::activePopupWidget() || QApplication::activeModalWidget())
+    if (!mActive || !mActivePane || !isVisible() || isDuplicatesVisible() || QApplication::activePopupWidget() || QApplication::activeModalWidget())
         return;
     QWidget *focus = QApplication::focusWidget();
     if (focus && (paneOf(focus) == mActivePane || focus->window() != window()))
@@ -509,16 +542,53 @@ SortPane *SortPage::paneOf(const QWidget *widget) const
             return pane;
     return nullptr;
 }
+bool SortPage::isDuplicatesVisible() const
+{
+    return !mDuplicates->isHidden();
+}
+void SortPage::setDuplicatesVisible(bool visible)
+{
+    if (mDuplicatesButton->isChecked() != visible) {
+        const QSignalBlocker blocker(mDuplicatesButton);
+        mDuplicatesButton->setChecked(visible);
+    }
+    if (visible == isDuplicatesVisible())
+        return;
+    if (visible) {
+        QList<QUrl> folders;
+        for (SortPane *pane : std::as_const(mPanes))
+            folders.append(pane->url());
+        mDuplicates->setFolders(folders);
+    }
+    // What is about to hide hands the keyboard over first.
+    mSplitter->setVisible(!visible);
+    mDuplicates->setVisible(visible);
+    // These are about the panes.
+    for (QAbstractButton *button : mPaneCountGroup->buttons())
+        button->setEnabled(!visible);
+    mVideosOnlyButton->setEnabled(!visible);
+    mPlayAllButton->setEnabled(!visible);
+    mDuplicates->setActive(visible && mActive);
+    updateAudio();
+    updateKeyHints();
+    updateProgress();
+    if (visible)
+        mDuplicates->focusList();
+    else if (mActivePane && mActive)
+        mActivePane->focusList();
+}
 void SortPage::updateAudio()
 {
     const qreal volume = mVolume->value() / 100.0;
+    const bool covered = isDuplicatesVisible();
+    mDuplicates->setSound(mMuted, volume);
     for (SortPane *pane : std::as_const(mPanes)) {
-        pane->player()->setAudible(pane == mActivePane);
+        pane->player()->setAudible(pane == mActivePane && !covered);
         pane->player()->setMuted(mMuted);
         pane->player()->setVolume(volume);
         // Unless all panes play, the others wait where they are: one
         // decoder at a time, and nothing moving at the edge of sight.
-        pane->player()->setBackground(!mPlayAll && pane != mActivePane && mActive);
+        pane->player()->setBackground(((!mPlayAll && pane != mActivePane) || covered) && mActive);
     }
     mMuteButton->setIcon(wallIcon({mMuted ? "audio-volume-muted" : "audio-volume-high"}));
     mMuteButton->setToolTip(mMuted ? i18n("Unmute the players") : i18n("Mute the players. Only the pane you work in is heard."));
@@ -565,7 +635,8 @@ void SortPage::setKeyHintsVisible(bool visible)
 void SortPage::updateKeyHints()
 {
     QStringList parts;
-    for (const KeyHint &hint : keyHints())
+    const QList<KeyHint> hints = isDuplicatesVisible() ? DuplicatesView::keyHints() : keyHints();
+    for (const KeyHint &hint : hints)
         parts << QStringLiteral("<b>%1</b>&nbsp;%2").arg(hint.keys.toHtmlEscaped(), hint.action.toHtmlEscaped());
     mKeyHints->setText(parts.join(QStringLiteral(" &nbsp;·&nbsp; ")));
 }
@@ -615,12 +686,17 @@ void SortPage::updateProgress()
         mStatus->setText(fresh ? mNotice : mOperations->progressText());
         return;
     }
+    if (mNotice.isEmpty() && isDuplicatesVisible()) {
+        mStatus->setText(i18n("K keeps only the current file of a group; Ctrl+Enter trashes what is ticked."));
+        return;
+    }
     mStatus->setText(!mNotice.isEmpty() ? mNotice : i18n("Click a file to play it. Alt+1…%1 moves the selection to that pane.", mPanes.size()));
 }
 void SortPage::releaseFiles(const QList<QUrl> &urls, bool keepPosition)
 {
     for (SortPane *pane : std::as_const(mPanes))
         pane->player()->release(urls, keepPosition);
+    mDuplicates->release(urls, keepPosition);
 }
 void SortPage::filesMoved(const UrlMoves &moves)
 {
@@ -631,9 +707,11 @@ void SortPage::filesMoved(const UrlMoves &moves)
         if (!folder.matches(pane->url(), QUrl::StripTrailingSlash))
             pane->setUrl(folder);
     }
+    mDuplicates->filesMoved(moves);
 }
 void SortPage::filesRemoved(const QList<QUrl> &urls)
 {
+    mDuplicates->filesRemoved(urls);
     for (SortPane *pane : std::as_const(mPanes)) {
         // A player still showing a file that is gone shows nothing instead.
         const QUrl shown = pane->player()->item().url();
@@ -853,6 +931,9 @@ void SortPage::showContextMenu(SortPane *pane, const QPoint &globalPos)
         });
     }
     menu.addSeparator();
+    add(&menu, "edit-duplicate", i18n("Find Duplicates…"), QKeySequence(Qt::CTRL | Qt::Key_D), [this] {
+        setDuplicatesVisible(true);
+    });
     QAction *hidden = add(&menu, "view-hidden", i18n("Show Hidden Files"), QKeySequence(Qt::CTRL | Qt::Key_H), [this] {
         setShowHidden(!mShowHidden);
     });
@@ -862,6 +943,19 @@ void SortPage::showContextMenu(SortPane *pane, const QPoint &globalPos)
 }
 std::function<void()> SortPage::sortKey(QWidget *focus, const QKeyEvent *event)
 {
+    if (isDuplicatesVisible()) {
+        if (!mDuplicates->isAncestorOf(focus))
+            return {};
+        if (event->key() == Qt::Key_D && event->modifiers() == Qt::ControlModifier)
+            return [this] {
+                setDuplicatesVisible(false);
+            };
+        if (event->key() == Qt::Key_Question)
+            return [this] {
+                setKeyHintsVisible(mKeyHints->isHidden());
+            };
+        return mDuplicates->actionFor(event);
+    }
     SortPane *pane = paneOf(focus);
     if (!pane)
         return {};
@@ -1037,6 +1131,12 @@ std::function<void()> SortPage::sortKey(QWidget *focus, const QKeyEvent *event)
                 pane->focusFilter();
             });
         break;
+    case Qt::Key_D:
+        if (control)
+            return run([this] {
+                setDuplicatesVisible(true);
+            });
+        break;
     case Qt::Key_H:
         if (control)
             return run([this] {
@@ -1110,6 +1210,14 @@ bool SortPage::eventFilter(QObject *watched, QEvent *event)
             event->accept();
             return true;
         }
+        if (isDuplicatesVisible()) {
+            if (!key->isAutoRepeat())
+                QMetaObject::invokeMethod(this, [this] {
+                    setDuplicatesVisible(false);
+                }, Qt::QueuedConnection);
+            event->accept();
+            return true;
+        }
         // Leaving stops the players, so one stray Escape only asks.
         if (mEscapeTimer->isActive() && !key->isAutoRepeat()) {
             mEscapeTimer->stop();
@@ -1125,7 +1233,7 @@ bool SortPage::eventFilter(QObject *watched, QEvent *event)
     // The list's own keys: moving through it, selecting, type-ahead search.
     // They come before the window's single-key shortcuts for the hidden
     // browser, such as Home and End.
-    if (paneOf(focus) && focus == paneOf(focus)->view()) {
+    if ((paneOf(focus) && focus == paneOf(focus)->view()) || focus == mDuplicates->list()) {
         const int code = key->key();
         const bool navigation = code == Qt::Key_Up || code == Qt::Key_Down || code == Qt::Key_PageUp || code == Qt::Key_PageDown || code == Qt::Key_Home
             || code == Qt::Key_End;

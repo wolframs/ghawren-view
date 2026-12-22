@@ -79,6 +79,9 @@ public:
     static QUrl relocated(const QUrl &url, const UrlMoves &moves);
     // Whether two local paths live on different disks or mount points.
     static bool onDifferentDisk(const QUrl &from, const QUrl &to);
+    // Whether KIO can trash a local file: some network shares cannot hold
+    // the private folder it wants, and trashing there only fails.
+    static bool hasTrash(const QUrl &url);
 Q_SIGNALS:
     // Before a job touches these files: whatever holds them open lets go.
     // When they are leaving their folder, views step past them.

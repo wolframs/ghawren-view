@@ -50,3 +50,5 @@ if [ -d build-deps/usr ]; then
 fi
 cmake "$@"
 cmake --build build --target gwenview videowalltest sortmodetest -j "${GHAWREN_BUILD_JOBS:-6}"
+# Only Sort mode's Duplicates needs it, so a failed download is no failed build.
+./scripts/fetch-czkawka.sh || printf '%s\n' 'Searching for duplicates will not work until scripts/fetch-czkawka.sh succeeds' >&2

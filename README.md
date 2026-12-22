@@ -31,6 +31,7 @@ Gwenview is a lovely way to browse a folder of media, but it plays one video at 
 - ↩️ **Undo** for closing, clearing and replacing panes, and a paused wall waiting for you after a restart.
 - 🎛️ **Desktop media keys** and MPRIS control the pane you are listening to.
 - 🗂️ **Sort mode** for cleaning up: two to four folders side by side, each with a player. Click a clip and it plays; `Alt+2` moves it to the second folder and the next clip starts. Every move, rename and trash can be undone.
+- 👯 **Duplicates**: finds the pictures and videos you have twice, also in another size, quality or format, and plays the copies side by side so you can keep the right one.
 
 <table>
 <tr>
@@ -107,6 +108,22 @@ Add it to the app launcher with `./scripts/install-launcher.sh`. The launcher al
 
 `Ctrl+A` selects the files of a folder; a second `Ctrl+A` adds the subfolders, so a filtered list never sweeps folders into a move by accident.
 
+**Duplicates** (`Ctrl+D`) searches the panes' folders, and any you add, for pictures and videos you have more than once: files with the same bytes, and, unless switched off, similar videos and similar pictures in another size, quality or format. [czkawka](https://github.com/qarmin/czkawka) does the comparing. The first search looks into every video and takes a while (about three minutes for 200 clips on a network share); later ones only look into new files. **Likeness** sets how alike similar files must look.
+
+The copies are listed in groups, the most space to gain first, and those of the current group play side by side below. Ticked files go when you press `Ctrl+Enter`. Only byte-identical copies come ticked, keeping the one without a "(1)" in its name, then the older one; similar files are yours to judge, with `K` to keep only the current one, or by a rule under **Tick**: best quality, biggest, newest, oldest, or what another folder has too. The rules leave a file alone when its length differs from the one that stays.
+
+One file of every group always stays, and a file that changed since the search is left alone. Trashed copies come back with `Ctrl+Z`. A disk that cannot have a trash, such as some network shares, says so in the list: files there are deleted for good, always after asking.
+
+| Key | In Duplicates |
+| --- | --- |
+| `↑` `↓` / `N` `P` | Next file / next and previous group |
+| `K` / `X` | Keep only this one / tick or untick |
+| `Ctrl+Enter` / `Del` | Trash all ticked / the selected now |
+| `Space` / `←` `→` / `[` `]` | Play or pause, seek, change the speed of all copies together |
+| `Enter` | Show the file in its folder |
+| `F5` | Search again |
+| `Esc` or `Ctrl+D` | Back to the folders |
+
 Each pane has back, forward and up, a path bar with the places menu for other disks, a name filter (`Ctrl+F`) and a line with the number of files, the selection's size and the free space on that disk. The number of panes, their folders, the column widths and the player sizes are remembered. Press `?` for the keys along the bottom.
 
 | Key | In Sort mode |
@@ -125,6 +142,7 @@ Each pane has back, forward and up, a path bar with the places menu for other di
 | `Tab` / `Ctrl+1` … `Ctrl+4` | Next pane / that pane |
 | `Enter` / `Backspace` / `Alt+←` `Alt+→` | Open a folder / go up / back and forward |
 | `Ctrl+F` / `Ctrl+L` | Filter names / type a location |
+| `Ctrl+D` | Find duplicates |
 | `Ctrl+Enter` | Play the selected videos on the wall |
 | `Ctrl+H` | Show hidden files |
 | `Esc` twice | Back to Browse |
@@ -192,6 +210,6 @@ Ghawren View is a personal project, used daily on Kubuntu with Plasma 6 on Wayla
 
 ## Credits and licence
 
-Built on [Gwenview](https://invent.kde.org/graphics/gwenview) by the KDE community; its documentation and licence notices are kept in this repository. Ghawren View is free software under the GNU General Public License, version 2 or later ([COPYING](COPYING)).
+Built on [Gwenview](https://invent.kde.org/graphics/gwenview) by the KDE community; its documentation and licence notices are kept in this repository. Ghawren View is free software under the GNU General Public License, version 2 or later ([COPYING](COPYING)). Duplicates are found by [czkawka](https://github.com/qarmin/czkawka) by Rafał Mikrut (MIT), which the build script downloads as a separate program.
 
 The videos in the screenshots are the author's own music visualizers.

@@ -19,6 +19,7 @@ class QTimer;
 class QToolButton;
 namespace Gwenview
 {
+class DuplicatesView;
 class SortPane;
 // Sort mode: two to four folders side by side, each with a player for the
 // file picked in it, and the keys to move, trash and rename files between
@@ -65,6 +66,13 @@ public:
     void setVideosOnly(bool videosOnly);
     void setShowHidden(bool show);
     void setKeyHintsVisible(bool visible);
+    // The copies found in the panes' folders, in place of the panes.
+    void setDuplicatesVisible(bool visible);
+    bool isDuplicatesVisible() const;
+    DuplicatesView *duplicates() const
+    {
+        return mDuplicates;
+    }
     QString statusText() const;
     // The fixed keys of Sort mode, for the key hints and the docs.
     struct KeyHint {
@@ -108,6 +116,7 @@ private:
     void scheduleSave();
     SortOperations *mOperations;
     QSplitter *mSplitter;
+    DuplicatesView *mDuplicates;
     QList<SortPane *> mPanes;
     QPointer<SortPane> mActivePane;
     // The pane whose selection a running operation took files from, so
@@ -115,6 +124,7 @@ private:
     QPointer<SortPane> mOrigin;
     QButtonGroup *mPaneCountGroup;
     QToolButton *mVideosOnlyButton;
+    QToolButton *mDuplicatesButton;
     QToolButton *mUndoButton;
     QToolButton *mRedoButton;
     QToolButton *mMuteButton;
