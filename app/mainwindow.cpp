@@ -576,7 +576,8 @@ struct MainWindow::Private {
             mVideoWallPage->relocate(moves);
             for (const auto &[from, to] : moves) {
                 ThumbnailProvider::moveThumbnail(from, to);
-                DocumentFactory::instance()->forget(from);
+                if (!DocumentFactory::instance()->modifiedDocumentList().contains(from))
+                    DocumentFactory::instance()->forget(from);
             }
         });
 #ifdef HAVE_QTDBUS
@@ -594,13 +595,15 @@ struct MainWindow::Private {
             mVideoWallPage->relocate(moves);
             mSortPage->filesMoved(moves);
             ThumbnailProvider::moveThumbnail(from, to);
-            DocumentFactory::instance()->forget(from);
+            if (!DocumentFactory::instance()->modifiedDocumentList().contains(from))
+                DocumentFactory::instance()->forget(from);
         });
 #endif
         connect(mSortPage->operations(), &SortOperations::removed, q, [this](const QList<QUrl> &urls) {
             mVideoWallPage->forget(urls);
             for (const QUrl &url : urls)
-                DocumentFactory::instance()->forget(url);
+                if (!DocumentFactory::instance()->modifiedDocumentList().contains(url))
+                    DocumentFactory::instance()->forget(url);
         });
 
         mWallAddAction = view->addAction(QStringLiteral("wall_add_selected"), q, SLOT(addSelectedVideosToWall()));
@@ -2753,19 +2756,24 @@ bool MainWindow::queryClose()
     saveConfig();
     d->mSortPage->saveConfig();
     if (SortOperations *operations = d->mSortPage->operations(); operations->runningCount() > 0) {
-        if (operations->canCancel()) {
+        if (operations->isStepping()) {
+            const QString text = operations->canCancel()
+                ? i18n("Files are still being moved or copied, and an undo or redo is under way that cannot be stopped cleanly:\n%1\n\nWait until it finishes, or quit anyway?",
+                       operations->progressText())
+                : i18n("An undo or redo is still moving files and cannot be stopped cleanly:\n%1\n\nWait until it finishes, or quit anyway?",
+                       operations->progressText());
+            if (KMessageBox::warningContinueCancel(this, text, QString(), KGuiItem(i18n("Quit Anyway"), QStringLiteral("application-exit")))
+                != KMessageBox::Continue)
+                return false;
+            if (operations->canCancel())
+                operations->cancelAll();
+        } else {
             const QString text = i18n("Files are still being moved or copied:\n%1\n\nQuitting stops this. Files not moved yet stay where they are.",
                                       operations->progressText());
             if (KMessageBox::warningContinueCancel(this, text, QString(), KGuiItem(i18n("Stop and Quit"), QStringLiteral("process-stop")))
                 != KMessageBox::Continue)
                 return false;
             operations->cancelAll();
-        } else {
-            const QString text = i18n("An undo or redo is still moving files and cannot be stopped cleanly:\n%1\n\nWait until it finishes, or quit anyway?",
-                                      operations->progressText());
-            if (KMessageBox::warningContinueCancel(this, text, QString(), KGuiItem(i18n("Quit Anyway"), QStringLiteral("application-exit")))
-                != KMessageBox::Continue)
-                return false;
         }
     }
     QList<QUrl> list = DocumentFactory::instance()->modifiedDocumentList();

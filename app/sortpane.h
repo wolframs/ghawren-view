@@ -142,6 +142,7 @@ private:
     int mNumber = 0;
     bool mActive = false;
     bool mQuietCurrent = false;
+    bool mSettingUrl = false;
 };
 }
 #endif

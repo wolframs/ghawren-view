@@ -1,6 +1,7 @@
 /*
     SPDX-License-Identifier: GPL-2.0-or-later
 */
+#include <config-gwenview.h>
 #include <app/mainwindow.h>
 #include <app/sortoperations.h>
 #include <app/sortpage.h>
@@ -8,6 +9,9 @@
 #include <app/sortplayer.h>
 #include <app/videopane.h>
 #include <app/videowallpage.h>
+#include <lib/document/document.h>
+#include <lib/document/documentfactory.h>
+#include <lib/transformimageoperation.h>
 
 #include <QAbstractItemModel>
 #include <QVideoWidget>
@@ -15,11 +19,16 @@
 #include <QAction>
 #include <QApplication>
 #include <QAudioOutput>
+#include <QClipboard>
+#ifdef HAVE_QTDBUS
+#include <QDBusConnection>
+#endif
 #include <QDialog>
 #include <QDir>
 #include <QDropEvent>
 #include <QFile>
 #include <QtEndian>
+#include <QSlider>
 #include <QToolButton>
 #include <QRandomGenerator>
 #include <QElapsedTimer>
@@ -39,6 +48,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTreeView>
+#include <QWheelEvent>
 
 #include <KAboutData>
 #include <KActionCollection>
@@ -46,6 +56,7 @@
 #include <KConfigGroup>
 #include <KIO/BatchRenameJob>
 #include <KIO/CopyJob>
+#include <KIO/Paste>
 #include <KIO/SimpleJob>
 #include <KIO/FileUndoManager>
 #include <KLocalizedString>
@@ -99,7 +110,14 @@ private Q_SLOTS:
     void returningToSortModeResumesClickedBackgroundPlayer();
     void externalRenameUpdatesPlayingSortPlayerAndWallNoReload();
     void undoRedoHaveNoRawMnemonicsAndF6IsLocked();
+    void plainDropInSameFolderDoesNothing();
     void controlDropCopiesInSameFolder();
+    void fileMovedKeepsUnsavedDocumentEdits();
+    void overwriteResetsPlayerPositionButFolderMergeKeepsUnrelated();
+    void partialCutPasteKeepsSkippedOnClipboard();
+    void doubleClickManuallyPausedInactivePlayerKeepsPause();
+    void wheelOnInactiveSeekSliderDoesNotStealFocus();
+    void clickingBreadcrumbInInactivePaneActivatesIt();
     void renderedForReview();
     void slowMoveBetweenDisks();
 
@@ -708,6 +726,12 @@ void SortModeTest::wallFollowsMovedFile()
 // rename on the session bus.
 void SortModeTest::renamesByOtherProgramsAreFollowed()
 {
+#ifndef HAVE_QTDBUS
+    QSKIP("Built without QtDBus support");
+#else
+    if (!QDBusConnection::sessionBus().isConnected())
+        QSKIP("No D-Bus session bus available");
+#endif
     mWindow->showVideoWall({});
     auto wall = mWindow->findChild<VideoWallPage *>();
     wall->addPlaylist({url(QStringLiteral("src/a.mp4")), url(QStringLiteral("src/b.mp4")), url(QStringLiteral("src/sub/inside.mp4"))});
@@ -1141,6 +1165,12 @@ void SortModeTest::returningToSortModeResumesClickedBackgroundPlayer()
 
 void SortModeTest::externalRenameUpdatesPlayingSortPlayerAndWallNoReload()
 {
+#ifndef HAVE_QTDBUS
+    QSKIP("Built without QtDBus support");
+#else
+    if (!QDBusConnection::sessionBus().isConnected())
+        QSKIP("No D-Bus session bus available");
+#endif
     QVERIFY(QFile::copy(mVideo, path(QStringLiteral("src/sub/inside.mp4"))));
     mWindow->showVideoWall({url(QStringLiteral("src/sub/inside.mp4"))});
     auto wall = mWindow->findChild<VideoWallPage *>();
@@ -1233,6 +1263,32 @@ void SortModeTest::undoRedoHaveNoRawMnemonicsAndF6IsLocked()
     QTRY_VERIFY(editLocation->isEnabled());
 }
 
+void SortModeTest::plainDropInSameFolderDoesNothing()
+{
+    openSort({url(QStringLiteral("src")), url(QStringLiteral("dst"))});
+    waitListed(pane(1), QStringLiteral("a.mp4"));
+    const QStringList before = QDir(path(QStringLiteral("src"))).entryList(QDir::NoDotAndDotDot | QDir::AllEntries, QDir::Name);
+    QMimeData data;
+    KUrlMimeData::setUrls({url(QStringLiteral("src/a.mp4"))}, {url(QStringLiteral("src/a.mp4"))}, &data);
+    QWidget *target = pane(1)->view()->viewport();
+    const QPointF point(target->width() / 2.0, target->height() - 10.0);
+    QVERIFY(!pane(1)->view()->indexAt(point.toPoint()).isValid());
+    // Matches SortView::startDrag() default CopyAction with no Ctrl modifier.
+    QDragEnterEvent enter(point.toPoint(), Qt::CopyAction | Qt::MoveAction, &data, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(target, &enter);
+    QVERIFY(enter.isAccepted());
+    QDropEvent drop(point, Qt::CopyAction | Qt::MoveAction, &data, Qt::LeftButton, Qt::NoModifier);
+    drop.setDropAction(Qt::CopyAction);
+    QApplication::sendEvent(target, &drop);
+
+    QTest::qWait(400);
+    QVERIFY(!QApplication::activePopupWidget());
+    for (QWidget *widget : QApplication::topLevelWidgets())
+        QVERIFY(!(qobject_cast<QDialog *>(widget) && widget->isVisible() && widget->inherits("KIO::RenameDialog")));
+    QCOMPARE(page()->operations()->runningCount(), 0);
+    QCOMPARE(QDir(path(QStringLiteral("src"))).entryList(QDir::NoDotAndDotDot | QDir::AllEntries, QDir::Name), before);
+}
+
 void SortModeTest::controlDropCopiesInSameFolder()
 {
     openSort({url(QStringLiteral("src")), url(QStringLiteral("dst"))});
@@ -1273,6 +1329,165 @@ void SortModeTest::controlDropCopiesInSameFolder()
     QTRY_VERIFY_WITH_TIMEOUT(!question || !question->isVisible(), 10000);
     QTRY_COMPARE_WITH_TIMEOUT(page()->operations()->runningCount(), 0, 10000);
     QVERIFY(QFileInfo::exists(path(QStringLiteral("src/a.mp4"))));
+}
+
+void SortModeTest::fileMovedKeepsUnsavedDocumentEdits()
+{
+#ifndef HAVE_QTDBUS
+    QSKIP("Built without QtDBus support");
+#else
+    if (!QDBusConnection::sessionBus().isConnected())
+        QSKIP("No D-Bus session bus available");
+#endif
+    QImage image(32, 24, QImage::Format_RGB32);
+    image.fill(Qt::darkCyan);
+    const QUrl original = url(QStringLiteral("src/edit.png"));
+    const QUrl renamed = url(QStringLiteral("src/edit-renamed.png"));
+    QVERIFY(image.save(original.toLocalFile(), "png"));
+
+    Document::Ptr doc = DocumentFactory::instance()->load(original);
+    doc->waitUntilLoaded();
+    auto op = new TransformImageOperation(ROT_90);
+    op->applyToDocument(doc);
+    QTRY_VERIFY(DocumentFactory::instance()->modifiedDocumentList().contains(original));
+
+    // External/KIO rename announces FileMoved over D-Bus; unsaved edits must stay intact.
+    auto rename = KIO::rename(original, renamed, KIO::HideProgressInfo);
+    QVERIFY(rename->exec());
+    QVERIFY(QFileInfo::exists(renamed.toLocalFile()));
+    QTest::qWait(400);
+    QVERIFY(DocumentFactory::instance()->modifiedDocumentList().contains(original));
+
+    DocumentFactory::instance()->forget(original);
+    QVERIFY(!DocumentFactory::instance()->modifiedDocumentList().contains(original));
+}
+
+void SortModeTest::overwriteResetsPlayerPositionButFolderMergeKeepsUnrelated()
+{
+    QVERIFY(QFile::copy(mOtherVideo, path(QStringLiteral("dst/a.mp4"))));
+    openSort({url(QStringLiteral("src")), url(QStringLiteral("dst"))});
+    makeCurrent(pane(2), QStringLiteral("a.mp4"));
+    QTRY_COMPARE(pane(2)->player()->source(), url(QStringLiteral("dst/a.mp4")));
+    QTRY_VERIFY_WITH_TIMEOUT(pane(2)->player()->player()->position() > 1500, 10000);
+
+    makeCurrent(pane(1), QStringLiteral("a.mp4"));
+    press(Qt::Key_2, Qt::AltModifier);
+    QPointer<QDialog> question;
+    QTRY_VERIFY_WITH_TIMEOUT(
+        [&question] {
+            for (QWidget *widget : QApplication::topLevelWidgets())
+                if (auto dialog = qobject_cast<QDialog *>(widget); dialog && dialog->isVisible() && dialog->inherits("KIO::RenameDialog"))
+                    question = dialog;
+            return !question.isNull();
+        }(),
+        10000);
+    QVERIFY(QMetaObject::invokeMethod(question, "overwritePressed"));
+    QTRY_COMPARE_WITH_TIMEOUT(page()->operations()->runningCount(), 0, 10000);
+    QTRY_VERIFY(!QFileInfo::exists(path(QStringLiteral("src/a.mp4"))));
+    QTRY_VERIFY(pane(2)->player()->source().isEmpty());
+
+    QTRY_VERIFY(!question || !question->isVisible());
+    mWindow->activateWindow();
+    QVERIFY(QTest::qWaitForWindowActive(mWindow));
+    // Pressing Space in Pane 2 starts the replacement video from the beginning, not >1.5s.
+    pane(2)->focusList();
+    QTRY_VERIFY(pane(2)->view()->hasFocus());
+    press(Qt::Key_Space);
+    QTRY_COMPARE(pane(2)->player()->source(), url(QStringLiteral("dst/a.mp4")));
+    QTRY_COMPARE_WITH_TIMEOUT(pane(2)->player()->player()->playbackState(), QMediaPlayer::PlayingState, 10000);
+    QVERIFY2(pane(2)->player()->player()->position() < 1000, qPrintable(QString::number(pane(2)->player()->player()->position())));
+
+    // Merging a folder ("Write Into") calls release({dst/sub}, false) and must not touch unrelated files inside it.
+    QVERIFY(QDir().mkpath(path(QStringLiteral("dst/sub"))));
+    QVERIFY(QFile::copy(mVideo, path(QStringLiteral("dst/sub/inside.mp4"))));
+    pane(2)->setUrl(url(QStringLiteral("dst/sub")));
+    makeCurrent(pane(2), QStringLiteral("inside.mp4"));
+    QTRY_VERIFY_WITH_TIMEOUT(pane(2)->player()->player()->position() > 1200, 10000);
+    QVERIFY(!pane(2)->player()->release({url(QStringLiteral("dst/sub"))}, false));
+    QCOMPARE(pane(2)->player()->source(), url(QStringLiteral("dst/sub/inside.mp4")));
+    QVERIFY(pane(2)->player()->isPlaying());
+}
+
+void SortModeTest::partialCutPasteKeepsSkippedOnClipboard()
+{
+    QVERIFY(QFile::copy(mOtherVideo, path(QStringLiteral("dst/keep.mp4"))));
+    openSort({url(QStringLiteral("src")), url(QStringLiteral("dst"))});
+    page()->operations()->putOnClipboard({url(QStringLiteral("src/a.mp4")), url(QStringLiteral("dst/keep.mp4"))}, true);
+    page()->operations()->paste(url(QStringLiteral("dst")));
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(path(QStringLiteral("dst/a.mp4"))), 10000);
+    QVERIFY(!QFileInfo::exists(path(QStringLiteral("src/a.mp4"))));
+    QTRY_COMPARE(page()->operations()->runningCount(), 0);
+
+    const QMimeData *clip = QApplication::clipboard()->mimeData();
+    QVERIFY(clip);
+    QVERIFY(KIO::isClipboardDataCut(clip));
+    QCOMPARE(KUrlMimeData::urlsFromMimeData(clip), QList<QUrl>{url(QStringLiteral("dst/keep.mp4"))});
+    QApplication::clipboard()->clear();
+}
+
+void SortModeTest::doubleClickManuallyPausedInactivePlayerKeepsPause()
+{
+    QVERIFY(QFile::copy(mOtherVideo, path(QStringLiteral("dst/b.mp4"))));
+    openSort({url(QStringLiteral("src")), url(QStringLiteral("dst"))});
+    makeCurrent(pane(2), QStringLiteral("b.mp4"));
+    QTRY_VERIFY_WITH_TIMEOUT(pane(2)->player()->isPlaying(), 10000);
+    // Manually pause Pane 2 while it is active.
+    press(Qt::Key_Space);
+    QTRY_COMPARE(pane(2)->player()->player()->playbackState(), QMediaPlayer::PausedState);
+
+    // Switch to Pane 1, then double-click Pane 2's manually paused video:
+    // the first click started it and the double-click takes that back, enlarging it paused.
+    makeCurrent(pane(1), QStringLiteral("a.mp4"));
+    QTRY_VERIFY_WITH_TIMEOUT(pane(1)->player()->isPlaying(), 10000);
+    auto video2 = pane(2)->player()->findChild<QVideoWidget *>();
+    QVERIFY(video2);
+    QTest::mouseDClick(video2, Qt::LeftButton);
+    QTRY_COMPARE(page()->activePane(), pane(2));
+    QTRY_VERIFY(pane(2)->isBigPlayer());
+    QTest::qWait(200);
+    QCOMPARE(pane(2)->player()->player()->playbackState(), QMediaPlayer::PausedState);
+}
+
+void SortModeTest::wheelOnInactiveSeekSliderDoesNotStealFocus()
+{
+    QVERIFY(QFile::copy(mOtherVideo, path(QStringLiteral("dst/b.mp4"))));
+    openSort({url(QStringLiteral("src")), url(QStringLiteral("dst"))});
+    makeCurrent(pane(1), QStringLiteral("a.mp4"));
+    QTRY_VERIFY_WITH_TIMEOUT(pane(1)->player()->isPlaying(), 10000);
+    makeCurrent(pane(2), QStringLiteral("b.mp4"));
+    QTRY_COMPARE(page()->activePane(), pane(2));
+    QTRY_VERIFY(pane(2)->view()->hasFocus());
+
+    auto seek1 = pane(1)->player()->findChild<QSlider *>();
+    QVERIFY(seek1);
+    const QPointF center(seek1->rect().center());
+    QWheelEvent wheel(center, seek1->mapToGlobal(center), QPoint(), QPoint(0, 120), Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QApplication::sendEvent(seek1, &wheel);
+    QTest::qWait(150);
+    QCOMPARE(page()->activePane(), pane(2));
+    QVERIFY(pane(2)->view()->hasFocus());
+}
+
+void SortModeTest::clickingBreadcrumbInInactivePaneActivatesIt()
+{
+    QVERIFY(QFile::copy(mOtherVideo, path(QStringLiteral("dst/b.mp4"))));
+    openSort({url(QStringLiteral("src/sub")), url(QStringLiteral("dst"))});
+    makeCurrent(pane(2), QStringLiteral("b.mp4"));
+    QTRY_COMPARE(page()->activePane(), pane(2));
+    QTRY_VERIFY(pane(2)->view()->hasFocus());
+
+    QAbstractButton *srcCrumb = nullptr;
+    for (QAbstractButton *button : pane(1)->navigator()->findChildren<QAbstractButton *>()) {
+        if (button->isVisible() && button->text().remove(QLatin1Char('&')) == QStringLiteral("src")) {
+            srcCrumb = button;
+            break;
+        }
+    }
+    QVERIFY(srcCrumb);
+    QTest::mouseClick(srcCrumb, Qt::LeftButton);
+    QTRY_VERIFY(pane(1)->url().matches(url(QStringLiteral("src")), QUrl::StripTrailingSlash));
+    QTRY_COMPARE(page()->activePane(), pane(1));
+    QTRY_VERIFY(pane(1)->view()->hasFocus());
 }
 
 // A playable video made large: the padding sits in a 'free' box, which

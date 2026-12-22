@@ -14,9 +14,11 @@
 #include <KUrlMimeData>
 #include <QApplication>
 #include <QClipboard>
+#include <QDir>
 #include <QDropEvent>
 #include <QFileInfo>
 #include <QMimeData>
+#include <QStorageInfo>
 #include <QTimer>
 #include <QWidget>
 #include <memory>
@@ -73,6 +75,22 @@ QString what(const QList<QUrl> &urls)
 bool present(const QUrl &url)
 {
     return !url.isLocalFile() || QFileInfo::exists(url.toLocalFile());
+}
+QStorageInfo storageFor(const QUrl &url)
+{
+    if (!url.isLocalFile())
+        return {};
+    const QString local = url.toLocalFile();
+    if (local.isEmpty())
+        return {};
+    QString path = QDir::cleanPath(QFileInfo(local).absolutePath());
+    while (!path.isEmpty() && !QFileInfo(path).isDir()) {
+        const QString parent = QFileInfo(path).path();
+        if (parent == path)
+            break;
+        path = parent;
+    }
+    return QFileInfo(path).isDir() ? QStorageInfo(path) : QStorageInfo();
 }
 KIO::FileUndoManager *undoManager()
 {
@@ -215,6 +233,13 @@ QUrl SortOperations::relocated(const QUrl &url, const UrlMoves &moves)
     const QString base = best->first.adjusted(QUrl::StripTrailingSlash).path();
     result.setPath(result.path() + url.path().mid(base.size()));
     return result;
+}
+bool SortOperations::onDifferentDisk(const QUrl &from, const QUrl &to)
+{
+    const QStorageInfo fromStorage = storageFor(from);
+    const QStorageInfo toStorage = storageFor(to);
+    return fromStorage.isValid() && toStorage.isValid()
+        && (fromStorage.device() != toStorage.device() || fromStorage.rootPath() != toStorage.rootPath());
 }
 bool SortOperations::touchesRunningWork(const QUrl &url) const
 {
@@ -604,7 +629,7 @@ void SortOperations::drop(QDropEvent *event, const QUrl &folder)
     const QList<QUrl> urls = KUrlMimeData::urlsFromMimeData(event->mimeData());
     if (urls.isEmpty())
         return;
-    const bool explicitCopy = event->proposedAction() == Qt::CopyAction || event->dropAction() == Qt::CopyAction || (event->modifiers() & Qt::ControlModifier);
+    const bool explicitCopy = event->modifiers() & Qt::ControlModifier;
     if (!explicitCopy
         && std::all_of(urls.cbegin(), urls.cend(), [&folder](const QUrl &url) {
                return sameUrl(parentOf(url), folder) || sameUrl(url, folder);
@@ -631,11 +656,8 @@ void SortOperations::drop(QDropEvent *event, const QUrl &folder)
     KJobWidgets::setWindow(job, mWindow);
     connect(job, &KIO::DropJob::copyJobStarted, this, [this, job, folder](KIO::CopyJob *copy) {
         const QList<QUrl> sources = copy->srcUrls();
-        const auto abortDrop = [job, copy] {
-            const QPointer<KIO::CopyJob> subjob(copy);
+        const auto abortDrop = [job] {
             job->kill(KJob::Quietly);
-            if (subjob && !subjob->error())
-                subjob->kill(KJob::Quietly);
         };
         if (folderOnItsWay(folder)) {
             abortDrop();

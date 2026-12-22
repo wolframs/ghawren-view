@@ -30,6 +30,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QScrollBar>
+#include <QSignalBlocker>
 #include <QSlider>
 #include <QSplitter>
 #include <QStyledItemDelegate>
@@ -358,6 +359,7 @@ SortPane::SortPane(SortOperations *operations, QWidget *parent)
     mNavigator = new KUrlNavigator(new KFilePlacesModel(this), QUrl(), this);
     // Places put the other disks one click away, and the path starts there.
     mNavigator->setPlacesSelectorVisible(true);
+    mNavigator->setActive(false);
     auto top = new QHBoxLayout;
     top->setContentsMargins(0, 0, 0, 0);
     top->setSpacing(2);
@@ -490,6 +492,10 @@ SortPane::SortPane(SortOperations *operations, QWidget *parent)
         mProxy->setNameFilter(text);
         scheduleStatus();
     });
+    connect(mNavigator, &KUrlNavigator::activated, this, [this] {
+        if (!mSettingUrl)
+            Q_EMIT activated();
+    });
     connect(mNavigator, &KUrlNavigator::urlChanged, this, &SortPane::openFolder);
     connect(mNavigator, &KUrlNavigator::historyChanged, this, &SortPane::updateHistoryButtons);
     connect(mNavigator, &KUrlNavigator::urlsDropped, this, [this](const QUrl &destination, QDropEvent *event) {
@@ -521,7 +527,7 @@ SortPane::SortPane(SortOperations *operations, QWidget *parent)
     });
     connect(mPlayer, &SortPlayer::activated, this, &SortPane::activated);
     if (auto seek = mPlayer->findChild<QSlider *>())
-        connect(seek, &QSlider::actionTriggered, this, &SortPane::activated);
+        seek->installEventFilter(this);
     KDirLister *lister = mModel->dirLister();
     connect(lister, &KCoreDirLister::completed, this, [this] {
         applyPendingSelection();
@@ -604,6 +610,10 @@ void SortPane::setActive(bool active)
     if (mActive == active)
         return;
     mActive = active;
+    {
+        const QSignalBlocker blocker(mNavigator);
+        mNavigator->setActive(active);
+    }
     if (isBigPlayer())
         mPlayer->setFocusPolicy(active ? Qt::StrongFocus : Qt::TabFocus);
     updateNumber();
@@ -638,7 +648,13 @@ void SortPane::setUrl(const QUrl &folder)
         return;
     if (mNavigator->locationUrl().matches(folder, QUrl::StripTrailingSlash) && mModel->dirLister()->url().isValid())
         return;
+    mSettingUrl = true;
     mNavigator->setLocationUrl(folder);
+    {
+        const QSignalBlocker blocker(mNavigator);
+        mNavigator->setActive(mActive);
+    }
+    mSettingUrl = false;
     // The navigator reports a change only when the url differs from its own.
     if (!mModel->dirLister()->url().matches(folder, QUrl::StripTrailingSlash))
         openFolder(folder);

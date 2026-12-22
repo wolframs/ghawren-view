@@ -64,6 +64,9 @@ ecm_add_test(sortmodetest.cpp
     TEST_NAME sortmodetest
     LINK_LIBRARIES Qt::Test gwenview_app
 )
+if (HAVE_QTDBUS)
+    target_link_libraries(sortmodetest Qt::DBus)
+endif()
 add_dependencies(buildtests sortmodetest)
 
 if (HAVE_QTDBUS)

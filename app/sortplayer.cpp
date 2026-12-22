@@ -18,7 +18,6 @@
 #include <QMouseEvent>
 #include <QSlider>
 #include <QStackedWidget>
-#include <QStorageInfo>
 #include <QStyle>
 #include <QTimer>
 #include <QToolButton>
@@ -48,29 +47,6 @@ bool isAudio(const KFileItem &item)
 bool covers(const QUrl &outer, const QUrl &url)
 {
     return outer.matches(url, QUrl::StripTrailingSlash) || outer.isParentOf(url);
-}
-QStorageInfo storageFor(const QUrl &url)
-{
-    if (!url.isLocalFile())
-        return {};
-    const QString local = url.toLocalFile();
-    if (local.isEmpty())
-        return {};
-    QString path = QDir::cleanPath(QFileInfo(local).absolutePath());
-    while (!path.isEmpty() && !QFileInfo(path).isDir()) {
-        const QString parent = QFileInfo(path).path();
-        if (parent == path)
-            break;
-        path = parent;
-    }
-    return QFileInfo(path).isDir() ? QStorageInfo(path) : QStorageInfo();
-}
-bool onDifferentDisk(const QUrl &from, const QUrl &to)
-{
-    const QStorageInfo fromStorage = storageFor(from);
-    const QStorageInfo toStorage = storageFor(to);
-    return fromStorage.isValid() && toStorage.isValid()
-        && (fromStorage.device() != toStorage.device() || fromStorage.rootPath() != toStorage.rootPath());
 }
 constexpr qreal Speeds[] = {0.5, 1.0, 1.5, 2.0, 3.0};
 }
@@ -312,9 +288,9 @@ void SortPlayer::showStill()
 }
 bool SortPlayer::release(const QList<QUrl> &urls, bool keepPosition)
 {
-    const auto matches = [&urls](const QUrl &target) {
-        return !target.isEmpty() && std::any_of(urls.cbegin(), urls.cend(), [&target](const QUrl &url) {
-            return covers(url, target);
+    const auto matches = [&urls, keepPosition](const QUrl &target) {
+        return !target.isEmpty() && std::any_of(urls.cbegin(), urls.cend(), [&target, keepPosition](const QUrl &url) {
+            return keepPosition ? covers(url, target) : url.matches(target, QUrl::StripTrailingSlash);
         });
     };
     const QUrl playing = source();
@@ -369,7 +345,7 @@ void SortPlayer::follow(const UrlMoves &moves)
     if (mPlayer->source().isEmpty()) {
         mResumePosition = mRenamedPositions.value(moved, mResumePosition);
         updateInfo();
-    } else if (onDifferentDisk(previous, moved)) {
+    } else if (SortOperations::onDifferentDisk(previous, moved)) {
         const qint64 position = mPendingSeek >= 0 ? mPendingSeek : mPlayer->position();
         const bool wasPlaying = isPlaying() || mPausedInBackground;
         load(position, wasPlaying);
