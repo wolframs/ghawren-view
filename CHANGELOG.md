@@ -5,7 +5,7 @@
 - **Duplicates** (`Ctrl+D`, a button in Sort mode's header, or the right-click menu) finds pictures and videos you have more than once in the panes' folders: identical files, and similar videos and pictures in another size, quality or format. czkawka 12.0.2 does the comparing; the build script downloads it.
 - Copies are listed in groups and the current group's files play side by side. Identical copies come ticked, similar ones are yours to judge: `K` keeps only the current file, **Tick** applies a rule to every group, `Ctrl+Enter` trashes what is ticked and `Ctrl+Z` brings it back.
 - One file of every group always stays, files changed since the search are left alone, and the rules never tick a cut or a longer version.
-- On a disk that cannot have a trash (some network shares) ticked files are deleted, always after asking, and the list says so.
+- On a disk where KDE keeps no trash (network shares mounted on first use) ticked files are deleted, always after asking, and the list says so.
 - Verified: 53 Sort mode checks and 83 wall checks (including setup/cleanup) passed on Xvfb, including deleting a test copy on the real network share. Not yet used on the real desktop, or on Wayland.
 
 ## 2026-12-13 — Sort mode: folders side by side, a player in each

@@ -10,7 +10,9 @@
 #include <KIO/SimpleJob>
 #include <KJobWidgets>
 #include <KLocalizedString>
+#include <KMountPoint>
 #include <KNewFileMenu>
+#include <kio_version.h>
 #include <KUrlMimeData>
 #include <QApplication>
 #include <QClipboard>
@@ -246,25 +248,34 @@ bool SortOperations::onDifferentDisk(const QUrl &from, const QUrl &to)
 }
 bool SortOperations::hasTrash(const QUrl &url)
 {
-    const QStorageInfo storage = storageFor(url);
-    struct stat home, disk;
-    const QByteArray root = QFile::encodeName(storage.rootPath());
-    if (!storage.isValid() || ::stat(QFile::encodeName(QDir::homePath()).constData(), &home) != 0 || ::stat(root.constData(), &disk) != 0)
+    // The steps KIO's trash takes, with its own mount lookup. For a share
+    // mounted by systemd on first use that finds the autofs entry at the
+    // same path, and KIO keeps no trash there (6.24).
+    const KMountPoint::Ptr mount = KMountPoint::currentMountPoints().findByPath(url.toLocalFile());
+    struct stat home;
+    if (!mount || ::stat(QFile::encodeName(QDir::homePath()).constData(), &home) != 0)
         return false;
     // Files on the disk of the home folder go to the trash there.
-    if (home.st_dev == disk.st_dev)
+    if (mount->deviceId() == home.st_dev)
         return true;
+#if KIO_VERSION >= QT_VERSION_CHECK(6, 24, 0)
+    if (mount->isPseudoFs() && !mount->isEncryptedFs())
+        return false;
+#endif
+    const QByteArray root = QFile::encodeName(mount->mountPoint());
     struct stat shared;
-    if (::lstat((root + "/.Trash").constData(), &shared) == 0 && S_ISDIR(shared.st_mode) && (shared.st_mode & S_ISVTX))
+    if (::lstat((root + "/.Trash").constData(), &shared) == 0 && S_ISDIR(shared.st_mode) && (shared.st_mode & S_ISVTX)
+        && ::access((root + "/.Trash").constData(), W_OK) == 0)
         return true;
-    // The same check KIO makes, on the folder it would make.
     const QByteArray own = root + "/.Trash-" + QByteArray::number(::getuid());
-    const bool made = ::mkdir(own.constData(), 0700) == 0;
     struct stat trash;
-    const bool usable = ::lstat(own.constData(), &trash) == 0 && S_ISDIR(trash.st_mode) && trash.st_uid == ::getuid() && (trash.st_mode & 0777) == 0700;
-    if (made)
-        ::rmdir(own.constData());
-    return usable;
+    if (::lstat(own.constData(), &trash) == 0)
+        return S_ISDIR(trash.st_mode) && ::access(own.constData(), W_OK | X_OK) == 0;
+    // KIO makes the folder when it is first needed; see whether it could.
+    if (::mkdir(own.constData(), 0700) != 0)
+        return false;
+    ::rmdir(own.constData());
+    return true;
 }
 bool SortOperations::touchesRunningWork(const QUrl &url) const
 {

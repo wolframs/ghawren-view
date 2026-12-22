@@ -112,7 +112,7 @@ Add it to the app launcher with `./scripts/install-launcher.sh`. The launcher al
 
 The copies are listed in groups, the most space to gain first, and those of the current group play side by side below. Ticked files go when you press `Ctrl+Enter`. Only byte-identical copies come ticked, keeping the one without a "(1)" in its name, then the older one; similar files are yours to judge, with `K` to keep only the current one, or by a rule under **Tick**: best quality, biggest, newest, oldest, or what another folder has too. The rules leave a file alone when its length differs from the one that stays.
 
-One file of every group always stays, and a file that changed since the search is left alone. Trashed copies come back with `Ctrl+Z`. A disk that cannot have a trash, such as some network shares, says so in the list: files there are deleted for good, always after asking.
+One file of every group always stays, and a file that changed since the search is left alone. Trashed copies come back with `Ctrl+Z`. A disk where KDE keeps no trash, such as a network share mounted on first use, says so in the list: files there are deleted for good, always after asking.
 
 | Key | In Duplicates |
 | --- | --- |
