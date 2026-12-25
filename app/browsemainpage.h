@@ -66,6 +66,9 @@ public:
     void setWallNavigationVisible(bool visible);
     // A status bar button that opens the action's menu, in Browse and on the wall.
     void setSplitFolderAction(QAction *split, QMenu *menu);
+    // How many folders the selection consists of, when it is nothing but
+    // two or more of them; 0 otherwise. Split then divides those.
+    void setSplitFolderSelection(int folders);
     QToolButton *splitFolderButton() const;
 
     ThumbnailView *thumbnailView() const;

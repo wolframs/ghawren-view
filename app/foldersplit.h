@@ -25,6 +25,11 @@ public:
     {
         return mVideos;
     }
+    // The folder could not be read; it may well hold videos.
+    bool failed() const
+    {
+        return mFailed;
+    }
 Q_SIGNALS:
     void finished();
 
@@ -34,6 +39,7 @@ private:
     KDirSortFilterProxyModel *mProxy;
     QList<QUrl> mVideos;
     bool mFinished = false;
+    bool mFailed = false;
 };
 
 // Resolves the folders among urls to the videos directly inside them, all
@@ -49,11 +55,17 @@ public:
     {
         return mGroups;
     }
+    // Which of the urls are folders that could not be read.
+    QList<int> unreadable() const
+    {
+        return mUnreadable;
+    }
 Q_SIGNALS:
     void finished();
 
 private:
     QList<QList<QUrl>> mGroups;
+    QList<int> mUnreadable;
     int mPending = 0;
 };
 

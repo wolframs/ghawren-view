@@ -8,6 +8,7 @@
 #include <KDirSortFilterProxyModel>
 #include <KLocalizedString>
 #include <QAction>
+#include <QFileInfo>
 #include <QMenu>
 #include <QTimer>
 #include <lib/mimetypeutils.h>
@@ -28,7 +29,13 @@ FolderVideoLister::FolderVideoLister(const QUrl &folder, int sortColumn, Qt::Sor
     lister->setShowHiddenFiles(showHiddenFiles);
     connect(lister, &KCoreDirLister::completed, this, &FolderVideoLister::collect);
     connect(lister, &KCoreDirLister::canceled, this, &FolderVideoLister::collect);
-    connect(lister, &KCoreDirLister::jobError, this, &FolderVideoLister::collect);
+    connect(lister, &KCoreDirLister::jobError, this, [this] {
+        mFailed = mFailed || !mFinished;
+        collect();
+    });
+    // Asked up front as well: a folder that failed to list once is handed
+    // out as an empty one afterwards, without an error.
+    mFailed = folder.isLocalFile() && !QFileInfo(folder.toLocalFile()).isReadable();
     mModel->openUrl(folder);
 }
 void FolderVideoLister::collect()
@@ -60,11 +67,15 @@ FolderVideoCollector::FolderVideoCollector(const QList<QUrl> &urls, int sortColu
         auto lister = new FolderVideoLister(urls[i], sortColumn, order, showHiddenFiles, this);
         if (lister->isFinished()) {
             mGroups[i] = lister->videos();
+            if (lister->failed())
+                mUnreadable.append(i);
             --mPending;
             continue;
         }
         connect(lister, &FolderVideoLister::finished, this, [this, lister, i] {
             mGroups[i] = lister->videos();
+            if (lister->failed())
+                mUnreadable.append(i);
             if (--mPending == 0)
                 Q_EMIT finished();
         });

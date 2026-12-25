@@ -5,6 +5,7 @@
 #include <KSqueezedTextLabel>
 #include <QApplication>
 #include <QAudioOutput>
+#include <QCloseEvent>
 #include <QComboBox>
 #include <QContextMenuEvent>
 #include <QDataStream>
@@ -47,6 +48,7 @@
 #include <algorithm>
 #include <functional>
 #include <memory>
+#include <numeric>
 #include <lib/mimetypeutils.h>
 namespace Gwenview
 {
@@ -64,6 +66,9 @@ public:
     // Alt, or Ctrl+Alt, and a digit move the selected videos to that pane
     // wherever the keyboard is in this window; true for such a key.
     std::function<bool(QKeyEvent *)> moveKey;
+    // True when the window cannot go yet and has arranged to close later:
+    // a drag out of its list is still inside that list.
+    std::function<bool()> deferClose;
     // Watches the search field, which would type the digit.
     bool eventFilter(QObject *watched, QEvent *event) override
     {
@@ -71,8 +76,32 @@ public:
             return true;
         return QDialog::eventFilter(watched, event);
     }
+    void done(int result) override
+    {
+        if (deferClose && deferClose())
+            hide();
+        else
+            QDialog::done(result);
+    }
 
 protected:
+    void closeEvent(QCloseEvent *event) override
+    {
+        if (deferClose && deferClose()) {
+            hide();
+            event->ignore();
+            return;
+        }
+        QDialog::closeEvent(event);
+    }
+    // The keys no child wanted: a button has the keyboard, say.
+    void keyPressEvent(QKeyEvent *event) override
+    {
+        if (moveKey && moveKey(event))
+            event->accept();
+        else
+            QDialog::keyPressEvent(event);
+    }
     bool event(QEvent *event) override
     {
         // A tool window shares its parent's shortcuts. Plain keys typed here,
@@ -162,9 +191,7 @@ protected:
     {
         if (event->source() == this)
             QListWidget::dragEnterEvent(event);
-        else if (WallDrag::accepts(event->mimeData()))
-            event->acceptProposedAction();
-        else
+        else if (!WallDrag::take(event))
             event->ignore();
     }
     void dragMoveEvent(QDragMoveEvent *event) override
@@ -174,9 +201,7 @@ protected:
                 event->ignore();
             else
                 QListWidget::dragMoveEvent(event);
-        } else if (WallDrag::accepts(event->mimeData()))
-            event->acceptProposedAction();
-        else
+        } else if (!WallDrag::take(event))
             event->ignore();
     }
     void dropEvent(QDropEvent *event) override
@@ -202,11 +227,10 @@ protected:
             position = item->data(Qt::UserRole).toInt() + (event->position().y() > area.center().y() ? 1 : 0);
         }
         const WallEntries entries = WallDrag::entries(event->mimeData());
-        if (entries.isValid() ? !entriesDropped : !urlsDropped) {
+        if ((entries.isValid() ? !entriesDropped : !urlsDropped) || !WallDrag::take(event)) {
             event->ignore();
             return;
         }
-        event->acceptProposedAction();
         if (entries.isValid())
             entriesDropped(entries, position);
         else
@@ -326,7 +350,7 @@ void setEntries(QMimeData *data, const VideoPane *pane, const QList<int> &rows)
         urls.append(playlist.value(row));
     QByteArray encoded;
     QDataStream stream(&encoded, QIODevice::WriteOnly);
-    stream << quint64(quintptr(pane)) << rows << urls;
+    stream << quint64(quintptr(pane)) << quint64(pane->playlistRevision()) << rows << urls;
     data->setData(EntriesMimeType, encoded);
 }
 WallEntries entries(const QMimeData *data)
@@ -336,10 +360,26 @@ WallEntries entries(const QMimeData *data)
         return result;
     QDataStream stream(data->data(EntriesMimeType));
     quint64 pane = 0;
-    stream >> pane >> result.rows >> result.urls;
+    stream >> pane >> result.revision >> result.rows >> result.urls;
     if (stream.status() == QDataStream::Ok)
         result.pane = quintptr(pane);
     return result;
+}
+bool take(QDropEvent *event)
+{
+    const QMimeData *data = event->mimeData();
+    if (!accepts(data))
+        return false;
+    if (data->hasFormat(EntriesMimeType)) {
+        event->acceptProposedAction();
+        return true;
+    }
+    const Qt::DropActions offered = event->possibleActions();
+    if (!(offered & (Qt::CopyAction | Qt::LinkAction)))
+        return false;
+    event->setDropAction(offered & Qt::CopyAction ? Qt::CopyAction : Qt::LinkAction);
+    event->accept();
+    return true;
 }
 }
 VideoPane::VideoPane(const QUrl &url, QWidget *parent, bool initialPlaying)
@@ -584,10 +624,20 @@ int VideoPane::currentIndex() const
 {
     return mCurrentIndex;
 }
+quint64 VideoPane::playlistRevision() const
+{
+    return mPlaylistRevision;
+}
+void VideoPane::restructured(const QList<int> &rowsAfter)
+{
+    ++mPlaylistRevision;
+    mRowsAfterChange = rowsAfter;
+}
 void VideoPane::setPlaylist(const QList<QUrl> &urls, int index)
 {
     if (urls.isEmpty())
         return;
+    restructured({});
     mPlaylist = urls;
     mCurrentIndex = qBound(0, index, int(mPlaylist.size()) - 1);
     if (mShuffle)
@@ -614,6 +664,10 @@ bool VideoPane::relocate(const std::function<QUrl(const QUrl &)> &where)
     const QUrl previous = mUrl;
     const bool otherDisk = current != previous && !mPlayer->source().isEmpty() && SortOperations::onDifferentDisk(previous, current);
     mUrl = current;
+    // Every entry is where it was, under a name a drag of it does not know.
+    QList<int> rows(mPlaylist.size());
+    std::iota(rows.begin(), rows.end(), 0);
+    restructured(rows);
     if (otherDisk) {
         const qint64 position = mPlayer->position();
         loadTrack(mCurrentIndex);
@@ -650,6 +704,10 @@ void VideoPane::insertUrls(int position, const QList<QUrl> &urls)
         return;
     position = qBound(0, position, int(mPlaylist.size()));
     const int added = urls.size();
+    QList<int> rows(mPlaylist.size());
+    for (int row = 0; row < rows.size(); ++row)
+        rows[row] = row < position ? row : row + added;
+    restructured(rows);
     // A looping single video would never reach what is queued behind it:
     // carry the wish to keep playing over to the playlist.
     if (mPlaylist.size() == 1 && mRepeatMode == RepeatOne) {
@@ -691,6 +749,7 @@ void VideoPane::reorderPlaylist(const QList<int> &order)
         reordered.append(mPlaylist.at(old));
     if (reordered == mPlaylist && newPosition.at(mCurrentIndex) == mCurrentIndex)
         return;
+    restructured(newPosition);
     mPlaylist = reordered;
     mCurrentIndex = newPosition.at(mCurrentIndex);
     for (int &entry : mShuffleOrder)
@@ -871,13 +930,21 @@ void VideoPane::removeTracks(QList<int> indexes)
             playOrder.append(index);
     }
     int current = mCurrentIndex;
+    bool startsOver = false;
     if (currentLeaves) {
         const int played = playOrder.indexOf(mCurrentIndex);
         int place = played;
         while (place < playOrder.size() && leaving.contains(playOrder.at(place)))
             ++place;
-        if (place >= playOrder.size())
-            for (place = played; leaving.contains(playOrder.at(place)); --place) { }
+        if (place >= playOrder.size()) {
+            // Nothing is left to come: a repeating playlist starts over, as
+            // it would have after this video.
+            startsOver = mRepeatMode == RepeatPlaylist;
+            if (startsOver)
+                for (place = 0; leaving.contains(playOrder.at(place)); ++place) { }
+            else
+                for (place = played; leaving.contains(playOrder.at(place)); --place) { }
+        }
         current = playOrder.at(place);
     }
     // Where each entry that stays ends up.
@@ -894,9 +961,13 @@ void VideoPane::removeTracks(QList<int> indexes)
     for (int entry : std::as_const(mShuffleOrder))
         if (newIndex.value(entry, -1) >= 0)
             order.append(newIndex.at(entry));
+    restructured(newIndex);
     mPlaylist = kept;
     mShuffleOrder = order;
     mCurrentIndex = newIndex.at(current);
+    // A new round, with this video first.
+    if (startsOver && mShuffle)
+        rebuildShuffleOrder();
     if (currentLeaves)
         loadTrack(mCurrentIndex);
     else
@@ -1035,8 +1106,28 @@ void VideoPane::showPlaylist()
         std::sort(selected.begin(), selected.end());
         return selected;
     };
-    const auto updateSelection = [this, list, filter, activate, remove, moveUp, moveDown, moveTo, visibleSelection] {
+    const auto updateSelection = [this, list, filter, count, activate, remove, moveUp, moveDown, moveTo, visibleSelection] {
         const QList<int> selected = visibleSelection();
+        // What the keys act on is said in so many words: a row can be
+        // selected and out of sight.
+        int visible = 0;
+        for (int row = 0; row < list->count(); ++row)
+            visible += !list->item(row)->isHidden();
+        const bool filtered = !filter->text().isEmpty();
+        const int total = list->count();
+        count->setText(visible == 0 ? i18n("No matching videos")
+                           : !selected.isEmpty() && filtered ? i18np("%1 selected of the %2 shown · Alt+1 … Alt+6 moves it to that pane",
+                                                                     "%1 selected of the %2 shown · Alt+1 … Alt+6 moves them to that pane",
+                                                                     selected.size(),
+                                                                     visible)
+                           : !selected.isEmpty() ? i18np("%1 of %2 selected · a drag or Alt+1 … Alt+6 moves it to another pane",
+                                                         "%1 of %2 selected · a drag or Alt+1 … Alt+6 moves them to another pane",
+                                                         selected.size(),
+                                                         total)
+                           : filtered ? i18n("%1 of %2 videos · clear the search to reorder", visible, total)
+                                      : i18np("%1 video · drop videos here to add more",
+                                              "%1 videos · drag to reorder or onto another pane, drop videos here to add more",
+                                              total));
         // Moving is defined on the whole list, so it needs an unfiltered view.
         const bool movable = !selected.isEmpty() && filter->text().isEmpty();
         activate->setEnabled(selected.size() == 1);
@@ -1046,34 +1137,41 @@ void VideoPane::showPlaylist()
         moveUp->setEnabled(movable && selected.last() != selected.size() - 1);
         moveDown->setEnabled(movable && selected.first() != mPlaylist.size() - selected.size());
     };
-    const auto applyFilter = [this, list, filter, count, updateSelection] {
-        int visible = 0;
+    const auto applyFilter = [list, filter, updateSelection] {
         for (int row = 0; row < list->count(); ++row) {
             auto item = list->item(row);
             const bool matches = item->toolTip().contains(filter->text(), Qt::CaseInsensitive);
             item->setHidden(!matches);
             if (!matches)
                 item->setSelected(false);
-            visible += matches;
         }
-        const bool filtered = !filter->text().isEmpty();
-        count->setText(visible == 0 ? i18n("No matching videos")
-                           : filtered ? i18n("%1 of %2 videos · clear the search to reorder", visible, list->count())
-                                      : i18np("%1 video · drop videos here to add more",
-                                              "%1 videos · drag to reorder or onto another pane, drop videos here to add more",
-                                              list->count()));
         updateSelection();
     };
-    const auto refresh = [this, panel, list, current, previous, next, loop, repeat, shuffle, applyFilter, pendingSelection, hasPendingSelection] {
+    // The playlist as this window last drew it.
+    auto shownRevision = std::make_shared<quint64>(mPlaylistRevision);
+    const auto refresh = [this, panel, list, current, previous, next, loop, repeat, shuffle, applyFilter, pendingSelection, hasPendingSelection, shownRevision] {
         const int scroll = list->verticalScrollBar()->value();
-        const int focusedRow = list->currentRow();
+        int focusedRow = list->currentRow();
         QList<int> selected;
-        if (*hasPendingSelection)
+        if (*hasPendingSelection) {
             selected = *pendingSelection;
-        else
-            for (auto item : list->selectedItems())
-                selected.append(item->data(Qt::UserRole).toInt());
+        } else {
+            // The selection stays with its videos: those that changed rows
+            // keep it, those that left take it along. Kept by row number,
+            // it would pass to whatever moved up into those rows.
+            const bool same = *shownRevision == mPlaylistRevision;
+            const bool followed = mPlaylistRevision == *shownRevision + 1 && !mRowsAfterChange.isEmpty();
+            for (auto item : list->selectedItems()) {
+                const int row = item->data(Qt::UserRole).toInt();
+                const int now = same ? row : followed ? mRowsAfterChange.value(row, -1) : -1;
+                if (now >= 0)
+                    selected.append(now);
+            }
+            if (followed && mRowsAfterChange.value(focusedRow, -1) >= 0)
+                focusedRow = mRowsAfterChange.at(focusedRow);
+        }
         *hasPendingSelection = false;
+        *shownRevision = mPlaylistRevision;
         const QSignalBlocker blockList(list);
         list->clear();
         for (int index = 0; index < mPlaylist.size(); ++index) {
@@ -1236,13 +1334,24 @@ void VideoPane::showPlaylist()
             // Moving the last video closes this window: finish the key first.
             QMetaObject::invokeMethod(
                 this,
-                [this, selected, number] {
-                    Q_EMIT moveRequested(selected, number);
+                [this, selected, number, revision = mPlaylistRevision] {
+                    // The rows are those of the playlist the key was pressed on.
+                    if (revision == mPlaylistRevision)
+                        Q_EMIT moveRequested(selected, number);
                 },
                 Qt::QueuedConnection);
         return true;
     };
     filter->installEventFilter(panel);
+    panel->deferClose = [panel, list] {
+        if (!list->dragging)
+            return false;
+        if (!list->afterDrag)
+            list->afterDrag = [panel] {
+                panel->close();
+            };
+        return true;
+    };
     list->keyHandler = [this, panel, activateSelected, removeSelected, moveSelected](QKeyEvent *event) {
         const auto modifiers = event->modifiers() & ~Qt::KeypadModifier;
         if (panel->moveKey(event))
@@ -1313,12 +1422,18 @@ void VideoPane::showPlaylist()
     panel->activateWindow();
     filter->setFocus();
 }
+bool VideoPane::dragsRows() const
+{
+    const auto list = mPlaylistPanel ? static_cast<PlaylistList *>(mPlaylistPanel->findChild<QListWidget *>(QStringLiteral("playlistTracks"))) : nullptr;
+    return list && list->dragging;
+}
 void VideoPane::retire()
 {
     stop();
     hide();
     auto list = mPlaylistPanel ? static_cast<PlaylistList *>(mPlaylistPanel->findChild<QListWidget *>(QStringLiteral("playlistTracks"))) : nullptr;
     if (list && list->dragging) {
+        mPlaylistPanel->hide();
         // Deleting later is not late enough: the drag's own event loop
         // would do it, with the list's startDrag() still to return.
         list->afterDrag = [this] {
@@ -1537,6 +1652,15 @@ void VideoPane::applyRestore(bool allowNonSeekable)
         mPlayer->setPosition(qMin(mRestorePosition, mPlayer->duration()));
     mRestorePosition = -1;
     setPlaybackIntent(mIntent);
+    // This runs from the player's own notifications. A pause asked for while
+    // the video was still loading is carried out by the player after them,
+    // and would stop what has just been started: say it once more then.
+    const quint64 generation = mTrackGeneration;
+    QTimer::singleShot(0, this, [this, generation] {
+        if (generation == mTrackGeneration && mRestorePosition < 0 && mIntent && !mSuspended && !mFailed
+            && mPlayer->playbackState() != QMediaPlayer::PlayingState && mPlayer->mediaStatus() != QMediaPlayer::EndOfMedia)
+            mPlayer->play();
+    });
 }
 void VideoPane::retry()
 {
@@ -1670,25 +1794,24 @@ void VideoPane::dragEnterEvent(QDragEnterEvent *event)
 {
     event->ignore();
     if (acceptsDrop(event->mimeData()))
-        event->acceptProposedAction();
+        WallDrag::take(event);
 }
 void VideoPane::dragMoveEvent(QDragMoveEvent *event)
 {
     event->ignore();
     if (acceptsDrop(event->mimeData()))
-        event->acceptProposedAction();
+        WallDrag::take(event);
 }
 void VideoPane::dropEvent(QDropEvent *event)
 {
     event->ignore();
-    if (!acceptsDrop(event->mimeData()))
+    if (!acceptsDrop(event->mimeData()) || !WallDrag::take(event))
         return;
     const WallEntries entries = WallDrag::entries(event->mimeData());
     if (entries.isValid())
         Q_EMIT entriesDropped(entries, -1);
     else
         Q_EMIT urlsDropped(event->mimeData()->urls(), -1);
-    event->acceptProposedAction();
 }
 // One line of the shortcut reference. Every key in a row runs the handler for
 // its position, or the last one; the first `shown` keys are listed.

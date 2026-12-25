@@ -1,5 +1,24 @@
 # Ghawren View changelog
 
+## 2026-12-25 — after two reviews of the wall changes: Undo for moves, safer drags, clearer words
+
+Two GPT-6.3 Astra reviewers looked at the changes below, one at how they are to use, one at the code. What they found and what was done:
+
+- **A move can be undone.** `Ctrl+Alt+Z` takes back the last move between panes: the videos return to their rows, the one that was playing plays on, a pane the move closed opens again, a pane it opened closes. Before, Undo could even make it worse: after replacing a pane and moving a video into the replacement, Undo deleted that pane and the video with it.
+- Fixed: after moving selected videos out of a playlist window, the same row numbers stayed selected, so the next `Alt`+digit sent away videos nobody had chosen. The selection now stays with its videos, and the line under the list says how many are selected.
+- Fixed: a pane that was playing when it closed came back paused from Undo.
+- Fixed: closing a playlist window, or its pane, while one of its rows was being dragged crashed or hung the program; a move menu left open could act on a pane closed meanwhile.
+- Fixed: a menu or a drag begun before the playlist changed could move another video than the one chosen, also with the same video in the list twice. Such a move now does nothing and says so.
+- Fixed: on repeat, taking away the last video while it played went back to the one before it instead of on to the first.
+- Fixed: `Alt`+digit and `Ctrl+Alt`+digit did nothing while a button of the playlist window had the keyboard.
+- Fixed: folders read after you left the wall for Browse started playing there, unseen. *Add selected and advance* moved on although an empty folder had added nothing.
+- Fixed: a drag from a file manager with `Shift` held was answered as a move; the wall only plays files and now answers with a copy.
+- **Words.** The strip says when several dragged videos become one playlist, is not offered for a pane's whole playlist (which has its pane already), and draws its plus sign in the colour of its text (it was white on light in fullscreen). A full wall says where a drop still goes. The message after a move names the pane by the number you asked for, also when closing the emptied pane renumbers it. The move menus show their keys. What did not fit comes first in the status line. Folders being read are announced until they are read; an unreadable folder is no longer called empty.
+- **Add selected** stays usable on a full wall, so its menu with *Append…* opens; pressed, it says the wall is full and names the appending key.
+- **Split ▾** follows a selection of several folders (*Split 3 folders*), with the same choices as the right-click menu.
+- Not taken up: a dialog when `Ctrl+Enter` has more folders than free panes (the status line says what was left out), configurable `Alt`+digit keys in the playlist window, a kept list of past notices, feedback in fullscreen for a move by key.
+- Verified: 109 wall checks, 52 Sort mode checks and 8 media-key checks passed on Xvfb (including setup/cleanup; two Sort cases that need named disks were skipped), the wall suite also under `LC_ALL=C.UTF-8`; 26 of the wall's newer cases passed on native Wayland in a headless nested KWin, the two real-drag cases being X11 only. The new cases were also run with each fix switched off: each failed, the two drag cases with the crash and the hang the review had found. Screenshots of the strip (windowed and fullscreen), the move menu, the playlist window's count and the Split menu for folders were looked at. Not tried on the real desktop, with a real mouse, or with a real drag on Wayland.
+
 ## 2026-12-25 — folders on the wall, videos between panes, a place for a new pane
 
 - **A place to drop a new pane.** With panes in every cell of the wall, dragged videos could only join an existing playlist. A strip now appears above the panes while a drag is under way: dropped there, the videos play in a pane of their own.

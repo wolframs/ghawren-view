@@ -323,10 +323,10 @@ struct MainWindow::Private {
         mViewStackedWidget->addWidget(mVideoWallPage);
         // Folders added or dropped there stand for the videos in them, in
         // the order the browser would show them.
-        mVideoWallPage->setFolderExpander([this](const QList<QUrl> &urls, QObject *context, const std::function<void(const QList<QList<QUrl>> &)> &done) {
+        mVideoWallPage->setFolderExpander([this](const QList<QUrl> &urls, QObject *context, const VideoWallPage::FoldersListed &done) {
             auto collector = new FolderVideoCollector(urls, mDirModel->sortColumn(), mDirModel->sortOrder(), mDirModel->isShowHiddenFiles(), context);
             connect(collector, &FolderVideoCollector::finished, context, [collector, done] {
-                done(collector->groups());
+                done(collector->groups(), collector->unreadable());
                 collector->deleteLater();
             });
         });
@@ -369,11 +369,8 @@ struct MainWindow::Private {
             // split the folder being browsed.
             const auto selection = selectedItemsInOrder();
             // Several folders split together, or play in a pane each.
-            QList<QUrl> folders;
-            for (const KFileItem &item : selection)
-                if (isLocalFolder(item))
-                    folders.append(item.url());
-            if (folders.size() > 1 && folders.size() == selection.size()) {
+            const QList<QUrl> folders = selectedFolders();
+            if (!folders.isEmpty()) {
                 menu->addSeparator();
                 addFoldersSplitMenu(menu, folders);
                 return;
@@ -479,6 +476,18 @@ struct MainWindow::Private {
         return items;
     }
 
+    // The selection, when it is several folders on this computer's disks and
+    // nothing else: what Split then divides in place of the browsed folder.
+    QList<QUrl> selectedFolders() const
+    {
+        const KFileItemList selection = selectedItemsInOrder();
+        QList<QUrl> folders;
+        for (const KFileItem &item : selection)
+            if (isLocalFolder(item))
+                folders.append(item.url());
+        return folders.size() > 1 && folders.size() == selection.size() ? folders : QList<QUrl>();
+    }
+
     // Folders are listed for their videos only on this computer's disks
     // and mounted shares.
     static bool isLocalFolder(const KFileItem &item)
@@ -560,45 +569,93 @@ struct MainWindow::Private {
         auto collector = new FolderVideoCollector(folders, mDirModel->sortColumn(), mDirModel->sortOrder(), mDirModel->isShowHiddenFiles(), submenu);
         connect(collector, &FolderVideoCollector::finished, submenu, [this, submenu, collector, count = int(folders.size())] {
             const QList<QList<QUrl>> groups = collector->groups();
-            QList<QUrl> videos;
-            int filled = 0;
-            for (const QList<QUrl> &group : groups) {
-                videos += group;
-                filled += !group.isEmpty();
-            }
+            int videos = 0;
+            for (const QList<QUrl> &group : groups)
+                videos += group.size();
             submenu->clear();
-            submenu->setToolTipsVisible(true);
-            submenu->menuAction()->setText(videos.isEmpty() ? i18n("Split videos across panes — no videos in these %1 folders", count)
-                                                            : i18np("Split %1 video from %2 folders across panes",
-                                                                    "Split %1 videos from %2 folders across panes",
-                                                                    videos.size(),
-                                                                    count));
-            submenu->menuAction()->setEnabled(!videos.isEmpty());
-            if (videos.isEmpty())
-                return;
-            const int open = mVideoWallPage->paneCount();
-            const bool fits = filled <= VideoWallPage::MaxPaneCount;
-            QString text = i18np("One pane per folder · %1 pane", "One pane per folder · %1 panes", filled);
-            QString tip = fits ? i18n("Each folder's videos in browser order; each pane repeats its playlist.")
-                               : i18n("The wall holds %1 panes; choose fewer folders.", VideoWallPage::MaxPaneCount);
-            if (filled < count)
-                tip += QLatin1Char(' ') + i18np("%1 folder has no videos.", "%1 folders have no videos.", count - filled);
-            if (fits && open > 0 && open + filled > VideoWallPage::MaxPaneCount) {
-                text += QStringLiteral(" — ") + i18n("replaces wall");
-                tip += QLatin1Char(' ') + i18np("Closes the open pane; Undo brings it back.", "Closes the %1 open panes; Undo brings them back.", open);
-            }
-            auto perFolder = submenu->addAction(text);
-            perFolder->setObjectName(QStringLiteral("splitPerFolder"));
-            perFolder->setToolTip(tip);
-            perFolder->setEnabled(fits);
-            connect(perFolder, &QAction::triggered, q, [this, groups] {
-                q->showVideoWall({});
-                mVideoWallPage->addPlaylistPanes(groups);
-            });
-            submenu->addSeparator();
-            fillFolderSplitMenu(submenu, videos);
+            submenu->menuAction()->setText(videos == 0 ? i18n("Split videos across panes — no videos in these %1 folders", count)
+                                                       : i18np("Split %1 video from %2 folders across panes",
+                                                               "Split %1 videos from %2 folders across panes",
+                                                               videos,
+                                                               count));
+            submenu->menuAction()->setEnabled(videos > 0);
+            if (videos > 0)
+                fillFoldersSplitEntries(submenu, groups);
         });
         return submenu;
+    }
+
+    // A pane per folder, then all their videos dealt across 2 to 6 panes.
+    void fillFoldersSplitEntries(QMenu *menu, const QList<QList<QUrl>> &groups)
+    {
+        QList<QUrl> videos;
+        int filled = 0;
+        for (const QList<QUrl> &group : groups) {
+            videos += group;
+            filled += !group.isEmpty();
+        }
+        const int count = groups.size();
+        menu->setToolTipsVisible(true);
+        const int open = mVideoWallPage->paneCount();
+        const bool fits = filled <= VideoWallPage::MaxPaneCount;
+        QString text = i18np("One pane per folder · %1 pane", "One pane per folder · %1 panes", filled);
+        QString tip = fits ? i18n("Each folder's videos in browser order; each pane repeats its playlist.")
+                           : i18n("The wall holds %1 panes; choose fewer folders.", VideoWallPage::MaxPaneCount);
+        if (filled < count)
+            tip += QLatin1Char(' ') + i18np("%1 folder has no videos.", "%1 folders have no videos.", count - filled);
+        if (fits && open > 0 && open + filled > VideoWallPage::MaxPaneCount) {
+            text += QStringLiteral(" — ") + i18n("replaces wall");
+            tip += QLatin1Char(' ') + i18np("Closes the open pane; Undo brings it back.", "Closes the %1 open panes; Undo brings them back.", open);
+        }
+        auto perFolder = menu->addAction(text);
+        perFolder->setObjectName(QStringLiteral("splitPerFolder"));
+        perFolder->setToolTip(tip);
+        perFolder->setEnabled(fits);
+        connect(perFolder, &QAction::triggered, q, [this, groups] {
+            q->showVideoWall({});
+            mVideoWallPage->addPlaylistPanes(groups);
+        });
+        menu->addSeparator();
+        fillFolderSplitMenu(menu, videos);
+    }
+
+    // What the Split button and its key open: the selected folders when the
+    // selection is nothing but folders, the browsed folder otherwise.
+    void fillSplitButtonMenu(QMenu *menu)
+    {
+        // A count still under way belongs to an earlier selection.
+        qDeleteAll(menu->findChildren<FolderVideoCollector *>(Qt::FindDirectChildrenOnly));
+        menu->clear();
+        const QList<QUrl> folders = selectedFolders();
+        if (folders.isEmpty()) {
+            fillFolderSplitMenu(menu, currentFolderVideos());
+            return;
+        }
+        // The rows stand from the start, so that the menu opens at the size
+        // it keeps; what they say follows once the folders are read.
+        const auto heading = [menu](const QString &text) {
+            auto title = menu->addAction(text);
+            title->setObjectName(QStringLiteral("splitFoldersHeading"));
+            title->setEnabled(false);
+        };
+        heading(i18n("Counting the videos in %1 selected folders…", folders.size()));
+        menu->addAction(i18n("One pane per folder"))->setEnabled(false);
+        menu->addSeparator();
+        for (int count = 2; count <= VideoWallPage::MaxPaneCount; ++count)
+            menu->addAction(i18np("%1 pane", "%1 panes", count))->setEnabled(false);
+        auto collector = new FolderVideoCollector(folders, mDirModel->sortColumn(), mDirModel->sortOrder(), mDirModel->isShowHiddenFiles(), menu);
+        connect(collector, &FolderVideoCollector::finished, menu, [this, menu, collector, heading, count = int(folders.size())] {
+            const QList<QList<QUrl>> groups = collector->groups();
+            collector->deleteLater();
+            int videos = 0;
+            for (const QList<QUrl> &group : groups)
+                videos += group.size();
+            menu->clear();
+            heading(videos == 0 ? i18n("No videos in the %1 selected folders", count)
+                                : i18np("%1 video in the %2 selected folders", "%1 videos in the %2 selected folders", videos, count));
+            if (videos > 0)
+                fillFoldersSplitEntries(menu, groups);
+        });
     }
 
     void showFolderSplitMenu()
@@ -607,8 +664,7 @@ struct MainWindow::Private {
         if (menu->isVisible())
             return;
         // Fill now so the menu's size is known for placing it.
-        menu->clear();
-        fillFolderSplitMenu(menu, currentFolderVideos());
+        fillSplitButtonMenu(menu);
         auto button = mBrowseMainPage->splitFolderButton();
         QPoint position;
         if (button && button->isVisible()) {
@@ -771,21 +827,34 @@ struct MainWindow::Private {
             int lastRow = mThumbnailView->currentIndex().row();
             for (const auto &index : mContextManager->selectionModel()->selectedIndexes())
                 lastRow = qMax(lastRow, index.row());
-            const int before = mVideoWallPage->paneCount();
-            // Folders are listed first and get their panes a moment later.
+            // Folders are listed first and get their panes a moment later:
+            // the selection moves on once the wall says what it added, and
+            // only if that was something and the browser is where it was.
+            const QUrl folder = mContextManager->currentDirUrl();
+            const auto added = connect(
+                mVideoWallPage,
+                &VideoWallPage::urlsAdded,
+                q,
+                [this, lastRow, folder](int panes) {
+                    if (panes <= 0 || mVideoWallPage->paneCount() >= VideoWallPage::MaxPaneCount || mContextManager->currentDirUrl() != folder)
+                        return;
+                    for (int row = lastRow + 1; row < mDirModel->rowCount(); ++row) {
+                        const QModelIndex next = mDirModel->index(row, 0);
+                        if (MimeTypeUtils::fileItemKind(mDirModel->itemForIndex(next)) == MimeTypeUtils::KIND_VIDEO) {
+                            mThumbnailView->setCurrentIndex(next);
+                            mThumbnailView->scrollTo(next);
+                            break;
+                        }
+                    }
+                },
+                Qt::SingleShotConnection);
             const auto selection = selectedItemsInOrder();
             const bool folders = std::any_of(selection.cbegin(), selection.cend(), isLocalFolder);
             q->addSelectedVideosToWall();
-            if ((!folders && mVideoWallPage->paneCount() <= before) || mVideoWallPage->paneCount() >= VideoWallPage::MaxPaneCount)
-                return;
-            for (int row = lastRow + 1; row < mDirModel->rowCount(); ++row) {
-                const QModelIndex next = mDirModel->index(row, 0);
-                if (MimeTypeUtils::fileItemKind(mDirModel->itemForIndex(next)) == MimeTypeUtils::KIND_VIDEO) {
-                    mThumbnailView->setCurrentIndex(next);
-                    mThumbnailView->scrollTo(next);
-                    break;
-                }
-            }
+            // Without folders the wall has answered already; a connection
+            // left over would answer to some later addition.
+            if (!folders)
+                QObject::disconnect(added);
         });
         auto selectedPlaylistUrls = [this] {
             return selectedWallUrls();
@@ -814,9 +883,7 @@ struct MainWindow::Private {
         mWallSplitAction->setPopupMode(QToolButton::InstantPopup);
         view->addAction(QStringLiteral("wall_split_folder"), mWallSplitAction);
         connect(mWallSplitAction->menu(), &QMenu::aboutToShow, q, [this] {
-            auto menu = mWallSplitAction->menu();
-            menu->clear();
-            fillFolderSplitMenu(menu, currentFolderVideos());
+            fillSplitButtonMenu(mWallSplitAction->menu());
         });
         connect(mWallSplitAction, &QAction::triggered, q, [this] {
             showFolderSplitMenu();
@@ -1642,7 +1709,9 @@ struct MainWindow::Private {
         }
         const int selectedWallCount = selectedVideoCount + selectedFolderCount;
         const int room = VideoWallPage::MaxPaneCount - mVideoWallPage->paneCount();
-        mWallAddAction->setEnabled(selectedWallCount > 0 && room > 0 && mCurrentMainPageId != StartMainPageId);
+        // On a full wall it says so when used, and its menu still appends.
+        mWallAddAction->setEnabled(selectedWallCount > 0 && mCurrentMainPageId != StartMainPageId);
+        mBrowseMainPage->setSplitFolderSelection(selectedFolderCount > 1 && selectedFolderCount == wallSelection.size() ? selectedFolderCount : 0);
         mWallAddAction->setToolTip(room == 0                 ? i18n("Wall full — close a pane to add another")
                                        : selectedFolderCount > 0 ? i18n("Add each selected video, and each selected folder as one playlist; %1 spaces available", room)
                                                                  : i18n("Add %1 selected videos; %2 spaces available", selectedVideoCount, room));

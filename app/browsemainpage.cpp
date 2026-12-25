@@ -87,6 +87,7 @@ struct BrowseMainPagePrivate : public Ui_BrowseMainPage {
     QWidget *mWallTools = nullptr;
     QList<QToolButton *> mWallNavigationButtons;
     QToolButton *mSplitFolderButton = nullptr;
+    int mSplitFolderSelection = 0;
 
     void setupWidgets()
     {
@@ -282,8 +283,17 @@ struct BrowseMainPagePrivate : public Ui_BrowseMainPage {
         }
         // Folders of images keep the plain bar; Split shows up where there is
         // something to split.
-        if (mSplitFolderButton)
-            mSplitFolderButton->setVisible(mDocumentCountVideos >= 2);
+        if (mSplitFolderButton) {
+            // Several selected folders are split in the browsed folder's place.
+            mSplitFolderButton->setVisible(mDocumentCountVideos >= 2 || mSplitFolderSelection > 1);
+            mSplitFolderButton->setText(mSplitFolderSelection > 1 ? i18nc("@action:button split the videos of the selected folders across wall panes",
+                                                                           "Split %1 folders",
+                                                                           mSplitFolderSelection)
+                                                                  : i18nc("@action:button split the folder's videos across wall panes", "Split"));
+            mSplitFolderButton->setToolTip(mSplitFolderSelection > 1
+                                               ? i18n("Give each selected folder a wall pane, or split all their videos across 2 to 6 panes")
+                                               : i18n("Split this folder's videos across 2 to 6 wall panes"));
+        }
     }
 
     void documentCountsForIndexRange(const QModelIndex &parent, int start, int end, int &imageCountOut, int &videoCountOut)
@@ -424,6 +434,14 @@ void BrowseMainPage::setSplitFolderAction(QAction *split, QMenu *menu)
     auto layout = static_cast<QHBoxLayout *>(d->mStatusBarContainer->layout());
     layout->insertWidget(layout->indexOf(d->mDocumentCountLabel) + 1, button);
     d->mSplitFolderButton = button;
+    d->updateDocumentCountLabel();
+}
+
+void BrowseMainPage::setSplitFolderSelection(int folders)
+{
+    if (d->mSplitFolderSelection == folders)
+        return;
+    d->mSplitFolderSelection = folders;
     d->updateDocumentCountLabel();
 }
 

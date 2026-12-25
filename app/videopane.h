@@ -10,6 +10,7 @@
 #include <initializer_list>
 class QAudioOutput;
 class QDialog;
+class QDropEvent;
 class QLabel;
 class QMediaPlayer;
 class QMenu;
@@ -26,10 +27,12 @@ namespace Gwenview
 QIcon wallIcon(const QIcon &icon);
 QIcon wallIcon(std::initializer_list<const char *> names);
 class VideoPane;
-// Entries dragged out of a pane's playlist: the pane, their rows, and the
-// videos themselves as a check that the playlist is still what it was.
+// Entries dragged out of a pane's playlist: the pane, their rows, and as a
+// check that the playlist is still what it was, the videos themselves and
+// the playlist's revision.
 struct WallEntries {
     quintptr pane = 0;
+    quint64 revision = 0;
     QList<int> rows;
     QList<QUrl> urls;
     bool isValid() const
@@ -48,6 +51,11 @@ bool accepts(const QMimeData *data);
 // their files: dropped on a file manager, they must not move any file.
 void setEntries(QMimeData *data, const VideoPane *pane, const QList<int> &rows);
 WallEntries entries(const QMimeData *data);
+// Accepts a drop the wall can use. Playlist entries move; files are only
+// ever referred to, so the wall answers Copy or Link whatever the source
+// proposes, and a source that offers nothing but Move is turned away: it
+// would take the files for gone.
+bool take(QDropEvent *event);
 }
 class VideoPane : public QFrame
 {
@@ -62,6 +70,9 @@ public:
     Q_ENUM(RepeatMode)
     QUrl url() const;
     QList<QUrl> playlist() const;
+    // Goes up whenever entries arrive, leave or change places: a row number
+    // taken before means another entry after.
+    quint64 playlistRevision() const;
     int currentIndex() const;
     void setPlaylist(const QList<QUrl> &urls, int index = 0);
     // Files that moved on disk: the entries follow them, and what plays
@@ -94,9 +105,11 @@ public:
     // Keyboard focus is on a title or transport control.
     bool chromeHasFocus() const;
     void showPlaylist();
-    // Stops, hides and deletes the pane, its playlist window included, as
-    // soon as that is safe: a drag of rows out of that window runs inside
+    // A drag of rows out of the playlist window is under way. It runs inside
     // the window's list until its drop is done.
+    bool dragsRows() const;
+    // Stops, hides and deletes the pane, its playlist window included, as
+    // soon as that is safe: not before such a drag has returned.
     void retire();
     void setAudible(bool audible);
     void setPaneNumber(int number);
@@ -156,6 +169,9 @@ protected:
 
 private:
     void loadTrack(int index);
+    // The entries changed rows; rowsAfter says where each one went, -1 for
+    // those that left, and is empty for a playlist that is new altogether.
+    void restructured(const QList<int> &rowsAfter);
     void handleEndOfMedia();
     int followingIndex(bool advance);
     int precedingIndex() const;
@@ -174,6 +190,8 @@ private:
     QPointer<QDialog> mPlaylistPanel;
     QUrl mUrl;
     QList<QUrl> mPlaylist;
+    quint64 mPlaylistRevision = 0;
+    QList<int> mRowsAfterChange;
     int mCurrentIndex = 0;
     quint64 mTrackGeneration = 0;
     RepeatMode mRepeatMode = NoRepeat;

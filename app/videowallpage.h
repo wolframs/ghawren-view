@@ -9,6 +9,7 @@
 #include <QUrl>
 #include <QWidget>
 #include <functional>
+#include <optional>
 #include <utility>
 class QAction;
 class QKeyEvent;
@@ -22,6 +23,7 @@ class QToolButton;
 class QSlider;
 class QTimer;
 class QMenu;
+class QMimeData;
 class QPushButton;
 namespace Gwenview
 {
@@ -45,8 +47,10 @@ public:
     void addPlaylist(const QList<QUrl> &urls);
     // Lists the videos directly inside the folders among urls without
     // blocking: done gets one list per url, for a folder its videos in the
-    // browser's order. Without one, folders are left out.
-    using FolderExpander = std::function<void(const QList<QUrl> &urls, QObject *context, const std::function<void(const QList<QList<QUrl>> &)> &done)>;
+    // browser's order, and which of the urls are folders that could not be
+    // read. Without one, folders are left out.
+    using FoldersListed = std::function<void(const QList<QList<QUrl>> &listed, const QList<int> &unreadable)>;
+    using FolderExpander = std::function<void(const QList<QUrl> &urls, QObject *context, const FoldersListed &done)>;
     void setFolderExpander(const FolderExpander &expander)
     {
         mExpandFolders = expander;
@@ -153,6 +157,9 @@ public Q_SLOTS:
 Q_SIGNALS:
     void exitFullScreenRequested();
     void paneCountChanged(int count);
+    // addUrls() is through, folders listed and all; panes says how many
+    // panes it opened.
+    void urlsAdded(int panes);
     void audioSourceChanged(VideoPane *pane);
     void enlargedChanged(bool enlarged);
     void showInBrowserRequested(const QUrl &url);
@@ -179,6 +186,10 @@ private:
     };
     Snapshot snapshot(VideoPane *pane) const;
     VideoPane *createPane(const QUrl &url, bool playing);
+    // A pane as the snapshot has it, back in its place on the wall.
+    VideoPane *reopen(const Snapshot &entry);
+    // Deletes a pane that is off the wall already, once that is safe.
+    void discard(VideoPane *pane);
     void selectAudio(VideoPane *pane, bool userChoice = true);
     void pickPane(VideoPane *pane);
     // The wall's own plain keys for the widget that holds focus; empty when
@@ -194,16 +205,49 @@ private:
     struct Batch {
         QList<QUrl> videos;
         bool folder;
+        bool unreadable = false;
     };
     // Calls use with the videos among urls, folders listed first; at once
     // when there is no folder. skipped counts what is neither.
     void withVideos(const QList<QUrl> &urls, const std::function<void(const QList<Batch> &batches, int skipped)> &use);
     void addBatches(const QList<Batch> &batches, int skipped);
-    void addPlaylistOf(const QList<QUrl> &videos, int skipped);
+    // What of a selection came to nothing, a sentence each.
+    QStringList leftOut(const QList<Batch> &batches, int skipped) const;
+    void addPlaylistOf(const QList<QUrl> &videos, const QStringList &remarks);
     void openPlaylists(const QList<QList<QUrl>> &playlists, const QString &message);
     bool dropEntries(const WallEntries &entries, VideoPane *to, int position);
     void moveToNumber(VideoPane *from, const QList<int> &rows, int number);
-    void fillMoveMenu(QMenu *menu, VideoPane *from, const QList<int> &rows);
+    // playlistKeys: the menu belongs to a playlist window, where Alt and a
+    // digit do the same; elsewhere it names the wall's own shortcut.
+    void fillMoveMenu(QMenu *menu, VideoPane *from, const QList<int> &rows, bool playlistKeys);
+    // The latest move between panes, for Undo. It stands for as long as
+    // both playlists are what the move left.
+    struct MoveUndo {
+        QPointer<VideoPane> source;
+        // The source, when the move left it empty and closed it.
+        std::optional<Snapshot> closed;
+        QPointer<VideoPane> target;
+        // The move opened the target pane.
+        bool created = false;
+        // Where the videos were in the source, ascending, and where they
+        // are in the target.
+        QList<int> rows;
+        QList<QUrl> urls;
+        int position = 0;
+        quint64 sourceRevision = 0;
+        quint64 targetRevision = 0;
+        // What the source was playing, if that went along.
+        int playedRow = -1;
+        qint64 playedPosition = 0;
+        quint64 audioRevision = 0;
+        // How the target repeated before: a queue behind a single looping
+        // video changes that.
+        int targetRepeat = 0;
+    };
+    bool moveUndoStands() const;
+    void undoMove();
+    // A drop of this on the strip or an empty cell would open a pane.
+    bool makesNewPane(const QMimeData *data) const;
     // A drag of videos anywhere in the program shows where a new pane can
     // be dropped, while the grid itself has no empty cell for it.
     void trackDrag(QObject *watched, QEvent *event);
@@ -222,7 +266,8 @@ private:
     // Header widgets count as the wall's own while the header is elsewhere.
     bool inHeader(const QWidget *widget) const;
     void setFill(VideoPane *pane, bool fill);
-    void notice(const QString &text);
+    // lasting: until the next notice, for work that is still going on.
+    void notice(const QString &text, bool lasting = false);
     void saveSplitter();
     void scheduleSessionSave();
     void saveSession();
@@ -261,6 +306,8 @@ private:
     QWidget *mNewPaneDrop;
     QLabel *mNewPaneHint;
     QTimer *mDropHideTimer;
+    // How many videos or folders the drag over the page carries.
+    int mDraggedCount = 0;
     FolderExpander mExpandFolders;
     QPushButton *mRestoreSessionButton;
     QPointer<VideoPane> mEnlargedPane;
@@ -287,6 +334,7 @@ private:
     QList<Snapshot> mSavedSession;
     // Panes that Undo removes before restoring the snapshot.
     QList<QPointer<VideoPane>> mUndoReplacements;
+    std::optional<MoveUndo> mMoveUndo;
     QUrl mSelectedBrowserUrl;
     bool mMuted = false;
     bool mSuspended = false;
