@@ -365,19 +365,20 @@ WallEntries entries(const QMimeData *data)
         result.pane = quintptr(pane);
     return result;
 }
-bool take(QDropEvent *event)
+bool offers(const QDropEvent *event)
 {
     const QMimeData *data = event->mimeData();
-    if (!accepts(data))
+    return data && accepts(data) && (data->hasFormat(EntriesMimeType) || (event->possibleActions() & (Qt::CopyAction | Qt::LinkAction)));
+}
+bool take(QDropEvent *event)
+{
+    if (!offers(event))
         return false;
-    if (data->hasFormat(EntriesMimeType)) {
+    if (event->mimeData()->hasFormat(EntriesMimeType)) {
         event->acceptProposedAction();
         return true;
     }
-    const Qt::DropActions offered = event->possibleActions();
-    if (!(offered & (Qt::CopyAction | Qt::LinkAction)))
-        return false;
-    event->setDropAction(offered & Qt::CopyAction ? Qt::CopyAction : Qt::LinkAction);
+    event->setDropAction(event->possibleActions() & Qt::CopyAction ? Qt::CopyAction : Qt::LinkAction);
     event->accept();
     return true;
 }
@@ -889,6 +890,23 @@ void VideoPane::setShuffle(bool shuffle)
     updateState();
     Q_EMIT playlistChanged();
 }
+QList<int> VideoPane::shuffleOrder() const
+{
+    return mShuffleOrder;
+}
+void VideoPane::setShuffleOrder(const QList<int> &order)
+{
+    QList<int> rows = order;
+    std::sort(rows.begin(), rows.end());
+    for (int row = 0; row < rows.size(); ++row)
+        if (rows.at(row) != row)
+            return;
+    if (!mShuffle || order.size() != mPlaylist.size())
+        return;
+    mShuffleOrder = order;
+    updateState();
+    Q_EMIT playlistChanged();
+}
 void VideoPane::handleEndOfMedia()
 {
     if (!mIntent || mSuspended)
@@ -1256,7 +1274,7 @@ void VideoPane::showPlaylist()
             list->scrollToItem(list->currentItem());
         }
     };
-    list->reordered = [this, list, pendingSelection, hasPendingSelection] {
+    list->reordered = [this, list, refresh, pendingSelection, hasPendingSelection] {
         QList<int> order;
         QList<int> moved;
         for (int row = 0; row < list->count(); ++row) {
@@ -1266,7 +1284,12 @@ void VideoPane::showPlaylist()
         }
         *pendingSelection = moved;
         *hasPendingSelection = true;
+        const quint64 before = mPlaylistRevision;
         reorderPlaylist(order);
+        // Two entries of the same video changing places leave the playlist
+        // as it was, and the list with its numbers out of order.
+        if (mPlaylistRevision == before)
+            refresh();
         *hasPendingSelection = false;
     };
     list->urlsDropped = [this](int position, const QList<QUrl> &urls) {
@@ -1343,13 +1366,18 @@ void VideoPane::showPlaylist()
         return true;
     };
     filter->installEventFilter(panel);
-    panel->deferClose = [panel, list] {
+    panel->deferClose = [panel, list, waiting = std::make_shared<bool>(false)] {
         if (!list->dragging)
             return false;
-        if (!list->afterDrag)
-            list->afterDrag = [panel] {
+        if (!*waiting) {
+            *waiting = true;
+            list->afterDrag = [panel, waiting, earlier = list->afterDrag] {
+                *waiting = false;
+                if (earlier)
+                    earlier();
                 panel->close();
             };
+        }
         return true;
     };
     list->keyHandler = [this, panel, activateSelected, removeSelected, moveSelected](QKeyEvent *event) {
@@ -1427,6 +1455,18 @@ bool VideoPane::dragsRows() const
     const auto list = mPlaylistPanel ? static_cast<PlaylistList *>(mPlaylistPanel->findChild<QListWidget *>(QStringLiteral("playlistTracks"))) : nullptr;
     return list && list->dragging;
 }
+bool VideoPane::afterRowDrag(const std::function<void()> &run)
+{
+    auto list = mPlaylistPanel ? static_cast<PlaylistList *>(mPlaylistPanel->findChild<QListWidget *>(QStringLiteral("playlistTracks"))) : nullptr;
+    if (!list || !list->dragging)
+        return false;
+    list->afterDrag = [earlier = list->afterDrag, run] {
+        if (earlier)
+            earlier();
+        run();
+    };
+    return true;
+}
 void VideoPane::retire()
 {
     stop();
@@ -1436,7 +1476,9 @@ void VideoPane::retire()
         mPlaylistPanel->hide();
         // Deleting later is not late enough: the drag's own event loop
         // would do it, with the list's startDrag() still to return.
-        list->afterDrag = [this] {
+        list->afterDrag = [this, earlier = list->afterDrag] {
+            if (earlier)
+                earlier();
             deleteLater();
         };
         return;

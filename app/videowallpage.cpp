@@ -102,6 +102,11 @@ protected:
         if (wanted && wanted(event->mimeData()) && WallDrag::take(event))
             setHovered(true);
     }
+    void dragMoveEvent(QDragMoveEvent *event) override
+    {
+        if (!wanted || !wanted(event->mimeData()) || !WallDrag::take(event))
+            event->ignore();
+    }
     void dragLeaveEvent(QDragLeaveEvent *) override
     {
         setHovered(false);
@@ -1297,13 +1302,15 @@ void VideoWallPage::appendToPane(VideoPane *pane, const QList<QUrl> &urls, int p
         scheduleSessionSave();
     });
 }
-void VideoWallPage::addUrls(const QList<QUrl> &urls)
+void VideoWallPage::addUrls(const QList<QUrl> &urls, const std::function<void(int panes)> &done)
 {
-    withVideos(urls, [this](const QList<Batch> &batches, int skipped) {
-        addBatches(batches, skipped);
+    withVideos(urls, [this, done](const QList<Batch> &batches, int skipped) {
+        const int panes = addBatches(batches, skipped);
+        if (done)
+            done(panes);
     });
 }
-void VideoWallPage::addBatches(const QList<Batch> &batches, int skipped)
+int VideoWallPage::addBatches(const QList<Batch> &batches, int skipped)
 {
     int added = 0, folders = 0, overflow = 0;
     bool folderLeftOut = false;
@@ -1357,7 +1364,7 @@ void VideoWallPage::addBatches(const QList<Batch> &batches, int skipped)
     if (added || folders)
         scheduleSessionSave();
     Q_EMIT paneCountChanged(mPanes.size());
-    Q_EMIT urlsAdded(added + folders);
+    return added + folders;
 }
 bool VideoWallPage::moveEntries(VideoPane *from, const QList<int> &rows, VideoPane *to, int position)
 {
@@ -1399,10 +1406,13 @@ bool VideoWallPage::moveEntries(VideoPane *from, const QList<int> &rows, VideoPa
     // They arrive before they leave, so nothing is lost on the way.
     const bool created = !to;
     record.created = created;
+    if (record.playedRow >= 0)
+        record.sourceOrder = from->shuffleOrder();
     if (to) {
-        record.targetRepeat = to->repeatMode();
+        const bool looping = to->repeatMode() == VideoPane::RepeatOne;
         record.position = position < 0 ? int(to->playlist().size()) : qBound(0, position, int(to->playlist().size()));
         to->insertUrls(record.position, urls);
+        record.targetLooped = looping && to->repeatMode() == VideoPane::RepeatPlaylist;
     } else {
         to = createPane(urls.first(), false);
         to->setPlaylist(urls);
@@ -1420,6 +1430,7 @@ bool VideoWallPage::moveEntries(VideoPane *from, const QList<int> &rows, VideoPa
     // The move is what Undo takes back from now on. An older close or
     // replacement could not be undone any more without losing these videos.
     record.source = emptied ? nullptr : from;
+    record.successorRow = emptied ? -1 : from->currentIndex();
     record.target = to;
     record.sourceRevision = emptied ? 0 : from->playlistRevision();
     record.targetRevision = to->playlistRevision();
@@ -1827,8 +1838,20 @@ void VideoWallPage::removePane(VideoPane *pane, bool forUndo)
     scheduleSessionSave();
     Q_EMIT paneCountChanged(mPanes.size());
 }
+bool VideoWallPage::afterRowDrag(const std::function<void()> &run)
+{
+    // Panes on their way out included: they are the ones waiting for it.
+    const auto panes = mWall->findChildren<VideoPane *>();
+    for (VideoPane *pane : panes)
+        if (pane->afterRowDrag(run))
+            return true;
+    return false;
+}
 void VideoWallPage::discard(VideoPane *pane)
 {
+    // It may live on for a moment, and must not count as maximized then.
+    if (mEnlargedPane == pane)
+        mEnlargedPane = nullptr;
     // Rows being dragged out of its playlist window keep that window's list
     // on the stack until they are dropped: the pane goes after that.
     if (pane->dragsRows()) {
@@ -1858,9 +1881,6 @@ void VideoWallPage::relocate(const QList<std::pair<QUrl, QUrl>> &moves)
             }
     if (mSelectedBrowserUrl.isValid())
         mSelectedBrowserUrl = where(mSelectedBrowserUrl);
-    // The playlists it relies on have other names in them now.
-    if (changed)
-        mMoveUndo.reset();
     if (changed) {
         scheduleSessionSave();
         updateStatus();
@@ -1901,13 +1921,15 @@ void VideoWallPage::undoMove()
         return;
     }
     if (mMoveUndo->closed && mPanes.size() >= MaxPaneCount) {
-        notice(i18n("Undo needs a free space for the pane that the move closed."));
+        notice(i18n("Undo needs a free space for the pane that the move closed. Closing a pane creates a new Undo step in its place."));
         return;
     }
     const MoveUndo move = *mMoveUndo;
     mMoveUndo.reset();
     VideoPane *target = move.target;
     VideoPane *source = move.source;
+    // The sound of a pane that Undo closes goes back with its videos.
+    const bool soundReturns = move.created && target == mAudioPane;
     // Back first and away second, so nothing is lost on the way.
     if (move.closed) {
         source = reopen(*move.closed);
@@ -1919,6 +1941,9 @@ void VideoWallPage::undoMove()
         // How the playlist repeats is no part of the move: adding to a
         // playlist and resuming a video can both change it on the way.
         const VideoPane::RepeatMode repeat = source->repeatMode();
+        // The video that was playing plays on, unless something else was
+        // put on since: only while the pane is still on what followed it.
+        const bool resume = move.playedRow >= 0 && source->currentIndex() == move.successorRow;
         // Lowest row first, a run of neighbours at a time: each video
         // lands on the row it had.
         for (qsizetype first = 0; first < move.rows.size();) {
@@ -1928,23 +1953,26 @@ void VideoWallPage::undoMove()
             source->insertUrls(move.rows.at(first), move.urls.mid(first, end - first));
             first = end;
         }
-        if (move.playedRow >= 0) {
-            // It was playing when it left; it plays on from there.
+        if (resume) {
             const qreal rate = source->player()->playbackRate();
             source->selectTrack(move.playedRow);
             source->restorePlayback(move.playedPosition, source->playbackIntent(), 1, rate);
+            // With it, the shuffled round is where it was: put back at
+            // random, the video could come last and end the round at once.
+            source->setShuffleOrder(move.sourceOrder);
         }
         source->setRepeatMode(repeat);
     }
     if (move.created) {
         removePane(target, false);
+        if (soundReturns)
+            selectAudio(source, false);
     } else {
         QList<int> rows(move.urls.size());
         std::iota(rows.begin(), rows.end(), move.position);
         target->removeTracks(rows);
-        // A single looping video that got a queue went over to repeating
-        // the playlist; alone again, it loops again.
-        if (move.targetRepeat == int(VideoPane::RepeatOne) && target->repeatMode() == VideoPane::RepeatPlaylist)
+        // Alone again, the video loops again.
+        if (move.targetLooped && target->repeatMode() == VideoPane::RepeatPlaylist)
             target->setRepeatMode(VideoPane::RepeatOne);
     }
     updateLayout();
@@ -1982,11 +2010,17 @@ void VideoWallPage::undo()
         mPanes.removeOne(replacement);
         discard(replacement);
     }
+    VideoPane *firstBack = nullptr;
     for (const auto &entry : entries) {
         auto pane = reopen(entry);
-        if (entry.selected || replacementWasSelected)
+        if (entry.selected)
             source = pane;
+        if (!firstBack)
+            firstBack = pane;
     }
+    // None of them had the sound, which is free now: the first one takes it.
+    if (!source && replacementWasSelected)
+        source = firstBack;
     if (source && (mAudioRevision == mUndoAudioRevision || replacementWasSelected))
         selectAudio(source, false);
     else
@@ -2301,6 +2335,11 @@ void VideoWallPage::dragEnterEvent(QDragEnterEvent *event)
         return;
     notice(i18n("Drop to create a playlist · %1 spaces left", MaxPaneCount - mPanes.size()));
 }
+void VideoWallPage::dragMoveEvent(QDragMoveEvent *event)
+{
+    if (!makesNewPane(event->mimeData()) || entriesStayPut(event) || !WallDrag::take(event))
+        event->ignore();
+}
 void VideoWallPage::dropEvent(QDropEvent *event)
 {
     if (!makesNewPane(event->mimeData()) || entriesStayPut(event) || !WallDrag::take(event))
@@ -2327,7 +2366,7 @@ void VideoWallPage::trackDrag(QObject *watched, QEvent *event)
             break;
         if (mNewPaneDrop->isHidden()) {
             const QMimeData *data = static_cast<QDragEnterEvent *>(event)->mimeData();
-            if (!data || !WallDrag::accepts(data))
+            if (!WallDrag::offers(static_cast<QDragEnterEvent *>(event)))
                 break;
             if (mPanes.size() >= MaxPaneCount) {
                 // No strip, and no word of why, would leave the panes as the

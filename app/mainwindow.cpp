@@ -580,13 +580,13 @@ struct MainWindow::Private {
                                                                count));
             submenu->menuAction()->setEnabled(videos > 0);
             if (videos > 0)
-                fillFoldersSplitEntries(submenu, groups);
+                fillFoldersSplitEntries(submenu, groups, collector->unreadable().size());
         });
         return submenu;
     }
 
     // A pane per folder, then all their videos dealt across 2 to 6 panes.
-    void fillFoldersSplitEntries(QMenu *menu, const QList<QList<QUrl>> &groups)
+    void fillFoldersSplitEntries(QMenu *menu, const QList<QList<QUrl>> &groups, int unreadable)
     {
         QList<QUrl> videos;
         int filled = 0;
@@ -601,8 +601,10 @@ struct MainWindow::Private {
         QString text = i18np("One pane per folder · %1 pane", "One pane per folder · %1 panes", filled);
         QString tip = fits ? i18n("Each folder's videos in browser order; each pane repeats its playlist.")
                            : i18n("The wall holds %1 panes; choose fewer folders.", VideoWallPage::MaxPaneCount);
-        if (filled < count)
-            tip += QLatin1Char(' ') + i18np("%1 folder has no videos.", "%1 folders have no videos.", count - filled);
+        if (unreadable > 0)
+            tip += QLatin1Char(' ') + i18np("%1 folder could not be read.", "%1 folders could not be read.", unreadable);
+        if (filled + unreadable < count)
+            tip += QLatin1Char(' ') + i18np("%1 folder has no videos.", "%1 folders have no videos.", count - filled - unreadable);
         if (fits && open > 0 && open + filled > VideoWallPage::MaxPaneCount) {
             text += QStringLiteral(" — ") + i18n("replaces wall");
             tip += QLatin1Char(' ') + i18np("Closes the open pane; Undo brings it back.", "Closes the %1 open panes; Undo brings them back.", open);
@@ -646,6 +648,7 @@ struct MainWindow::Private {
         auto collector = new FolderVideoCollector(folders, mDirModel->sortColumn(), mDirModel->sortOrder(), mDirModel->isShowHiddenFiles(), menu);
         connect(collector, &FolderVideoCollector::finished, menu, [this, menu, collector, heading, count = int(folders.size())] {
             const QList<QList<QUrl>> groups = collector->groups();
+            const int unreadable = collector->unreadable().size();
             collector->deleteLater();
             int videos = 0;
             for (const QList<QUrl> &group : groups)
@@ -654,7 +657,7 @@ struct MainWindow::Private {
             heading(videos == 0 ? i18n("No videos in the %1 selected folders", count)
                                 : i18np("%1 video in the %2 selected folders", "%1 videos in the %2 selected folders", videos, count));
             if (videos > 0)
-                fillFoldersSplitEntries(menu, groups);
+                fillFoldersSplitEntries(menu, groups, unreadable);
         });
     }
 
@@ -828,33 +831,26 @@ struct MainWindow::Private {
             for (const auto &index : mContextManager->selectionModel()->selectedIndexes())
                 lastRow = qMax(lastRow, index.row());
             // Folders are listed first and get their panes a moment later:
-            // the selection moves on once the wall says what it added, and
-            // only if that was something and the browser is where it was.
+            // the selection moves on once the wall says what this very
+            // request added, and only if that was something and the browser
+            // and its selection are still what they were.
             const QUrl folder = mContextManager->currentDirUrl();
-            const auto added = connect(
-                mVideoWallPage,
-                &VideoWallPage::urlsAdded,
-                q,
-                [this, lastRow, folder](int panes) {
-                    if (panes <= 0 || mVideoWallPage->paneCount() >= VideoWallPage::MaxPaneCount || mContextManager->currentDirUrl() != folder)
-                        return;
-                    for (int row = lastRow + 1; row < mDirModel->rowCount(); ++row) {
-                        const QModelIndex next = mDirModel->index(row, 0);
-                        if (MimeTypeUtils::fileItemKind(mDirModel->itemForIndex(next)) == MimeTypeUtils::KIND_VIDEO) {
-                            mThumbnailView->setCurrentIndex(next);
-                            mThumbnailView->scrollTo(next);
-                            break;
-                        }
+            const QList<QUrl> asked = selectedWallUrls();
+            if (asked.isEmpty())
+                return;
+            mVideoWallPage->addUrls(asked, [this, lastRow, folder, asked](int panes) {
+                if (panes <= 0 || mVideoWallPage->paneCount() >= VideoWallPage::MaxPaneCount || mContextManager->currentDirUrl() != folder
+                    || selectedWallUrls() != asked)
+                    return;
+                for (int row = lastRow + 1; row < mDirModel->rowCount(); ++row) {
+                    const QModelIndex next = mDirModel->index(row, 0);
+                    if (MimeTypeUtils::fileItemKind(mDirModel->itemForIndex(next)) == MimeTypeUtils::KIND_VIDEO) {
+                        mThumbnailView->setCurrentIndex(next);
+                        mThumbnailView->scrollTo(next);
+                        break;
                     }
-                },
-                Qt::SingleShotConnection);
-            const auto selection = selectedItemsInOrder();
-            const bool folders = std::any_of(selection.cbegin(), selection.cend(), isLocalFolder);
-            q->addSelectedVideosToWall();
-            // Without folders the wall has answered already; a connection
-            // left over would answer to some later addition.
-            if (!folders)
-                QObject::disconnect(added);
+                }
+            });
         });
         auto selectedPlaylistUrls = [this] {
             return selectedWallUrls();
@@ -2938,6 +2934,13 @@ void MainWindow::updateSlideShowAction()
 
 bool MainWindow::queryClose()
 {
+    // Rows being dragged out of a playlist window of the wall keep that
+    // window's list on the stack. Closing now would delete it there: the
+    // window closes once the drag has returned.
+    if (d->mVideoWallPage->afterRowDrag([this] {
+            QMetaObject::invokeMethod(this, &QWidget::close, Qt::QueuedConnection);
+        }))
+        return false;
     saveConfig();
     d->mSortPage->saveConfig();
     if (SortOperations *operations = d->mSortPage->operations(); operations->runningCount() > 0) {

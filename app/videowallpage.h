@@ -42,7 +42,8 @@ public:
     void setActive(bool active);
     void setAction(const QString &key, QAction *action);
     // Each video gets a pane of its own, each folder one playing its videos.
-    void addUrls(const QList<QUrl> &urls);
+    // done hears how many panes that opened, once folders are listed.
+    void addUrls(const QList<QUrl> &urls, const std::function<void(int panes)> &done = {});
     // One pane plays them all, the videos of folders included.
     void addPlaylist(const QList<QUrl> &urls);
     // Lists the videos directly inside the folders among urls without
@@ -125,6 +126,10 @@ public:
         return mHeaderAction;
     }
     bool headerInToolBar() const;
+    // Runs once a drag of rows out of one of the playlist windows has
+    // returned; false, and nothing, when none is under way. The window that
+    // holds the wall must not go before.
+    bool afterRowDrag(const std::function<void()> &run);
 public Q_SLOTS:
     void pauseAll();
     void togglePauseAll();
@@ -157,9 +162,6 @@ public Q_SLOTS:
 Q_SIGNALS:
     void exitFullScreenRequested();
     void paneCountChanged(int count);
-    // addUrls() is through, folders listed and all; panes says how many
-    // panes it opened.
-    void urlsAdded(int panes);
     void audioSourceChanged(VideoPane *pane);
     void enlargedChanged(bool enlarged);
     void showInBrowserRequested(const QUrl &url);
@@ -167,6 +169,7 @@ Q_SIGNALS:
 
 protected:
     void dragEnterEvent(QDragEnterEvent *event) override;
+    void dragMoveEvent(QDragMoveEvent *event) override;
     void dropEvent(QDropEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -210,7 +213,8 @@ private:
     // Calls use with the videos among urls, folders listed first; at once
     // when there is no folder. skipped counts what is neither.
     void withVideos(const QList<QUrl> &urls, const std::function<void(const QList<Batch> &batches, int skipped)> &use);
-    void addBatches(const QList<Batch> &batches, int skipped);
+    // Returns the number of panes it opened.
+    int addBatches(const QList<Batch> &batches, int skipped);
     // What of a selection came to nothing, a sentence each.
     QStringList leftOut(const QList<Batch> &batches, int skipped) const;
     void addPlaylistOf(const QList<QUrl> &videos, const QStringList &remarks);
@@ -240,9 +244,13 @@ private:
         int playedRow = -1;
         qint64 playedPosition = 0;
         quint64 audioRevision = 0;
-        // How the target repeated before: a queue behind a single looping
-        // video changes that.
-        int targetRepeat = 0;
+        // The move made a single looping video the first of a repeating
+        // playlist.
+        bool targetLooped = false;
+        // What the source went on with, and the order its shuffled round
+        // had: both only matter when the playing video went along.
+        int successorRow = -1;
+        QList<int> sourceOrder;
     };
     bool moveUndoStands() const;
     void undoMove();

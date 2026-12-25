@@ -47,6 +47,9 @@ bool isVideo(const QUrl &url);
 bool isFolder(const QUrl &url);
 // Videos, folders (for the videos in them) or playlist entries.
 bool accepts(const QMimeData *data);
+// The same for a drag as it is offered: files must be on offer to be copied
+// or linked to.
+bool offers(const QDropEvent *event);
 // Playlist entries travel under a type of their own, without the urls of
 // their files: dropped on a file manager, they must not move any file.
 void setEntries(QMimeData *data, const VideoPane *pane, const QList<int> &rows);
@@ -92,6 +95,11 @@ public:
     void cycleRepeatMode();
     bool shuffle() const;
     void setShuffle(bool shuffle);
+    // The order a shuffled round plays the playlist in, as its rows; empty
+    // unless shuffling. Setting takes back an order that was read from this
+    // very playlist, and nothing else.
+    QList<int> shuffleOrder() const;
+    void setShuffleOrder(const QList<int> &order);
     // order[i] is the previous index of the entry that moves to position i.
     void reorderPlaylist(const QList<int> &order);
     void insertUrls(int position, const QList<QUrl> &urls);
@@ -108,6 +116,8 @@ public:
     // A drag of rows out of the playlist window is under way. It runs inside
     // the window's list until its drop is done.
     bool dragsRows() const;
+    // Runs once that drag has returned; false, and nothing, without one.
+    bool afterRowDrag(const std::function<void()> &run);
     // Stops, hides and deletes the pane, its playlist window included, as
     // soon as that is safe: not before such a drag has returned.
     void retire();

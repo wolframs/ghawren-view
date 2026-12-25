@@ -183,6 +183,9 @@ private Q_SLOTS:
     void moveMenusNameTheirKeys();
     void splitButtonFollowsSelectedFolders();
     void unreadableFoldersAreNamedAsSuch();
+    void undoOfAReplacedWallGivesTheSoundBack();
+    void aVideoDraggedPastItsTwinKeepsTheRowNumbers();
+    void closingTheWindowWaitsForARowDrag();
 
 private:
     QString splitFolder(const QString &name) const;
@@ -4556,6 +4559,72 @@ void VideoWallTest::aMoveCanBeUndone()
     mWall->undo();
     QCOMPARE(first->playlist(), (QList<QUrl>{a, b}));
     QCOMPARE(second->playlist().size(), 6);
+
+    // Shuffled, the video that went and came back is where it was in the
+    // round, with all the others still to come. Put back at random it could
+    // come last, and the round would end with videos unplayed.
+    first->setPlaylist({a, b, c}, 0);
+    second->setPlaylist({b}, 0);
+    first->setShuffle(true);
+    QVERIFY(mWall->moveEntries(first, {0}, second));
+    mWall->undo();
+    QCOMPARE(first->currentIndex(), 0);
+    QSet<int> round{first->currentIndex()};
+    while (first->canGoNext() && round.size() < 5) {
+        first->nextTrack();
+        round.insert(first->currentIndex());
+    }
+    QCOMPARE(round.size(), 3);
+    first->setShuffle(false);
+
+    // A video put on since the move stays on: Undo only returns the moved
+    // one to the list. How the other pane was set to repeat since stays too.
+    first->setPlaylist({a, b, c}, 0);
+    second->setPlaylist({b, c}, 0);
+    second->setRepeatMode(VideoPane::RepeatOne);
+    QVERIFY(mWall->moveEntries(first, {0}, second));
+    QCOMPARE(second->repeatMode(), VideoPane::RepeatOne);
+    first->selectTrack(1);
+    second->setRepeatMode(VideoPane::RepeatPlaylist);
+    mWall->undo();
+    QCOMPARE(first->playlist(), (QList<QUrl>{a, b, c}));
+    QCOMPARE(first->currentIndex(), 2);
+    QCOMPARE(first->url(), c);
+    QCOMPARE(second->repeatMode(), VideoPane::RepeatPlaylist);
+    second->setRepeatMode(VideoPane::NoRepeat);
+
+    // A pane the move opened, given the sound and then closed by Undo, hands
+    // the sound back with the video.
+    first->setPlaylist({a, b, c}, 0);
+    QVERIFY(mWall->moveEntries(first, {1}, nullptr));
+    QCOMPARE(mWall->paneCount(), 3);
+    mWall->selectAudioNumber(3);
+    mWall->undo();
+    QCOMPARE(mWall->paneCount(), 2);
+    QCOMPARE(mWall->audioPane(), first);
+
+    // A file renamed in a pane that had no part in the move leaves the move
+    // as undoable as it was.
+    mWall->addUrls({mUnreadableUrl});
+    QCOMPARE(mWall->paneCount(), 3);
+    QVERIFY(mWall->moveEntries(first, {1}, second));
+    QVERIFY(undo->isEnabled());
+    mWall->relocate({{mUnreadableUrl, QUrl::fromLocalFile(mFixtures.filePath(QStringLiteral("another-folder/renamed.mp4")))}});
+    QVERIFY(undo->isEnabled());
+    mWall->undo();
+    QCOMPARE(first->playlist(), (QList<QUrl>{a, b, c}));
+
+    // The pane a move closed needs a space to come back to. On a full wall
+    // Undo says so, and that closing a pane now would take its place.
+    mWall->addUrls({a, a});
+    first->setPlaylist({c}, 0);
+    QVERIFY(mWall->moveEntries(first, {0}, second));
+    mWall->addUrls({a, a});
+    QCOMPARE(mWall->paneCount(), VideoWallPage::MaxPaneCount);
+    mWall->undo();
+    QCOMPARE(mWall->paneCount(), VideoWallPage::MaxPaneCount);
+    QVERIFY2(wallStatus().contains(QStringLiteral("Closing a pane creates a new Undo step")), qPrintable(wallStatus()));
+    QVERIFY(undo->isEnabled());
 }
 
 void VideoWallTest::aMoveTakesOverUndo()
@@ -4780,6 +4849,37 @@ void VideoWallTest::closingTheSourceOfARowDragIsSafe()
     mWall->undo();
     QCOMPARE(mWall->paneCount(), 2);
     QCOMPARE(mWall->panes()[0]->playlist(), playlist);
+
+    // The wall replaced while a row of the maximized pane is in the air.
+    // That pane lives on until the drop, but is no longer the maximized
+    // one: as such it would keep every new pane hidden.
+    first = mWall->panes()[0];
+    first->setPlaylist({a, b, c}, 0);
+    first->showPlaylist();
+    panel = first->findChild<QDialog *>(QStringLiteral("panePlaylistPanel"));
+    QVERIFY(panel && QTest::qWaitForWindowExposed(panel));
+    panel->move(mWindow->mapToGlobal(QPoint(10, 120)));
+    panel->resize(420, 420);
+    mWall->toggleEnlargedPane(1);
+    QVERIFY(mWall->isEnlarged());
+    QTest::qWait(300);
+    panel->raise();
+    panel->activateWindow();
+    list = panel->findChild<QListWidget *>(QStringLiteral("playlistTracks"));
+    QTRY_COMPARE(list->count(), 3);
+    closed = first;
+    bool dragging = false;
+    QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, firstRow);
+    dragWithMouse(list->viewport(), firstRow, list->viewport(), list->visualItemRect(list->item(2)).center(), [&] {
+        dragging = first->dragsRows();
+        mWall->splitIntoPanes({a, b, c, a, b}, 5);
+    });
+    QVERIFY(dragging);
+    QTRY_VERIFY(!closed);
+    QCOMPARE(mWall->paneCount(), 5);
+    QVERIFY(!mWall->isEnlarged());
+    for (VideoPane *pane : mWall->panes())
+        QVERIFY(pane->isVisible());
 }
 
 void VideoWallTest::droppedFilesAreNeverMoved()
@@ -4814,9 +4914,18 @@ void VideoWallTest::droppedFilesAreNeverMoved()
     QCOMPARE(drop(list->viewport(), Qt::CopyAction | Qt::MoveAction, Qt::ShiftModifier), Qt::CopyAction);
     QCOMPARE(first->playlist().size(), 4);
     QCOMPARE(drop(list->viewport(), Qt::MoveAction, Qt::NoModifier), Qt::IgnoreAction);
+    // A drag that nothing here would take brings no strip either.
+    QDragEnterEvent moveOnly(QPoint(5, 5), Qt::MoveAction, &video, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(mWall->panes()[1], &moveOnly);
+    QVERIFY(!newPaneStrip()->isVisible());
     QDragEnterEvent show(QPoint(5, 5), Qt::CopyAction, &video, Qt::LeftButton, Qt::NoModifier);
     QApplication::sendEvent(mWall->panes()[1], &show);
     QVERIFY(newPaneStrip()->isVisible());
+    // On the way across the strip the answer is the same as on arrival.
+    QDragMoveEvent across(newPaneStrip()->rect().center(), Qt::CopyAction | Qt::MoveAction, &video, Qt::LeftButton, Qt::ShiftModifier);
+    QApplication::sendEvent(newPaneStrip(), &across);
+    QVERIFY(across.isAccepted());
+    QCOMPARE(across.dropAction(), Qt::CopyAction);
     QCOMPARE(drop(newPaneStrip(), Qt::CopyAction | Qt::MoveAction, Qt::ShiftModifier), Qt::CopyAction);
     QCOMPARE(mWall->paneCount(), 3);
     QCOMPARE(drop(newPaneStrip(), Qt::MoveAction, Qt::NoModifier), Qt::IgnoreAction);
@@ -4906,6 +5015,25 @@ void VideoWallTest::addAndAdvanceWaitsForWhatWasAdded()
     QTRY_COMPARE_WITH_TIMEOUT(mWall->paneCount(), 3, 10000);
     QTRY_VERIFY2(view->currentIndex().data().toString().endsWith(QStringLiteral(".mp4")), qPrintable(view->currentIndex().data().toString()));
     QVERIFY(view->currentIndex().row() > filled.row());
+
+    // A folder still being read when something else is added: that is not
+    // the folder's answer and moves nothing on. Nor does the folder's own,
+    // once the selection has gone elsewhere. The test holds the listing back.
+    VideoWallPage::FoldersListed release;
+    mWall->setFolderExpander([&release](const QList<QUrl> &, QObject *, const VideoWallPage::FoldersListed &done) {
+        release = done;
+    });
+    choose(QStringLiteral("another-folder"));
+    advance->trigger();
+    QVERIFY(release);
+    const QModelIndex chosen = choose(mSilentUrl.fileName());
+    QCOMPARE(chosen.data().toString(), mSilentUrl.fileName());
+    mWindow->actionCollection()->action(QStringLiteral("wall_add_selected"))->trigger();
+    QCOMPARE(mWall->paneCount(), 4);
+    QCOMPARE(view->currentIndex().data().toString(), mSilentUrl.fileName());
+    release({{mUrls[1]}}, {});
+    QCOMPARE(mWall->paneCount(), 5);
+    QCOMPARE(view->currentIndex().data().toString(), mSilentUrl.fileName());
 }
 
 void VideoWallTest::stripSaysWhatADropDoes()
@@ -5148,6 +5276,115 @@ void VideoWallTest::unreadableFoldersAreNamedAsSuch()
     mWall->addUrls({folder, QUrl::fromLocalFile(splitFolder(QStringLiteral("empty")))});
     QTRY_VERIFY2_WITH_TIMEOUT(wallStatus().contains(QStringLiteral("1 folder could not be read. 1 folder has no videos.")), qPrintable(wallStatus()), 10000);
     QCOMPARE(mWall->paneCount(), 2);
+
+    // The Split menu for selected folders tells the two apart as well.
+    const QString filled = place.filePath(QStringLiteral("filled"));
+    QVERIFY(QDir().mkpath(filled));
+    QVERIFY(QFile::copy(mUrls[0].toLocalFile(), filled + QStringLiteral("/one.mp4")));
+    QVERIFY(QFile::copy(mUrls[1].toLocalFile(), filled + QStringLiteral("/two.mp4")));
+    browseTo(place.path());
+    selectInBrowser({QStringLiteral("locked"), QStringLiteral("filled")});
+    QToolButton *button = mWindow->findChild<BrowseMainPage *>()->splitFolderButton();
+    QTRY_VERIFY(button->isVisible());
+    Q_EMIT button->menu()->aboutToShow();
+    QTRY_VERIFY_WITH_TIMEOUT(button->menu()->findChild<QAction *>(QStringLiteral("splitPerFolder")), 10000);
+    const QString tip = button->menu()->findChild<QAction *>(QStringLiteral("splitPerFolder"))->toolTip();
+    QVERIFY2(tip.contains(QStringLiteral("1 folder could not be read.")), qPrintable(tip));
+    QVERIFY2(!tip.contains(QStringLiteral("no videos")), qPrintable(tip));
+    // Elsewhere again before the folder goes.
+    browseTo(mFixtures.path());
+}
+
+void VideoWallTest::undoOfAReplacedWallGivesTheSoundBack()
+{
+    // A split that does not fit beside three panes takes the wall. Undo
+    // brings the three back, and the sound to the one that had it, not to
+    // whichever came back last.
+    mWall->addUrls({mSilentUrl});
+    QCOMPARE(mWall->paneCount(), 3);
+    mWall->selectAudioNumber(2);
+    mWall->splitIntoPanes({mUrls[0], mUrls[1], mSilentUrl, mUrls[1]}, 4);
+    QCOMPARE(mWall->paneCount(), 4);
+    mWall->undo();
+    QCOMPARE(mWall->paneCount(), 3);
+    QCOMPARE(mWall->panes().indexOf(mWall->audioPane()), 1);
+}
+
+void VideoWallTest::aVideoDraggedPastItsTwinKeepsTheRowNumbers()
+{
+    // A Wayland compositor starts a drag only for a press it delivered itself.
+    if (QGuiApplication::platformName() != QLatin1String("xcb"))
+        QSKIP("Drags driven by synthesized mouse events need X11");
+    const QUrl a = mUrls[0], c = mSilentUrl;
+    VideoPane *first = mWall->panes()[0];
+    first->setPlaybackIntent(false);
+    // The same video twice: one changing places with the other leaves the
+    // playlist as it was, and the list must not keep the rows as dropped.
+    first->setPlaylist({a, a, c}, 2);
+    first->showPlaylist();
+    auto panel = first->findChild<QDialog *>(QStringLiteral("panePlaylistPanel"));
+    QVERIFY(panel && QTest::qWaitForWindowExposed(panel));
+    panel->move(mWindow->mapToGlobal(QPoint(10, 120)));
+    panel->resize(420, 420);
+    QTest::qWait(300);
+    auto list = panel->findChild<QListWidget *>(QStringLiteral("playlistTracks"));
+    const QPoint firstRow = list->visualItemRect(list->item(0)).center();
+    QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, firstRow);
+    dragWithMouse(list->viewport(), firstRow, list->viewport(), QPoint(firstRow.x(), list->visualItemRect(list->item(1)).bottom() - 1));
+    QCOMPARE(first->playlist(), (QList<QUrl>{a, a, c}));
+    QCOMPARE(first->currentIndex(), 2);
+    QTRY_COMPARE(list->count(), 3);
+    for (int row = 0; row < list->count(); ++row) {
+        QCOMPARE(list->item(row)->data(Qt::UserRole).toInt(), row);
+        QVERIFY2(list->item(row)->text().startsWith(QStringLiteral("%1. ").arg(row + 1)), qPrintable(list->item(row)->text()));
+    }
+}
+
+void VideoWallTest::closingTheWindowWaitsForARowDrag()
+{
+    // A Wayland compositor starts a drag only for a press it delivered itself.
+    if (QGuiApplication::platformName() != QLatin1String("xcb"))
+        QSKIP("Drags driven by synthesized mouse events need X11");
+    // The main window deletes itself when closed, the playlist windows with
+    // it: under a drag out of one of them, the list would go while the drag
+    // is still inside it. The window says no for now and closes afterwards.
+    const bool quits = QApplication::quitOnLastWindowClosed();
+    QApplication::setQuitOnLastWindowClosed(false);
+    const auto restore = qScopeGuard([quits] {
+        QApplication::setQuitOnLastWindowClosed(quits);
+    });
+    const QUrl a = mUrls[0], b = mUrls[1], c = mSilentUrl;
+    VideoPane *first = mWall->panes()[0];
+    VideoPane *second = mWall->panes()[1];
+    first->setPlaybackIntent(false);
+    first->setPlaylist({a, b, c}, 0);
+    first->showPlaylist();
+    auto panel = first->findChild<QDialog *>(QStringLiteral("panePlaylistPanel"));
+    QVERIFY(panel && QTest::qWaitForWindowExposed(panel));
+    panel->move(mWindow->mapToGlobal(QPoint(10, 120)));
+    panel->resize(420, 420);
+    QTest::qWait(300);
+    auto list = panel->findChild<QListWidget *>(QStringLiteral("playlistTracks"));
+    const QPoint firstRow = list->visualItemRect(list->item(0)).center();
+    auto surface = second->findChild<QVideoWidget *>();
+    QPointer<MainWindow> window = mWindow;
+    bool dragging = false, closed = true, alive = false;
+    QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, firstRow);
+    dragWithMouse(list->viewport(), firstRow, surface, surface->rect().center(), [&] {
+        dragging = first->dragsRows();
+        closed = window->close();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        alive = window && window->isVisible();
+    });
+    QVERIFY(dragging);
+    QVERIFY(!closed);
+    QVERIFY(alive);
+    // The drop went through first.
+    if (window)
+        QCOMPARE(second->playlist(), (QList<QUrl>{b, a}));
+    QTRY_VERIFY(!window);
+    mWindow = nullptr;
+    mWall = nullptr;
 }
 
 QTEST_MAIN(VideoWallTest)
