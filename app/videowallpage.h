@@ -44,8 +44,8 @@ public:
     // One pane plays them all, the videos of folders included.
     void addPlaylist(const QList<QUrl> &urls);
     // Lists the videos directly inside the folders among urls without
-    // blocking: done gets one list per url, a folder's videos in the
-    // browser's order, or the url itself. Without one, folders are left out.
+    // blocking: done gets one list per url, for a folder its videos in the
+    // browser's order. Without one, folders are left out.
     using FolderExpander = std::function<void(const QList<QUrl> &urls, QObject *context, const std::function<void(const QList<QList<QUrl>> &)> &done)>;
     void setFolderExpander(const FolderExpander &expander)
     {
@@ -206,7 +206,7 @@ private:
     void fillMoveMenu(QMenu *menu, VideoPane *from, const QList<int> &rows);
     // A drag of videos anywhere in the program shows where a new pane can
     // be dropped, while the grid itself has no empty cell for it.
-    void trackDrag(QEvent *event);
+    void trackDrag(QObject *watched, QEvent *event);
     bool entriesStayPut(const QDropEvent *event) const;
     void setNewPaneDropVisible(bool visible);
     void showPaneMenu(VideoPane *pane, const QPoint &point);

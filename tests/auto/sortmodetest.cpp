@@ -509,8 +509,10 @@ void SortModeTest::trashAndUndo()
     QTRY_VERIFY_WITH_TIMEOUT(!QFileInfo::exists(path(QStringLiteral("src/a.mp4"))), 10000);
     QTRY_COMPARE(pane(1)->currentItem().name(), QStringLiteral("b.mp4"));
     QTRY_VERIFY(page()->statusText().contains(QStringLiteral("trash")));
+    // The file is gone before KIO has recorded the step: until then Undo
+    // still names whatever an earlier case left behind.
     QTRY_VERIFY(page()->operations()->canUndo());
-    QVERIFY(page()->operations()->undoText().contains(QStringLiteral("Trash"), Qt::CaseInsensitive));
+    QTRY_VERIFY(page()->operations()->undoText().contains(QStringLiteral("Trash"), Qt::CaseInsensitive));
     press(Qt::Key_Z, Qt::ControlModifier);
     QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(path(QStringLiteral("src/a.mp4"))), 10000);
     QTRY_COMPARE(pane(1)->currentItem().name(), QStringLiteral("a.mp4"));

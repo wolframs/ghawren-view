@@ -371,7 +371,7 @@ struct MainWindow::Private {
             // Several folders split together, or play in a pane each.
             QList<QUrl> folders;
             for (const KFileItem &item : selection)
-                if (item.isDir())
+                if (isLocalFolder(item))
                     folders.append(item.url());
             if (folders.size() > 1 && folders.size() == selection.size()) {
                 menu->addSeparator();
@@ -479,13 +479,25 @@ struct MainWindow::Private {
         return items;
     }
 
+    // Folders are listed for their videos only on this computer's disks
+    // and mounted shares.
+    static bool isLocalFolder(const KFileItem &item)
+    {
+        return item.isDir() && item.url().isLocalFile();
+    }
+
     // What of the selection can play on the wall: videos, and folders for
     // the videos in them.
     QList<QUrl> selectedWallUrls() const
     {
+        KFileItemList items = selectedItemsInOrder();
+        // Nothing selected, yet a current document: a video opened by its
+        // address, for one.
+        if (items.isEmpty())
+            items = mContextManager->selectedFileItemList();
         QList<QUrl> urls;
-        for (const KFileItem &item : selectedItemsInOrder())
-            if (item.isDir() || MimeTypeUtils::fileItemKind(item) == MimeTypeUtils::KIND_VIDEO)
+        for (const KFileItem &item : std::as_const(items))
+            if (isLocalFolder(item) || MimeTypeUtils::fileItemKind(item) == MimeTypeUtils::KIND_VIDEO)
                 urls.append(item.url());
         return urls;
     }
@@ -760,8 +772,11 @@ struct MainWindow::Private {
             for (const auto &index : mContextManager->selectionModel()->selectedIndexes())
                 lastRow = qMax(lastRow, index.row());
             const int before = mVideoWallPage->paneCount();
+            // Folders are listed first and get their panes a moment later.
+            const auto selection = selectedItemsInOrder();
+            const bool folders = std::any_of(selection.cbegin(), selection.cend(), isLocalFolder);
             q->addSelectedVideosToWall();
-            if (mVideoWallPage->paneCount() <= before || mVideoWallPage->paneCount() >= VideoWallPage::MaxPaneCount)
+            if ((!folders && mVideoWallPage->paneCount() <= before) || mVideoWallPage->paneCount() >= VideoWallPage::MaxPaneCount)
                 return;
             for (int row = lastRow + 1; row < mDirModel->rowCount(); ++row) {
                 const QModelIndex next = mDirModel->index(row, 0);
@@ -858,6 +873,8 @@ struct MainWindow::Private {
                                     QStringLiteral("go-jump"),
                                     QKeySequence(QStringLiteral("Ctrl+Alt+%1").arg(i)));
             move->setToolTip(i18n("Moves the video playing in the chosen audio pane to the end of that pane's playlist. One past the last pane makes a new pane."));
+            // Once per press: held down, it would send video after video.
+            move->setAutoRepeat(false);
             connect(move, &QAction::triggered, q, [this, i]() {
                 mVideoWallPage->moveCurrentVideoTo(i);
             });
@@ -1619,7 +1636,7 @@ struct MainWindow::Private {
         for (const KFileItem &item : wallSelection) {
             if (MimeTypeUtils::fileItemKind(item) == MimeTypeUtils::KIND_VIDEO) {
                 ++selectedVideoCount;
-            } else if (item.isDir()) {
+            } else if (isLocalFolder(item)) {
                 ++selectedFolderCount;
             }
         }

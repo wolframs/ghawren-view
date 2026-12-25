@@ -32,6 +32,7 @@
 #include <QResizeEvent>
 #include <QScreen>
 #include <QScrollBar>
+#include <QSet>
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QStackedWidget>
@@ -60,6 +61,16 @@ public:
     }
     // The search field that the Find key focuses.
     QPointer<QWidget> findTarget;
+    // Alt, or Ctrl+Alt, and a digit move the selected videos to that pane
+    // wherever the keyboard is in this window; true for such a key.
+    std::function<bool(QKeyEvent *)> moveKey;
+    // Watches the search field, which would type the digit.
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (event->type() == QEvent::KeyPress && moveKey && moveKey(static_cast<QKeyEvent *>(event)))
+            return true;
+        return QDialog::eventFilter(watched, event);
+    }
 
 protected:
     bool event(QEvent *event) override
@@ -833,43 +844,64 @@ void VideoPane::handleEndOfMedia()
     else
         setPlaybackIntent(false);
 }
-void VideoPane::removeTrack(int index)
-{
-    if (index < 0 || index >= mPlaylist.size())
-        return;
-    if (mPlaylist.size() == 1) {
-        Q_EMIT closeRequested();
-        return;
-    }
-    mPlaylist.removeAt(index);
-    mShuffleOrder.removeOne(index);
-    for (int &entry : mShuffleOrder)
-        if (entry > index)
-            --entry;
-    if (index == mCurrentIndex)
-        loadTrack(qMin(index, int(mPlaylist.size()) - 1));
-    else {
-        if (index < mCurrentIndex)
-            --mCurrentIndex;
-        updateState();
-    }
-    Q_EMIT playlistChanged();
-}
 void VideoPane::removeTracks(QList<int> indexes)
 {
     std::sort(indexes.begin(), indexes.end(), std::greater<int>());
     indexes.erase(std::unique(indexes.begin(), indexes.end()), indexes.end());
+    indexes.removeIf([this](int index) {
+        return index < 0 || index >= mPlaylist.size();
+    });
+    if (indexes.isEmpty())
+        return;
     if (indexes.size() >= mPlaylist.size()) {
         // Preserve the whole queue in the wall's close/Undo snapshot.
         Q_EMIT closeRequested();
         return;
     }
-    QPointer<VideoPane> alive(this);
-    for (int index : std::as_const(indexes)) {
-        if (!alive)
-            break;
-        removeTrack(index);
+    // All at once, with one change announced: a playlist window redraws its
+    // whole list for each.
+    const QSet<int> leaving(indexes.cbegin(), indexes.cend());
+    const bool currentLeaves = leaving.contains(mCurrentIndex);
+    // In place of a playing video that goes: the next one that stays, or
+    // the last one before it, in the order they play.
+    QList<int> playOrder = mShuffleOrder;
+    if (!mShuffle || !playOrder.contains(mCurrentIndex)) {
+        playOrder.clear();
+        for (int index = 0; index < mPlaylist.size(); ++index)
+            playOrder.append(index);
     }
+    int current = mCurrentIndex;
+    if (currentLeaves) {
+        const int played = playOrder.indexOf(mCurrentIndex);
+        int place = played;
+        while (place < playOrder.size() && leaving.contains(playOrder.at(place)))
+            ++place;
+        if (place >= playOrder.size())
+            for (place = played; leaving.contains(playOrder.at(place)); --place) { }
+        current = playOrder.at(place);
+    }
+    // Where each entry that stays ends up.
+    QList<int> newIndex(mPlaylist.size(), -1);
+    QList<QUrl> kept;
+    kept.reserve(mPlaylist.size() - indexes.size());
+    for (int index = 0; index < mPlaylist.size(); ++index) {
+        if (leaving.contains(index))
+            continue;
+        newIndex[index] = kept.size();
+        kept.append(mPlaylist.at(index));
+    }
+    QList<int> order;
+    for (int entry : std::as_const(mShuffleOrder))
+        if (newIndex.value(entry, -1) >= 0)
+            order.append(newIndex.at(entry));
+    mPlaylist = kept;
+    mShuffleOrder = order;
+    mCurrentIndex = newIndex.at(current);
+    if (currentLeaves)
+        loadTrack(mCurrentIndex);
+    else
+        updateState();
+    Q_EMIT playlistChanged();
 }
 void VideoPane::showPlaylist()
 {
@@ -1192,19 +1224,29 @@ void VideoPane::showPlaylist()
     connect(list, &QListWidget::itemDoubleClicked, panel, [this](QListWidgetItem *item) {
         selectTrack(item->data(Qt::UserRole).toInt());
     });
-    list->keyHandler = [this, panel, activateSelected, removeSelected, moveSelected, visibleSelection](QKeyEvent *event) {
+    // As in Sort mode, Alt and a digit send the selection to that pane.
+    panel->moveKey = [this, visibleSelection](QKeyEvent *event) {
         const auto modifiers = event->modifiers() & ~Qt::KeypadModifier;
-        // As in Sort mode, Alt and a digit send the selection to that pane.
-        if ((modifiers == Qt::AltModifier || modifiers == (Qt::ControlModifier | Qt::AltModifier)) && event->key() >= Qt::Key_1 && event->key() <= Qt::Key_9) {
-            const QList<int> selected = visibleSelection();
-            const int number = event->key() - Qt::Key_0;
-            if (!selected.isEmpty() && !event->isAutoRepeat())
-                // Moving the last video closes this window: finish the key first.
-                QMetaObject::invokeMethod(this, [this, selected, number] {
+        if ((modifiers != Qt::AltModifier && modifiers != (Qt::ControlModifier | Qt::AltModifier)) || event->key() < Qt::Key_1 || event->key() > Qt::Key_9)
+            return false;
+        const QList<int> selected = visibleSelection();
+        const int number = event->key() - Qt::Key_0;
+        // Once per press, never by holding the key.
+        if (!selected.isEmpty() && !event->isAutoRepeat())
+            // Moving the last video closes this window: finish the key first.
+            QMetaObject::invokeMethod(
+                this,
+                [this, selected, number] {
                     Q_EMIT moveRequested(selected, number);
-                }, Qt::QueuedConnection);
+                },
+                Qt::QueuedConnection);
+        return true;
+    };
+    filter->installEventFilter(panel);
+    list->keyHandler = [this, panel, activateSelected, removeSelected, moveSelected](QKeyEvent *event) {
+        const auto modifiers = event->modifiers() & ~Qt::KeypadModifier;
+        if (panel->moveKey(event))
             return true;
-        }
         if (modifiers == Qt::AltModifier && (event->key() == Qt::Key_Up || event->key() == Qt::Key_Down)) {
             moveSelected(event->key() == Qt::Key_Up ? -1 : 1);
             return true;

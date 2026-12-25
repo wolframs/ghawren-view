@@ -37,13 +37,14 @@ private:
 };
 
 // Resolves the folders among urls to the videos directly inside them, all
-// listed side by side without blocking; any other url stands for itself.
+// listed side by side without blocking. A video stands for itself; what is
+// neither, a folder reached over the network included, for nothing.
 class FolderVideoCollector : public QObject
 {
     Q_OBJECT
 public:
     FolderVideoCollector(const QList<QUrl> &urls, int sortColumn, Qt::SortOrder order, bool showHiddenFiles, QObject *parent = nullptr);
-    // One list per url, in their order: a folder's videos, or the url.
+    // One list per url, in their order.
     QList<QList<QUrl>> groups() const
     {
         return mGroups;

@@ -2100,20 +2100,30 @@ void VideoWallPage::dropEvent(QDropEvent *event)
         addPlaylist(event->mimeData()->urls());
     event->acceptProposedAction();
 }
-void VideoWallPage::trackDrag(QEvent *event)
+void VideoWallPage::trackDrag(QObject *watched, QEvent *event)
 {
+    // Over this page, the browser included: a drag that starts among the
+    // files shows the strip before the pointer reaches the wall, so nothing
+    // moves under it there. Rows dragged about inside a playlist window
+    // leave the wall as it is.
+    const auto onPage = [this, watched] {
+        auto widget = qobject_cast<QWidget *>(watched);
+        return widget && (widget == this || isAncestorOf(widget));
+    };
     switch (event->type()) {
     case QEvent::DragEnter:
-        // Shown as soon as a drag is under way anywhere in the program,
-        // before the pointer reaches the wall, so that nothing moves under
-        // it there.
-        if (mNewPaneDrop->isHidden() && !WallDrag::accepts(static_cast<QDragEnterEvent *>(event)->mimeData()))
+        if (!onPage())
             break;
+        if (mNewPaneDrop->isHidden()) {
+            const QMimeData *data = static_cast<QDragEnterEvent *>(event)->mimeData();
+            if (!data || !WallDrag::accepts(data))
+                break;
+        }
         mDropHideTimer->stop();
         setNewPaneDropVisible(true);
         break;
     case QEvent::DragMove:
-        if (!mNewPaneDrop->isHidden())
+        if (!mNewPaneDrop->isHidden() && onPage())
             mDropHideTimer->stop();
         break;
     case QEvent::DragLeave:
@@ -2131,9 +2141,10 @@ void VideoWallPage::trackDrag(QEvent *event)
 }
 void VideoWallPage::setNewPaneDropVisible(bool visible)
 {
-    // An empty cell of the grid already is that place.
+    // An empty cell of the grid already is that place, and beside a
+    // maximized pane a new one would open out of sight.
     const int room = MaxPaneCount - int(mPanes.size());
-    visible = visible && mActive && isVisible() && !mPanes.isEmpty() && room > 0 && mVacant->isHidden();
+    visible = visible && mActive && isVisible() && !mPanes.isEmpty() && room > 0 && mVacant->isHidden() && !isEnlarged();
     if (visible)
         mNewPaneHint->setText(i18np("Drop here for a new pane · %1 space left", "Drop here for a new pane · %1 spaces left", room));
     if (mNewPaneDrop->isHidden() == visible)
@@ -2603,7 +2614,7 @@ bool VideoWallPage::eventFilter(QObject *watched, QEvent *event)
         }
     }
     if (event->type() == QEvent::DragEnter || event->type() == QEvent::DragMove || event->type() == QEvent::DragLeave || event->type() == QEvent::Drop)
-        trackDrag(event);
+        trackDrag(watched, event);
     if (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress) {
         // Picking a pane comes ahead of any single-key shortcut of the
         // window, and brings no hidden control back.

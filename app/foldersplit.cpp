@@ -48,11 +48,14 @@ FolderVideoCollector::FolderVideoCollector(const QList<QUrl> &urls, int sortColu
     : QObject(parent)
 {
     for (int i = 0; i < urls.size(); ++i) {
-        if (WallDrag::isVideo(urls[i]) || !WallDrag::isFolder(urls[i])) {
+        if (WallDrag::isVideo(urls[i])) {
             mGroups.append({urls[i]});
             continue;
         }
         mGroups.append(QList<QUrl>());
+        // Neither a video nor a folder on this computer: nothing to play.
+        if (!WallDrag::isFolder(urls[i]))
+            continue;
         ++mPending;
         auto lister = new FolderVideoLister(urls[i], sortColumn, order, showHiddenFiles, this);
         if (lister->isFinished()) {

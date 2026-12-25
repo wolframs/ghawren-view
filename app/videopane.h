@@ -157,7 +157,6 @@ protected:
 private:
     void loadTrack(int index);
     void handleEndOfMedia();
-    void removeTrack(int index);
     int followingIndex(bool advance);
     int precedingIndex() const;
     void rebuildShuffleOrder();
