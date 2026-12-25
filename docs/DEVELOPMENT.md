@@ -1,7 +1,7 @@
 # Developing Ghawren View
 
 Read this before building, testing or capturing screenshots; update it in the same commit as the scripts it describes.
-What the app does for its users is in the [README](../README.md).
+What the app does for its users is in the [README](../README.md) and, in detail, in [USING.md](USING.md).
 
 ## Build
 
@@ -66,7 +66,15 @@ It runs the app on a headless nested KWin with its own D-Bus session and setting
 
 It is a separate compositor, not the running session: KWin settings and Kvantum's timing-dependent translucency can differ. Native video surfaces stack differently on Wayland than on Xvfb, so this is the check for anything drawn over the videos.
 
-The README's screenshots in `docs/screenshots/` were made this way with the author's music-visualizer clips and the desktop's Kvantum look.
+Sort mode, with real clips and without touching them:
+
+```sh
+QT_SCALE_FACTOR=1.2 ./scripts/capture-sort.sh --desktop-look --media DIR [output.png]
+```
+
+It copies the videos of DIR into `Inbox` and `Keep` under the `Videos` of a home folder of its own, opens them beside an empty `Maybe` on Xvfb, moves one file there by key, lets a file play in every pane and saves the window to `build/acceptance/sort-capture.png` (or the path given). `--move`, `--play-inbox` and `--play-keep` name the files, `--seek` the second shown. The path bars show that home, never the real one; the copies are removed afterwards. `tests/manual/sortmodecapture.cpp` does the clicking.
+
+The README's screenshots in `docs/screenshots/` were made this way with the author's music-visualizer clips and the desktop's look: the three of the wall with `capture-wayland.sh`, `sort.webp` with `capture-sort.sh`.
 
 ## Responsiveness
 

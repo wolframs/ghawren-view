@@ -1,5 +1,11 @@
 # Ghawren View changelog
 
+## 2026-12-26 — a shorter README
+
+- The README is the front page again: what the app is, pictures, how to get it. The manual it had grown into (the wall in detail, Sort mode, every key) moved to [docs/USING.md](docs/USING.md) unchanged.
+- A screenshot of Sort mode, made by the new `scripts/capture-sort.sh`: real clips are copied into a home folder of its own, so neither the clips nor the real folders are touched or shown.
+- The clone command names the repository.
+
 ## 2026-12-25 — after two reviews of the wall changes: Undo for moves, safer drags, clearer words
 
 Two GPT-6.3 Astra reviewers looked at the changes below, one at how they are to use, one at the code. What they found and what was done:

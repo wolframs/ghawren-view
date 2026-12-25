@@ -51,6 +51,14 @@ target_link_libraries(videowallcapture
     Qt::Test
     gwenview_app)
 
+# Brings Sort mode into a state worth a screenshot; run by scripts/capture-sort.sh.
+add_executable(sortmodecapture sortmodecapture.cpp)
+add_dependencies(buildtests sortmodecapture)
+ecm_mark_as_test(sortmodecapture)
+target_link_libraries(sortmodecapture
+    Qt::Test
+    gwenview_app)
+
 # Folder-navigation stall probe, run by scripts/measure-navigation.sh.
 add_executable(wallnavstall wallnavstall.cpp)
 add_dependencies(buildtests wallnavstall)
