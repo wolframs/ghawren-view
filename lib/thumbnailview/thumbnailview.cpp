@@ -792,7 +792,13 @@ bool ThumbnailView::isBusy(const QModelIndex &index) const
 
 void ThumbnailView::startDrag(Qt::DropActions)
 {
-    const QModelIndexList indexes = selectionModel()->selectedIndexes();
+    // One entry per file, however many of its columns are selected.
+    QModelIndexList indexes;
+    for (const auto &index : selectionModel()->selectedIndexes()) {
+        if (index.column() == modelColumn()) {
+            indexes << index;
+        }
+    }
     if (indexes.isEmpty()) {
         return;
     }
@@ -953,6 +959,20 @@ void ThumbnailView::scrollToSelectedIndex()
     if (list.count() >= 1) {
         scrollTo(list.first(), PositionAtCenter);
     }
+}
+
+void ThumbnailView::selectAll()
+{
+    if (selectionMode() != ExtendedSelection && selectionMode() != MultiSelection) {
+        QListView::selectAll();
+        return;
+    }
+    const int rows = model() ? model()->rowCount(rootIndex()) : 0;
+    if (rows == 0) {
+        return;
+    }
+    const QItemSelection all(model()->index(0, modelColumn(), rootIndex()), model()->index(rows - 1, modelColumn(), rootIndex()));
+    selectionModel()->select(all, QItemSelectionModel::ClearAndSelect);
 }
 
 void ThumbnailView::selectionChanged(const QItemSelection &selected, const QItemSelection &deselected)

@@ -153,6 +153,12 @@ public Q_SLOTS:
 
     void scrollToSelectedIndex();
 
+    /**
+     * Selects every file once. QListView's own selects each column of the
+     * model, and a file then counts once per column.
+     */
+    void selectAll() override;
+
     void generateThumbnailsForItems();
 
 protected:

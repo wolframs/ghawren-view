@@ -58,9 +58,11 @@
 #include <KActionCollection>
 #include <KActionMenu>
 #include <KConfig>
+#include <KDirModel>
 #include <KConfigGroup>
 #include <KLocalizedString>
 #include <KSharedConfig>
+#include <KSqueezedTextLabel>
 #include <KToolBar>
 #include <KXMLGUIFactory>
 #include <KUrlNavigator>
@@ -152,12 +154,35 @@ private Q_SLOTS:
     void fullScreenPutsTheHeaderAboveThePanes();
     void shortcutHelpSitsInTheWallCorner();
     void toolbarRebuildKeepsTheHeader();
+    void selectAllCountsEachFileOnce();
+    void fullWallOffersAStripForANewPane();
+    void foldersPlayAsPlaylists();
+    void severalFoldersSplitTogetherOrPlayAPaneEach();
+    void playingVideoMovesToAnotherPane();
+    void playlistWindowMovesVideosToOtherPanes();
+    void draggedPlaylistRowsMoveBetweenPanes();
+    void mouseDragsRunTheRealMachinery();
 
 private:
     QString splitFolder(const QString &name) const;
     void browseTo(const QString &path);
     QMenu *openSplitActionMenu();
     QMenu *contextSplitMenu(QMenu *popup) const;
+    // Selects the browser's entries of these names, and nothing else.
+    void selectInBrowser(const QStringList &names);
+    // Sends a drag of data onto target and drops it at position (the centre
+    // by default); false when the target refuses it.
+    bool dropOn(QWidget *target, const QMimeData *data, Qt::DropAction action = Qt::CopyAction, const QPoint &position = QPoint(-1, -1));
+    bool dropUrls(QWidget *target, const QList<QUrl> &urls);
+    QWidget *newPaneStrip() const;
+    // The wall's status line in full; the label itself elides it.
+    QString wallStatus() const;
+    // Presses the mouse at a point of one widget, drags to a point of
+    // another and lets go there, through Qt's real drag and drop. midway
+    // runs while the drag hovers over the target.
+    void dragWithMouse(QWidget *from, const QPoint &press, QWidget *to, const QPoint &release, const std::function<void()> &midway = {});
+    // What dragging these rows out of a pane's playlist window carries.
+    QMimeData *playlistRowsMime(VideoPane *pane, const QList<int> &rows);
     void withContextMenu(const std::function<void()> &open, const std::function<void(QMenu *)> &inspect);
     QStringList splitSeries() const;
     QTemporaryDir mFixtures;
@@ -3566,6 +3591,643 @@ void VideoWallTest::toolbarRebuildKeepsTheHeader()
     mWindow->actionCollection()->action(QStringLiteral("browse"))->trigger();
     QTRY_VERIFY(!mWall->isVisible());
     QVERIFY(mWindow->toolBar()->actions().contains(previous));
+}
+
+void VideoWallTest::selectAllCountsEachFileOnce()
+{
+    auto browser = mWindow->findChild<BrowseMainPage *>();
+    auto view = browser->thumbnailView();
+    mWindow->actionCollection()->action(QStringLiteral("wall_videos_only"))->setChecked(true);
+    browseTo(splitFolder(QStringLiteral("series")));
+    QTRY_COMPARE(view->model()->rowCount(), 7);
+    view->setFocus();
+    QTRY_VERIFY(view->hasFocus());
+    QTest::keyClick(view, Qt::Key_A, Qt::ControlModifier);
+    // The model has a column per file detail; a file is still one file.
+    QCOMPARE(view->selectionModel()->selectedIndexes().size(), 7);
+    QCOMPARE(mWindow->contextManager()->selectedFileItemList().size(), 7);
+    auto count = browser->findChild<QLabel *>(QStringLiteral("mDocumentCountLabel"));
+    QVERIFY(count);
+    QTRY_VERIFY2(count->text().startsWith(QStringLiteral("Selected 7 of 7")), qPrintable(count->text()));
+    // What a drag of the selection carries.
+    QList<QUrl> dragged;
+    for (const QModelIndex &index : view->selectionModel()->selectedIndexes())
+        dragged.append(index.data(KDirModel::FileItemRole).value<KFileItem>().url());
+    QCOMPARE(QSet<QUrl>(dragged.cbegin(), dragged.cend()).size(), dragged.size());
+    // Added as one playlist, each video is there once.
+    mWall->clear();
+    mWindow->actionCollection()->action(QStringLiteral("wall_playlist_add"))->trigger();
+    QCOMPARE(mWall->paneCount(), 1);
+    QCOMPARE(playlistNames(mWall->panes().first()), splitSeries());
+}
+
+void VideoWallTest::selectInBrowser(const QStringList &names)
+{
+    auto view = mWindow->findChild<BrowseMainPage *>()->thumbnailView();
+    auto model = view->model();
+    QItemSelection selection;
+    QTRY_VERIFY([&] {
+        selection.clear();
+        for (int row = 0; row < model->rowCount(); ++row)
+            if (names.contains(model->index(row, 0).data().toString()))
+                selection.select(model->index(row, 0), model->index(row, 0));
+        return selection.indexes().size() == names.size();
+    }());
+    view->selectionModel()->select(selection, QItemSelectionModel::ClearAndSelect);
+    QTRY_COMPARE(mWindow->contextManager()->selectedFileItemList().size(), names.size());
+}
+
+bool VideoWallTest::dropOn(QWidget *target, const QMimeData *data, Qt::DropAction action, const QPoint &position)
+{
+    const QPoint where = position.x() < 0 ? target->rect().center() : position;
+    QDragEnterEvent enter(where, action, data, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(target, &enter);
+    if (!enter.isAccepted())
+        return false;
+    QDropEvent event(QPointF(where), action, data, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(target, &event);
+    return event.isAccepted();
+}
+
+bool VideoWallTest::dropUrls(QWidget *target, const QList<QUrl> &urls)
+{
+    QMimeData data;
+    data.setUrls(urls);
+    return dropOn(target, &data);
+}
+
+QString VideoWallTest::wallStatus() const
+{
+    return mWindow->findChild<KSqueezedTextLabel *>(QStringLiteral("wallStatus"))->fullText();
+}
+
+QWidget *VideoWallTest::newPaneStrip() const
+{
+    return mWall->findChild<QWidget *>(QStringLiteral("wallNewPaneDrop"));
+}
+
+QMimeData *VideoWallTest::playlistRowsMime(VideoPane *pane, const QList<int> &rows)
+{
+    pane->showPlaylist();
+    auto list = pane->findChild<QListWidget *>(QStringLiteral("playlistTracks"));
+    if (!list)
+        return nullptr;
+    QModelIndexList indexes;
+    for (int row : rows)
+        indexes.append(list->model()->index(row, 0));
+    return list->model()->mimeData(indexes);
+}
+
+void VideoWallTest::fullWallOffersAStripForANewPane()
+{
+    QWidget *strip = newPaneStrip();
+    QVERIFY(strip);
+    QCOMPARE(mWall->paneCount(), 2);
+    QVERIFY(!strip->isVisible());
+    auto browser = mWindow->findChild<BrowseMainPage *>();
+    QMimeData videos;
+    videos.setUrls({mUrls[1], mSilentUrl});
+    const auto dragOver = [&videos](QWidget *widget) {
+        QDragEnterEvent enter(widget->rect().center(), Qt::CopyAction, &videos, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(widget, &enter);
+    };
+    const auto leave = [](QWidget *widget) {
+        QDragLeaveEvent event;
+        QApplication::sendEvent(widget, &event);
+    };
+    // Two panes fill the wall. A drag that starts in the browser shows where
+    // a third can go, above the panes and not over them.
+    dragOver(browser->thumbnailView());
+    QVERIFY(strip->isVisible());
+    QTest::qWait(50);
+    for (VideoPane *pane : mWall->panes())
+        QVERIFY(strip->geometry().bottom() < pane->geometry().top());
+    QVERIFY(strip->findChild<QLabel *>()->text().contains(QStringLiteral("4 spaces left")));
+    const QString screenshots = qEnvironmentVariable("GHAWREN_TEST_SCREENSHOTS");
+    if (!screenshots.isEmpty()) {
+        dragOver(strip);
+        QTest::qWait(400);
+        QVERIFY(mWindow->screen()->grabWindow(mWindow->winId()).save(screenshots + QStringLiteral("/wall-new-pane-strip.png")));
+    }
+    // Moving on from widget to widget keeps it; a drag that leaves ends it.
+    leave(browser->thumbnailView());
+    dragOver(mWall->panes().first());
+    QTest::qWait(400);
+    QVERIFY(strip->isVisible());
+    leave(mWall->panes().first());
+    QTRY_VERIFY(!strip->isVisible());
+
+    // Dropped on a pane, videos still join its playlist.
+    dragOver(browser->thumbnailView());
+    QVERIFY(strip->isVisible());
+    QVERIFY(dropOn(mWall->panes()[1]->findChild<QVideoWidget *>(), &videos));
+    QCOMPARE(mWall->paneCount(), 2);
+    QCOMPARE(mWall->panes()[1]->playlist(), (QList<QUrl>{mUrls[1], mUrls[1], mSilentUrl}));
+    QTRY_VERIFY(!strip->isVisible());
+
+    // Dropped on the strip, they play in a pane of their own.
+    dragOver(browser->thumbnailView());
+    QVERIFY(dropOn(strip, &videos));
+    QCOMPARE(mWall->paneCount(), 3);
+    QCOMPARE(mWall->panes()[2]->playlist(), (QList<QUrl>{mUrls[1], mSilentUrl}));
+    QTRY_VERIFY(!strip->isVisible());
+
+    // Three panes leave an empty cell, which is that place already.
+    dragOver(browser->thumbnailView());
+    QVERIFY(!strip->isVisible());
+    leave(browser->thumbnailView());
+    mWall->addUrls({mUrls[0]});
+    QCOMPARE(mWall->paneCount(), 4);
+    dragOver(browser->thumbnailView());
+    QVERIFY(strip->isVisible());
+    // Pictures are no reason to show it, and a full wall has no room.
+    leave(browser->thumbnailView());
+    QTRY_VERIFY(!strip->isVisible());
+    QMimeData picture;
+    picture.setUrls({QUrl::fromLocalFile(mFixtures.path() + QStringLiteral("/image.png"))});
+    QDragEnterEvent pictureEnter(QPoint(5, 5), Qt::CopyAction, &picture, Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(browser->thumbnailView(), &pictureEnter);
+    QVERIFY(!strip->isVisible());
+    mWall->addUrls({mUrls[0], mUrls[0]});
+    QCOMPARE(mWall->paneCount(), VideoWallPage::MaxPaneCount);
+    dragOver(browser->thumbnailView());
+    QVERIFY(!strip->isVisible());
+}
+
+void VideoWallTest::foldersPlayAsPlaylists()
+{
+    browseTo(mFixtures.path() + QStringLiteral("/split"));
+    const QUrl series = QUrl::fromLocalFile(splitFolder(QStringLiteral("series")));
+    const QUrl three = QUrl::fromLocalFile(splitFolder(QStringLiteral("three")));
+    const QStringList parts{QStringLiteral("part-1.mp4"), QStringLiteral("part-2.mp4"), QStringLiteral("part-3.mp4")};
+    auto add = mWindow->actionCollection()->action(QStringLiteral("wall_add_selected"));
+
+    // Add selected: each folder becomes one pane playing its videos on
+    // repeat; a folder without videos is named and left out.
+    selectInBrowser({QStringLiteral("three"), QStringLiteral("single"), QStringLiteral("empty")});
+    QTRY_VERIFY(add->isEnabled());
+    add->trigger();
+    QTRY_COMPARE_WITH_TIMEOUT(mWall->paneCount(), 4, 10000);
+    QStringList names;
+    for (VideoPane *pane : mWall->panes().mid(2)) {
+        QCOMPARE(pane->repeatMode(), VideoPane::RepeatPlaylist);
+        names += playlistNames(pane).join(QLatin1Char(','));
+    }
+    QCOMPARE(names, (QStringList{QStringLiteral("only.mp4"), parts.join(QLatin1Char(','))}));
+    QVERIFY2(wallStatus().contains(QStringLiteral("Added 2 folders as playlists")), qPrintable(wallStatus()));
+    QVERIFY2(wallStatus().contains(QStringLiteral("1 folder has no videos")), qPrintable(wallStatus()));
+
+    // A folder dropped on a pane adds its videos to that playlist.
+    VideoPane *first = mWall->panes().first();
+    QVERIFY(dropUrls(first->findChild<QVideoWidget *>(), {three}));
+    QTRY_COMPARE_WITH_TIMEOUT(first->playlist().size(), 4, 10000);
+    QCOMPARE(playlistNames(first).mid(1), parts);
+    QCOMPARE(first->url(), mUrls[0]);
+
+    // Dropped for a new pane, folders and videos become one playlist in
+    // the order given.
+    mWall->clear();
+    QVERIFY(dropUrls(mWall, {series, mUrls[1], three}));
+    QTRY_COMPARE_WITH_TIMEOUT(mWall->paneCount(), 1, 10000);
+    QCOMPARE(playlistNames(mWall->panes().first()), splitSeries() + QStringList{mUrls[1].fileName()} + parts);
+
+    // New playlist from the selection takes folders too.
+    mWall->clear();
+    selectInBrowser({QStringLiteral("series"), QStringLiteral("three")});
+    auto playlist = mWindow->actionCollection()->action(QStringLiteral("wall_playlist_add"));
+    QTRY_VERIFY(playlist->isEnabled());
+    playlist->trigger();
+    QTRY_COMPARE_WITH_TIMEOUT(mWall->paneCount(), 1, 10000);
+    QCOMPARE(playlistNames(mWall->panes().first()), splitSeries() + parts);
+
+    // A picture or a folder of nothing is no reason to accept a drag.
+    QMimeData nothing;
+    nothing.setUrls({QUrl::fromLocalFile(mFixtures.path() + QStringLiteral("/image.png"))});
+    QVERIFY(!dropOn(mWall, &nothing));
+    QVERIFY(dropUrls(mWall, {QUrl::fromLocalFile(splitFolder(QStringLiteral("empty")))}));
+    QTRY_VERIFY(wallStatus().contains(QStringLiteral("No supported videos")));
+    QCOMPARE(mWall->paneCount(), 1);
+}
+
+void VideoWallTest::severalFoldersSplitTogetherOrPlayAPaneEach()
+{
+    auto browser = mWindow->findChild<BrowseMainPage *>();
+    browseTo(mFixtures.path() + QStringLiteral("/split"));
+    const QStringList parts{QStringLiteral("part-1.mp4"), QStringLiteral("part-2.mp4"), QStringLiteral("part-3.mp4")};
+    selectInBrowser({QStringLiteral("series"), QStringLiteral("three"), QStringLiteral("empty")});
+    const QString screenshotDir = qEnvironmentVariable("GHAWREN_TEST_SCREENSHOTS");
+    const auto openMenu = [browser] {
+        auto view = browser->thumbnailView();
+        Q_EMIT view->customContextMenuRequested(view->rect().center());
+    };
+    // A pane per folder, beside the two that play.
+    withContextMenu(openMenu, [&](QMenu *popup) {
+        auto split = popup->findChild<QMenu *>(QStringLiteral("splitFoldersMenu"));
+        QVERIFY(split);
+        QVERIFY(!contextSplitMenu(popup));
+        QTRY_VERIFY_WITH_TIMEOUT(split->menuAction()->isEnabled(), 10000);
+        QCOMPARE(menuText(split->menuAction()), QStringLiteral("Split 10 videos from 3 folders across panes"));
+        QAction *perFolder = split->findChild<QAction *>(QStringLiteral("splitPerFolder"));
+        QVERIFY(perFolder && perFolder->isEnabled());
+        QCOMPARE(menuText(perFolder), QStringLiteral("One pane per folder · 2 panes"));
+        QVERIFY(perFolder->toolTip().contains(QStringLiteral("1 folder has no videos")));
+        QAction *three = split->findChild<QAction *>(QStringLiteral("splitInto3"));
+        QVERIFY(three && menuText(three).contains(QStringLiteral("3–4 videos each")));
+        if (!screenshotDir.isEmpty()) {
+            popup->setActiveAction(split->menuAction());
+            split->popup(popup->mapToGlobal(popup->actionGeometry(split->menuAction()).topRight()));
+            QTest::qWait(300);
+            QVERIFY(QGuiApplication::primaryScreen()->grabWindow(0).save(screenshotDir + QStringLiteral("/split-folders-context-menu.png")));
+            split->hide();
+        }
+        popup->hide();
+        perFolder->trigger();
+    });
+    QCOMPARE(mWall->paneCount(), 4);
+    QCOMPARE(playlistNames(mWall->panes()[2]), splitSeries());
+    QCOMPARE(playlistNames(mWall->panes()[3]), parts);
+    QCOMPARE(mWall->panes()[3]->repeatMode(), VideoPane::RepeatPlaylist);
+
+    // Or all their videos as one run, dealt across panes; five more do not
+    // fit beside four, so they take the wall and Undo gives it back.
+    selectInBrowser({QStringLiteral("series"), QStringLiteral("three")});
+    withContextMenu(openMenu, [&](QMenu *popup) {
+        auto split = popup->findChild<QMenu *>(QStringLiteral("splitFoldersMenu"));
+        QVERIFY(split);
+        QTRY_VERIFY_WITH_TIMEOUT(split->menuAction()->isEnabled(), 10000);
+        QCOMPARE(menuText(split->menuAction()), QStringLiteral("Split 10 videos from 2 folders across panes"));
+        QAction *perFolder = split->findChild<QAction *>(QStringLiteral("splitPerFolder"));
+        QVERIFY(perFolder && !menuText(perFolder).contains(QStringLiteral("replaces")));
+        QAction *five = split->findChild<QAction *>(QStringLiteral("splitInto5"));
+        QVERIFY(five && menuText(five).contains(QStringLiteral("replaces wall")));
+        popup->hide();
+        five->trigger();
+    });
+    QCOMPARE(mWall->paneCount(), 5);
+    QStringList order;
+    for (VideoPane *pane : mWall->panes()) {
+        QCOMPARE(pane->playlist().size(), 2);
+        order += playlistNames(pane);
+    }
+    QCOMPARE(order, splitSeries() + parts);
+    mWall->undo();
+    QCOMPARE(mWall->paneCount(), 4);
+
+    // One folder alone keeps its own menu; folders mixed with files have none.
+    selectInBrowser({QStringLiteral("series")});
+    withContextMenu(openMenu, [&](QMenu *popup) {
+        QVERIFY(contextSplitMenu(popup));
+        QVERIFY(!popup->findChild<QMenu *>(QStringLiteral("splitFoldersMenu")));
+    });
+}
+
+void VideoWallTest::playingVideoMovesToAnotherPane()
+{
+    const QUrl a = mUrls[0], b = mUrls[1], c = mSilentUrl;
+    VideoPane *first = mWall->panes()[0];
+    VideoPane *second = mWall->panes()[1];
+    first->setPlaylist({a, b, c});
+    mWall->selectAudioNumber(1);
+    const auto move = [this](int number) {
+        mWindow->actionCollection()->action(QStringLiteral("wall_move_video_%1").arg(number))->trigger();
+    };
+    // Ctrl+Alt+2: the playing video joins pane 2's playlist, and the next
+    // one plays here.
+    QCOMPARE(mWindow->actionCollection()->action(QStringLiteral("wall_move_video_2"))->shortcut(), QKeySequence(QStringLiteral("Ctrl+Alt+2")));
+    move(2);
+    QCOMPARE(first->playlist(), (QList<QUrl>{b, c}));
+    QCOMPARE(first->url(), b);
+    QCOMPARE(second->playlist(), (QList<QUrl>{b, a}));
+    QCOMPARE(second->url(), b);
+    QVERIFY2(wallStatus().contains(QStringLiteral("Moved 1 video to pane 2")), qPrintable(wallStatus()));
+    QTRY_VERIFY_WITH_TIMEOUT(first->player()->position() > 100, 10000);
+    // Its own pane, or a pane that is not there, changes nothing.
+    move(1);
+    QVERIFY(wallStatus().contains(QStringLiteral("in pane 1 already")));
+    move(5);
+    QVERIFY(wallStatus().contains(QStringLiteral("There is no pane 5")));
+    QCOMPARE(first->playlist(), (QList<QUrl>{b, c}));
+    // One past the last pane makes a new pane for it.
+    move(3);
+    QCOMPARE(mWall->paneCount(), 3);
+    VideoPane *third = mWall->panes()[2];
+    QCOMPARE(third->playlist(), (QList<QUrl>{b}));
+    QCOMPARE(first->playlist(), (QList<QUrl>{c}));
+    QVERIFY(third->playbackIntent());
+    // The last video of a pane can go to another pane, and its own closes;
+    // it cannot be made a new pane of, being one.
+    move(4);
+    QCOMPARE(mWall->paneCount(), 3);
+    QVERIFY(wallStatus().contains(QStringLiteral("already is their pane")));
+    QPointer<VideoPane> emptied = first;
+    move(3);
+    QCOMPARE(mWall->paneCount(), 2);
+    QCOMPARE(mWall->panes(), (QList<VideoPane *>{second, third}));
+    QCOMPARE(third->playlist(), (QList<QUrl>{b, c}));
+    QVERIFY2(wallStatus().contains(QStringLiteral("Moved 1 video to pane 2. Pane 1 had no video left and closed.")), qPrintable(wallStatus()));
+    // The sound went along to a pane that is still there.
+    QVERIFY(mWall->audioPane() == second || mWall->audioPane() == third);
+    QTRY_VERIFY(!emptied);
+
+    // The pane menu offers the same for its playing video.
+    QTimer::singleShot(0, this, [] {
+        auto popup = qobject_cast<QMenu *>(QApplication::activePopupWidget());
+        QVERIFY(popup);
+        auto target = popup->findChild<QAction *>(QStringLiteral("moveToPane1"));
+        QVERIFY(target);
+        QVERIFY(!popup->findChild<QAction *>(QStringLiteral("moveToPane2")));
+        QVERIFY(popup->findChild<QAction *>(QStringLiteral("moveToNewPane"))->isEnabled());
+        popup->hide();
+        target->trigger();
+    });
+    Q_EMIT third->contextMenuRequested(third->mapToGlobal(third->rect().center()));
+    QTRY_COMPARE(second->playlist(), (QList<QUrl>{b, a, b}));
+    QCOMPARE(third->playlist(), (QList<QUrl>{c}));
+}
+
+void VideoWallTest::playlistWindowMovesVideosToOtherPanes()
+{
+    const QUrl a = mUrls[0], b = mUrls[1], c = mSilentUrl;
+    VideoPane *first = mWall->panes()[0];
+    VideoPane *second = mWall->panes()[1];
+    first->setPlaybackIntent(false);
+    first->setPlaylist({a, b, c, a}, 0);
+    first->showPlaylist();
+    auto panel = first->findChild<QDialog *>(QStringLiteral("panePlaylistPanel"));
+    QVERIFY(panel && QTest::qWaitForWindowExposed(panel));
+    auto list = panel->findChild<QListWidget *>(QStringLiteral("playlistTracks"));
+    auto moveTo = panel->findChild<QToolButton *>(QStringLiteral("playlistMoveTo"));
+    QVERIFY(list && moveTo);
+    const auto select = [list](const QList<int> &rows) {
+        list->clearSelection();
+        for (int row : rows)
+            list->item(row)->setSelected(true);
+        list->setFocus();
+    };
+    // Alt and a digit send the selected videos to that pane, as in Sort mode.
+    select({1, 2});
+    QVERIFY(moveTo->isEnabled());
+    QTest::keyClick(list, Qt::Key_2, Qt::AltModifier);
+    QTRY_COMPARE(first->playlist(), (QList<QUrl>{a, a}));
+    QCOMPARE(second->playlist(), (QList<QUrl>{b, b, c}));
+    // What played keeps playing where it was.
+    QCOMPARE(first->currentIndex(), 0);
+    QVERIFY(panel->isVisible());
+    QCOMPARE(list->count(), 2);
+
+    // The button lists the other panes and a new one.
+    select({1});
+    QMenu *targets = moveTo->menu();
+    const QString screenshots = qEnvironmentVariable("GHAWREN_TEST_SCREENSHOTS");
+    if (!screenshots.isEmpty()) {
+        targets->popup(moveTo->mapToGlobal(QPoint(0, moveTo->height())));
+        QTest::qWait(400);
+        QVERIFY(QGuiApplication::primaryScreen()->grabWindow(0).save(screenshots + QStringLiteral("/playlist-move-to-pane.png")));
+        targets->hide();
+    }
+    // Filled each time it opens.
+    Q_EMIT targets->aboutToShow();
+    QVERIFY(!targets->findChild<QAction *>(QStringLiteral("moveToPane1")));
+    QAction *toSecond = targets->findChild<QAction *>(QStringLiteral("moveToPane2"));
+    QAction *toNew = targets->findChild<QAction *>(QStringLiteral("moveToNewPane"));
+    QVERIFY(toSecond && toNew && toNew->isEnabled());
+    QCOMPARE(menuText(toSecond), QStringLiteral("Pane 2 — %1").arg(b.fileName()));
+    toNew->trigger();
+    QTRY_COMPARE(mWall->paneCount(), 3);
+    QCOMPARE(first->playlist(), (QList<QUrl>{a}));
+    QCOMPARE(mWall->panes()[2]->playlist(), (QList<QUrl>{a}));
+
+    // Ctrl+Alt and a digit do the same here; on the wall they would move the
+    // playing video of the pane with the sound.
+    mWall->selectAudioNumber(2);
+    second->showPlaylist();
+    auto secondList = second->findChild<QListWidget *>(QStringLiteral("playlistTracks"));
+    QVERIFY(secondList && QTest::qWaitForWindowExposed(secondList->window()));
+    secondList->clearSelection();
+    secondList->item(2)->setSelected(true);
+    secondList->setFocus();
+    QTRY_VERIFY(secondList->hasFocus());
+    pressOnFocus(Qt::Key_3, Qt::ControlModifier | Qt::AltModifier);
+    QTRY_COMPARE(second->playlist(), (QList<QUrl>{b, b}));
+    QCOMPARE(mWall->panes()[2]->playlist(), (QList<QUrl>{a, c}));
+
+    // The last video's move closes the pane and its window with it.
+    QPointer<QDialog> firstPanel = panel;
+    QPointer<VideoPane> emptied = first;
+    select({0});
+    QTest::keyClick(list, Qt::Key_2, Qt::AltModifier);
+    QTRY_COMPARE(mWall->paneCount(), 2);
+    QCOMPARE(mWall->panes().first(), second);
+    QCOMPARE(second->playlist(), (QList<QUrl>{b, b, a}));
+    QTRY_VERIFY(!firstPanel);
+    QTRY_VERIFY(!emptied);
+}
+
+void VideoWallTest::draggedPlaylistRowsMoveBetweenPanes()
+{
+    const QUrl a = mUrls[0], b = mUrls[1], c = mSilentUrl;
+    VideoPane *first = mWall->panes()[0];
+    VideoPane *second = mWall->panes()[1];
+    first->setPlaybackIntent(false);
+    first->setPlaylist({a, b, c}, 0);
+    second->setPlaylist({b, a}, 0);
+    std::unique_ptr<QMimeData> rows(playlistRowsMime(first, {1, 2}));
+    QVERIFY(rows);
+    // Entries, not files: nothing a file manager would move.
+    QVERIFY(!rows->hasUrls());
+    const WallEntries entries = WallDrag::entries(rows.get());
+    QVERIFY(entries.isValid());
+    QCOMPARE(entries.rows, (QList<int>{1, 2}));
+    QCOMPARE(entries.urls, (QList<QUrl>{b, c}));
+    auto browser = mWindow->findChild<BrowseMainPage *>();
+    QVERIFY(!dropOn(browser->thumbnailView(), rows.get(), Qt::MoveAction));
+    QCOMPARE(first->playlist().size(), 3);
+
+    // A drag of rows shows the strip too; dropped back on their own pane
+    // they stay put.
+    QDragEnterEvent started(QPoint(5, 5), Qt::MoveAction, rows.get(), Qt::LeftButton, Qt::NoModifier);
+    auto firstList = first->findChild<QListWidget *>(QStringLiteral("playlistTracks"));
+    QApplication::sendEvent(firstList->viewport(), &started);
+    QVERIFY(newPaneStrip()->isVisible());
+    QVERIFY(!dropOn(first->findChild<QVideoWidget *>(), rows.get(), Qt::MoveAction));
+    QCOMPARE(first->playlist().size(), 3);
+
+    // Onto another pane's video: they leave here and queue there.
+    QVERIFY(dropOn(second->findChild<QVideoWidget *>(), rows.get(), Qt::MoveAction));
+    QCOMPARE(first->playlist(), (QList<QUrl>{a}));
+    QCOMPARE(second->playlist(), (QList<QUrl>{b, a, b, c}));
+    QCOMPARE(second->currentIndex(), 0);
+    // The same drag again finds the playlist changed and moves nothing.
+    QVERIFY(dropOn(second->findChild<QVideoWidget *>(), rows.get(), Qt::MoveAction));
+    QCOMPARE(second->playlist().size(), 4);
+    QCOMPARE(first->playlist().size(), 1);
+
+    // Into another playlist window, at the place they are dropped.
+    rows.reset(playlistRowsMime(second, {2, 3}));
+    QVERIFY(rows);
+    first->setPlaylist({a, a}, 0);
+    first->showPlaylist();
+    firstList = first->findChild<QListWidget *>(QStringLiteral("playlistTracks"));
+    QVERIFY(QTest::qWaitForWindowExposed(firstList->window()));
+    QTRY_COMPARE(firstList->count(), 2);
+    const QRect secondRow = firstList->visualItemRect(firstList->item(1));
+    QVERIFY(dropOn(firstList->viewport(), rows.get(), Qt::MoveAction, QPoint(secondRow.center().x(), secondRow.top() + 2)));
+    QCOMPARE(first->playlist(), (QList<QUrl>{a, b, c, a}));
+    QCOMPARE(second->playlist(), (QList<QUrl>{b, a}));
+    QTRY_COMPARE(firstList->count(), 4);
+
+    // Onto the strip: a pane of their own.
+    rows.reset(playlistRowsMime(first, {1, 2}));
+    QDragEnterEvent again(QPoint(5, 5), Qt::MoveAction, rows.get(), Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(firstList->viewport(), &again);
+    QVERIFY(newPaneStrip()->isVisible());
+    QVERIFY(dropOn(newPaneStrip(), rows.get(), Qt::MoveAction));
+    QCOMPARE(mWall->paneCount(), 3);
+    QCOMPARE(mWall->panes()[2]->playlist(), (QList<QUrl>{b, c}));
+    QCOMPARE(first->playlist(), (QList<QUrl>{a, a}));
+    QTRY_VERIFY(!newPaneStrip()->isVisible());
+
+    // All of a pane's videos dragged away close it, window and all, without
+    // pulling the list out from under the drag that began in it.
+    QPointer<VideoPane> emptied = first;
+    QPointer<QWidget> window = firstList->window();
+    rows.reset(playlistRowsMime(first, {0, 1}));
+    QVERIFY(dropOn(second->findChild<QVideoWidget *>(), rows.get(), Qt::MoveAction));
+    QCOMPARE(mWall->paneCount(), 2);
+    QCOMPARE(second->playlist(), (QList<QUrl>{b, a, a, a}));
+    QVERIFY(emptied);
+    QVERIFY(!emptied->isVisible());
+    QTRY_VERIFY(!emptied);
+    QVERIFY(!window);
+    QCOMPARE(mWall->findChildren<VideoPane *>().size(), 2);
+}
+
+void VideoWallTest::dragWithMouse(QWidget *from, const QPoint &press, QWidget *to, const QPoint &release, const std::function<void()> &midway)
+{
+    QWindow *sourceWindow = from->window()->windowHandle();
+    QWindow *targetWindow = to->window()->windowHandle();
+    const QPoint start = from->mapTo(from->window(), press);
+    const QPoint end = to->mapTo(to->window(), release);
+    QTest::mousePress(sourceWindow, Qt::LeftButton, Qt::NoModifier, start);
+    // From the first move on, the drag runs an event loop of its own; the
+    // rest of the gesture is fed into that loop.
+    QTimer::singleShot(300, this, [targetWindow, end] {
+        QTest::mouseMove(targetWindow, end - QPoint(5, 5));
+    });
+    QTimer::singleShot(600, this, [targetWindow, end] {
+        QTest::mouseMove(targetWindow, end);
+    });
+    QTimer::singleShot(900, this, [midway] {
+        if (midway)
+            midway();
+    });
+    QTimer::singleShot(1200, this, [targetWindow, end] {
+        QTest::mouseRelease(targetWindow, Qt::LeftButton, Qt::NoModifier, end);
+    });
+    QTest::mouseMove(sourceWindow, start + QPoint(0, QApplication::startDragDistance() + 4));
+    // Everything queued has run, drag or no drag.
+    QTest::qWait(1400);
+}
+
+void VideoWallTest::mouseDragsRunTheRealMachinery()
+{
+    // A Wayland compositor starts a drag only for a press it delivered itself.
+    if (QGuiApplication::platformName() != QLatin1String("xcb"))
+        QSKIP("Drags driven by synthesized mouse events need X11");
+    const QUrl a = mUrls[0], b = mUrls[1], c = mSilentUrl;
+    VideoPane *first = mWall->panes()[0];
+    VideoPane *second = mWall->panes()[1];
+    first->setPlaybackIntent(false);
+    first->setPlaylist({a, b, c}, 0);
+    first->showPlaylist();
+    auto panel = first->findChild<QDialog *>(QStringLiteral("panePlaylistPanel"));
+    QVERIFY(panel && QTest::qWaitForWindowExposed(panel));
+    // Over the browser, clear of both panes.
+    panel->move(mWindow->mapToGlobal(QPoint(10, 120)));
+    panel->resize(420, 420);
+    QTest::qWait(300);
+    auto list = panel->findChild<QListWidget *>(QStringLiteral("playlistTracks"));
+    const auto rowCentre = [list](int row) {
+        return list->visualItemRect(list->item(row)).center();
+    };
+    const auto clickRow = [&](int row) {
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, Qt::NoModifier, rowCentre(row));
+    };
+    QWidget *strip = newPaneStrip();
+
+    // A row dragged within its list still changes places.
+    clickRow(0);
+    dragWithMouse(list->viewport(), rowCentre(0), list->viewport(), QPoint(rowCentre(2).x(), list->visualItemRect(list->item(2)).bottom() - 1));
+    QTRY_COMPARE(first->playlist(), (QList<QUrl>{b, c, a}));
+    QCOMPARE(first->url(), a);
+    QCOMPARE(mWall->paneCount(), 2);
+
+    // Dragged onto another pane's video, it moves there; the strip for a
+    // new pane shows while the drag is under way and goes when it ends.
+    bool stripShown = false;
+    clickRow(0);
+    auto surface = second->findChild<QVideoWidget *>();
+    dragWithMouse(list->viewport(), rowCentre(0), surface, surface->rect().center(), [&] {
+        stripShown = strip->isVisible();
+    });
+    QTRY_COMPARE(second->playlist(), (QList<QUrl>{b, b}));
+    QCOMPARE(first->playlist(), (QList<QUrl>{c, a}));
+    QVERIFY(stripShown);
+    QTRY_VERIFY(!strip->isVisible());
+
+    // Dragged onto the strip, it gets a pane of its own.
+    clickRow(0);
+    dragWithMouse(list->viewport(), rowCentre(0), strip, QPoint(), [&] {
+        stripShown = strip->isVisible() && strip->rect().contains(strip->mapFromGlobal(QCursor::pos())) ? true : strip->isVisible();
+    });
+    QTRY_COMPARE(mWall->paneCount(), 3);
+    QCOMPARE(mWall->panes()[2]->playlist(), (QList<QUrl>{c}));
+    QCOMPARE(first->playlist(), (QList<QUrl>{a}));
+    QTRY_VERIFY(!strip->isVisible());
+
+    // The last row dragged away closes the pane and this window, whose list
+    // the drag started in, without a crash.
+    QPointer<VideoPane> emptied = first;
+    QPointer<QDialog> window = panel;
+    clickRow(0);
+    surface = second->findChild<QVideoWidget *>();
+    dragWithMouse(list->viewport(), rowCentre(0), surface, surface->rect().center());
+    QTRY_COMPARE(mWall->paneCount(), 2);
+    QCOMPARE(second->playlist(), (QList<QUrl>{b, b, a}));
+    QTRY_VERIFY(!emptied);
+    QVERIFY(!window);
+
+    // Videos dragged out of the browser land on the strip the same way.
+    auto browser = mWindow->findChild<BrowseMainPage *>();
+    auto view = browser->thumbnailView();
+    mWall->addUrls({a, a});
+    QCOMPARE(mWall->paneCount(), 4);
+    selectInBrowser({a.fileName(), b.fileName()});
+    QModelIndex dragged;
+    for (int row = 0; row < view->model()->rowCount(); ++row)
+        if (view->model()->index(row, 0).data().toString() == a.fileName())
+            dragged = view->model()->index(row, 0);
+    QVERIFY(dragged.isValid());
+    view->scrollTo(dragged);
+    // Onto a pane they queue behind what it plays, each video once.
+    stripShown = false;
+    VideoPane *target = mWall->panes().first();
+    const QList<QUrl> before = target->playlist();
+    surface = target->findChild<QVideoWidget *>();
+    dragWithMouse(view->viewport(), view->visualRect(dragged).center(), surface, surface->rect().center(), [&] {
+        stripShown = strip->isVisible();
+    });
+    QVERIFY(stripShown);
+    QTRY_COMPARE(target->playlist(), (before + QList<QUrl>{a, b}));
+    QCOMPARE(mWall->paneCount(), 4);
+    QTRY_VERIFY(!strip->isVisible());
+    // Onto the strip they open the fifth pane, which four panes left no
+    // other place to drop for.
+    selectInBrowser({a.fileName(), b.fileName()});
+    dragWithMouse(view->viewport(), view->visualRect(dragged).center(), strip, QPoint());
+    QTRY_COMPARE(mWall->paneCount(), 5);
+    QCOMPARE(mWall->panes()[4]->playlist(), (QList<QUrl>{a, b}));
+    QTRY_VERIFY(!strip->isVisible());
 }
 
 QTEST_MAIN(VideoWallTest)

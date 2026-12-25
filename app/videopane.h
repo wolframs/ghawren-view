@@ -12,6 +12,8 @@ class QAudioOutput;
 class QDialog;
 class QLabel;
 class QMediaPlayer;
+class QMenu;
+class QMimeData;
 class QSlider;
 class QToolButton;
 class QVideoWidget;
@@ -23,6 +25,30 @@ namespace Gwenview
 // contrast whatever colours the icon theme was designed for.
 QIcon wallIcon(const QIcon &icon);
 QIcon wallIcon(std::initializer_list<const char *> names);
+class VideoPane;
+// Entries dragged out of a pane's playlist: the pane, their rows, and the
+// videos themselves as a check that the playlist is still what it was.
+struct WallEntries {
+    quintptr pane = 0;
+    QList<int> rows;
+    QList<QUrl> urls;
+    bool isValid() const
+    {
+        return pane != 0 && !rows.isEmpty() && rows.size() == urls.size();
+    }
+};
+// What can be dropped on the wall.
+namespace WallDrag
+{
+bool isVideo(const QUrl &url);
+bool isFolder(const QUrl &url);
+// Videos, folders (for the videos in them) or playlist entries.
+bool accepts(const QMimeData *data);
+// Playlist entries travel under a type of their own, without the urls of
+// their files: dropped on a file manager, they must not move any file.
+void setEntries(QMimeData *data, const VideoPane *pane, const QList<int> &rows);
+WallEntries entries(const QMimeData *data);
+}
 class VideoPane : public QFrame
 {
     Q_OBJECT
@@ -68,6 +94,10 @@ public:
     // Keyboard focus is on a title or transport control.
     bool chromeHasFocus() const;
     void showPlaylist();
+    // Stops, hides and deletes the pane, its playlist window included, as
+    // soon as that is safe: a drag of rows out of that window runs inside
+    // the window's list until its drop is done.
+    void retire();
     void setAudible(bool audible);
     void setPaneNumber(int number);
     void setAudioState(bool selected, bool wallMuted);
@@ -94,10 +124,20 @@ public:
         }
     };
     static QList<KeyReference> keyReference();
+    // Fills a menu with the places these rows of the playlist can move to.
+    // Set by the wall, which knows the other panes.
+    std::function<void(QMenu *, const QList<int> &)> fillMoveMenu;
 Q_SIGNALS:
     void playlistChanged();
     void currentTrackChanged();
-    void urlsDropped(const QList<QUrl> &urls);
+    // Videos or folders dropped on the pane (position -1) or at a place in
+    // its playlist window.
+    void urlsDropped(const QList<QUrl> &urls, int position);
+    // Entries of another pane's playlist dropped here.
+    void entriesDropped(const Gwenview::WallEntries &entries, int position);
+    // These rows are to move to the pane with that number; one past the
+    // last pane, or 0, asks for a new pane.
+    void moveRequested(const QList<int> &rows, int number);
     void audioRequested();
     void closeRequested();
     void stateChanged();
@@ -125,6 +165,7 @@ private:
     static const QList<PaneKey> &paneKeys();
     static const PaneKey *paneKey(int key);
     bool handleKey(int key);
+    bool acceptsDrop(const QMimeData *data) const;
     void updateTime();
     void updateState();
     void updateTitle();

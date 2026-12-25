@@ -13,6 +13,7 @@
 class QAction;
 class QKeyEvent;
 class QGridLayout;
+class QLabel;
 class QVBoxLayout;
 class QWidgetAction;
 class KSqueezedTextLabel;
@@ -25,6 +26,7 @@ class QPushButton;
 namespace Gwenview
 {
 class VideoPane;
+struct WallEntries;
 class VideoWallPage : public QWidget
 {
     Q_OBJECT
@@ -37,8 +39,18 @@ public:
     void setAddAction(QAction *action);
     void setActive(bool active);
     void setAction(const QString &key, QAction *action);
+    // Each video gets a pane of its own, each folder one playing its videos.
     void addUrls(const QList<QUrl> &urls);
+    // One pane plays them all, the videos of folders included.
     void addPlaylist(const QList<QUrl> &urls);
+    // Lists the videos directly inside the folders among urls without
+    // blocking: done gets one list per url, a folder's videos in the
+    // browser's order, or the url itself. Without one, folders are left out.
+    using FolderExpander = std::function<void(const QList<QUrl> &urls, QObject *context, const std::function<void(const QList<QList<QUrl>> &)> &done)>;
+    void setFolderExpander(const FolderExpander &expander)
+    {
+        mExpandFolders = expander;
+    }
     // Deals the videos into count playlists of consecutive entries whose sizes
     // differ by at most one.
     static QList<QList<QUrl>> splitIntoChunks(const QList<QUrl> &urls, int count);
@@ -50,7 +62,15 @@ public:
     }
     // urls are already known to be videos, in the order they should play.
     void splitIntoPanes(const QList<QUrl> &urls, int count);
-    void appendToPane(VideoPane *pane, const QList<QUrl> &urls);
+    // One pane per playlist, each on repeat; like a split, they replace the
+    // wall when they do not fit beside the open panes.
+    void addPlaylistPanes(const QList<QList<QUrl>> &playlists);
+    // At position in the pane's playlist, or at its end.
+    void appendToPane(VideoPane *pane, const QList<QUrl> &urls, int position = -1);
+    // Moves rows of one pane's playlist into another's, at position or at
+    // its end, or into a new pane when to is null. A pane left without a
+    // video closes.
+    bool moveEntries(VideoPane *from, const QList<int> &rows, VideoPane *to, int position = -1);
     // Files moved on disk: panes, Undo and the saved session follow them.
     void relocate(const QList<std::pair<QUrl, QUrl>> &moves);
     // Files trashed or deleted: panes playing them stop holding them open.
@@ -118,6 +138,9 @@ public Q_SLOTS:
     // one, wrapping around; from outside it, returns to the picked pane.
     void pickAdjacentPane(int step);
     void undo();
+    // The playing video of the pane with the sound goes to that pane's
+    // playlist; one past the last pane makes a new pane for it.
+    void moveCurrentVideoTo(int number);
     void toggleEnlargedPane(int number = 0);
     void restoreGrid();
     // Fullscreen presentation: the header and pane controls appear only
@@ -165,7 +188,27 @@ private:
     bool isControl(const QWidget *widget) const;
     void focusAdjacentControl(bool forward);
     void routeAudio();
-    void removePane(VideoPane *pane);
+    // Without forUndo the pane goes quietly: its videos live on elsewhere.
+    void removePane(VideoPane *pane, bool forUndo = true);
+    // What a selection or a drop holds: a video, or the videos of a folder.
+    struct Batch {
+        QList<QUrl> videos;
+        bool folder;
+    };
+    // Calls use with the videos among urls, folders listed first; at once
+    // when there is no folder. skipped counts what is neither.
+    void withVideos(const QList<QUrl> &urls, const std::function<void(const QList<Batch> &batches, int skipped)> &use);
+    void addBatches(const QList<Batch> &batches, int skipped);
+    void addPlaylistOf(const QList<QUrl> &videos, int skipped);
+    void openPlaylists(const QList<QList<QUrl>> &playlists, const QString &message);
+    bool dropEntries(const WallEntries &entries, VideoPane *to, int position);
+    void moveToNumber(VideoPane *from, const QList<int> &rows, int number);
+    void fillMoveMenu(QMenu *menu, VideoPane *from, const QList<int> &rows);
+    // A drag of videos anywhere in the program shows where a new pane can
+    // be dropped, while the grid itself has no empty cell for it.
+    void trackDrag(QEvent *event);
+    bool entriesStayPut(const QDropEvent *event) const;
+    void setNewPaneDropVisible(bool visible);
     void showPaneMenu(VideoPane *pane, const QPoint &point);
     void updateLayout();
     void updateStatus();
@@ -215,6 +258,10 @@ private:
     QMenu *mAddMenu;
     QAction *mDetailsAction;
     QWidget *mVacant;
+    QWidget *mNewPaneDrop;
+    QLabel *mNewPaneHint;
+    QTimer *mDropHideTimer;
+    FolderExpander mExpandFolders;
     QPushButton *mRestoreSessionButton;
     QPointer<VideoPane> mEnlargedPane;
     QSlider *mVolume;

@@ -1,5 +1,14 @@
 # Ghawren View changelog
 
+## 2026-12-25 — folders on the wall, videos between panes, a place for a new pane
+
+- **A place to drop a new pane.** With panes in every cell of the wall, dragged videos could only join an existing playlist. A strip now appears above the panes while a drag is under way: dropped there, the videos play in a pane of their own.
+- **Folders.** A selected or dragged folder stands for the videos directly inside it, in the browser's order. Add selected (`Ctrl+Enter`) gives each folder one pane on repeat; dropped on a pane or made a new playlist, its videos join that playlist. With several folders selected, the right-click menu offers *One pane per folder* or all their videos dealt across 2 to 6 panes.
+- **Videos move between panes.** `Ctrl+Alt+1`…`6` send the playing video of the pane you listen to to that pane's playlist (one past the last pane opens a new one); the pane menu has *Move this video to*. In a playlist window, drag the selected videos onto another pane, another playlist window or the new-pane strip, press `Alt+1`…`6`, or use **Move to pane**. A pane left without a video closes.
+- Fixed: `Ctrl+A` in the browser selected every file seven times, once per column of the file model. The bar read "Selected 315 of 45", the size was seven times too big, and dragging the selection to the wall queued each video seven times. Files are now counted, dragged and added once.
+- Fixed while testing with real mouse drags: moving a pane's last video away by dragging it out of its playlist window crashed, because the pane was deleted while the drag was still returning.
+- Verified: 91 wall checks, 52 Sort mode checks and 8 media-key checks passed on Xvfb (including setup/cleanup); the seven new cases that send drag events directly also passed on native Wayland in a headless nested KWin; screenshots of the strip and the two new menus looked at. Not yet tried on the real desktop, with a real mouse, or on Wayland; the drags were driven by synthesized mouse events on Xvfb.
+
 ## 2026-12-22 — find duplicates in Sort mode
 
 - **Duplicates** (`Ctrl+D`, a button in Sort mode's header, or the right-click menu) finds pictures and videos you have more than once in the panes' folders: identical files, and similar videos and pictures in another size, quality or format. czkawka 12.0.2 does the comparing; the build script downloads it.

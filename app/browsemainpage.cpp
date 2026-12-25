@@ -239,15 +239,18 @@ struct BrowseMainPagePrivate : public Ui_BrowseMainPage {
 
     void updateSelectedMediaItems(const QItemSelection &selected, const QItemSelection &deselected)
     {
+        // One entry per file: a selection can span the model's columns.
         for (auto index : selected.indexes()) {
             KFileItem item = mDirModel->itemForIndex(index);
-            if (!ArchiveUtils::fileItemIsDirOrArchive(item)) {
+            if (index.column() == 0 && !ArchiveUtils::fileItemIsDirOrArchive(item)) {
                 mSelectedMediaItems->append(item);
             }
         }
         for (auto index : deselected.indexes()) {
             KFileItem item = mDirModel->itemForIndex(index);
-            mSelectedMediaItems->removeOne(item);
+            if (index.column() == 0) {
+                mSelectedMediaItems->removeOne(item);
+            }
         }
     }
 

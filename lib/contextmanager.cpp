@@ -69,7 +69,10 @@ struct ContextManagerPrivate {
         mSelectedFileItemList.clear();
         const QItemSelection selection = mSelectionModel->selection();
         for (const QModelIndex &index : selection.indexes()) {
-            mSelectedFileItemList << mDirModel->itemForIndex(index);
+            // A selection spanning the model's columns still names each file once.
+            if (index.column() == 0) {
+                mSelectedFileItemList << mDirModel->itemForIndex(index);
+            }
         }
 
         // At least add current url if it's valid (it may not be in

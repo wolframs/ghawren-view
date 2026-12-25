@@ -7,6 +7,7 @@
 #include <QAudioOutput>
 #include <QComboBox>
 #include <QContextMenuEvent>
+#include <QDataStream>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDragEnterEvent>
@@ -21,6 +22,7 @@
 #include <QListWidget>
 #include <QMediaMetaData>
 #include <QMediaPlayer>
+#include <QMenu>
 #include <QMimeData>
 #include <QMimeDatabase>
 #include <QMouseEvent>
@@ -68,7 +70,11 @@ protected:
         // not the browser's Find filename command on the same key.
         if (event->type() == QEvent::ShortcutOverride) {
             const auto key = static_cast<QKeyEvent *>(event);
-            if (!(key->modifiers() & (Qt::ControlModifier | Qt::MetaModifier)) || key->matches(QKeySequence::Find)) {
+            // So is Ctrl+Alt+digit, which moves the selected videos to that
+            // pane; on the wall it would move the playing one.
+            const bool moveKey = (key->modifiers() & ~Qt::KeypadModifier) == (Qt::ControlModifier | Qt::AltModifier) && key->key() >= Qt::Key_1
+                && key->key() <= Qt::Key_9;
+            if (!(key->modifiers() & (Qt::ControlModifier | Qt::MetaModifier)) || key->matches(QKeySequence::Find) || moveKey) {
                 event->accept();
                 return true;
             }
@@ -80,19 +86,6 @@ protected:
         return QDialog::event(event);
     }
 };
-bool hasVideoUrls(const QMimeData *data)
-{
-    for (const auto &url : data->urls()) {
-        if (MimeTypeUtils::urlKind(url) == MimeTypeUtils::KIND_VIDEO)
-            return true;
-        if (url.scheme() == QLatin1String("http") || url.scheme() == QLatin1String("https")) {
-            const auto mime = QMimeDatabase().mimeTypeForFile(url.path(), QMimeDatabase::MatchExtension);
-            if (mime.isDefault() || mime.name().startsWith(QLatin1String("video/")))
-                return true;
-        }
-    }
-    return false;
-}
 QString timestamp(qint64 milliseconds)
 {
     const qint64 seconds = qMax<qint64>(0, milliseconds) / 1000;
@@ -109,6 +102,16 @@ public:
     std::function<void()> reordered;
     // Called with the insertion row for videos dropped from elsewhere.
     std::function<void(int, const QList<QUrl> &)> urlsDropped;
+    // The same for entries dragged over from another pane's playlist.
+    std::function<void(const WallEntries &, int)> entriesDropped;
+    // Adds to a drag of these rows what another pane needs to take them.
+    std::function<void(QMimeData *, const QList<int> &)> describeRows;
+    // Rows change places only while the whole list shows.
+    std::function<bool()> canReorder;
+    // True while a drag that began in this list is under way, and what to
+    // do once it has returned.
+    bool dragging = false;
+    std::function<void()> afterDrag;
     // Playlist keys take precedence over the view's type-ahead search.
     std::function<bool(QKeyEvent *)> keyHandler;
     explicit PlaylistList(QWidget *parent)
@@ -124,20 +127,43 @@ protected:
         else
             QListWidget::keyPressEvent(event);
     }
+    QMimeData *mimeData(const QList<QListWidgetItem *> &items) const override
+    {
+        QMimeData *data = QListWidget::mimeData(items);
+        QList<int> rows;
+        for (const QListWidgetItem *item : items)
+            rows.append(item->data(Qt::UserRole).toInt());
+        std::sort(rows.begin(), rows.end());
+        if (data && describeRows && !rows.isEmpty())
+            describeRows(data, rows);
+        return data;
+    }
+    void startDrag(Qt::DropActions actions) override
+    {
+        // Moving is all a row can do, here or over to another pane.
+        dragging = true;
+        QListWidget::startDrag(actions | Qt::MoveAction);
+        dragging = false;
+        if (const auto run = std::exchange(afterDrag, {}))
+            run();
+    }
     void dragEnterEvent(QDragEnterEvent *event) override
     {
         if (event->source() == this)
             QListWidget::dragEnterEvent(event);
-        else if (hasVideoUrls(event->mimeData()))
+        else if (WallDrag::accepts(event->mimeData()))
             event->acceptProposedAction();
         else
             event->ignore();
     }
     void dragMoveEvent(QDragMoveEvent *event) override
     {
-        if (event->source() == this)
-            QListWidget::dragMoveEvent(event);
-        else if (hasVideoUrls(event->mimeData()))
+        if (event->source() == this) {
+            if (canReorder && !canReorder())
+                event->ignore();
+            else
+                QListWidget::dragMoveEvent(event);
+        } else if (WallDrag::accepts(event->mimeData()))
             event->acceptProposedAction();
         else
             event->ignore();
@@ -145,13 +171,17 @@ protected:
     void dropEvent(QDropEvent *event) override
     {
         if (event->source() == this) {
+            if (canReorder && !canReorder()) {
+                event->ignore();
+                return;
+            }
             QListWidget::dropEvent(event);
             // Report outside the view's own drag-and-drop bookkeeping.
             if (reordered)
                 QTimer::singleShot(0, this, reordered);
             return;
         }
-        if (!hasVideoUrls(event->mimeData()) || !urlsDropped) {
+        if (!WallDrag::accepts(event->mimeData())) {
             event->ignore();
             return;
         }
@@ -160,8 +190,16 @@ protected:
             const QRect area = visualItemRect(item);
             position = item->data(Qt::UserRole).toInt() + (event->position().y() > area.center().y() ? 1 : 0);
         }
+        const WallEntries entries = WallDrag::entries(event->mimeData());
+        if (entries.isValid() ? !entriesDropped : !urlsDropped) {
+            event->ignore();
+            return;
+        }
         event->acceptProposedAction();
-        urlsDropped(position, event->mimeData()->urls());
+        if (entries.isValid())
+            entriesDropped(entries, position);
+        else
+            urlsDropped(position, event->mimeData()->urls());
     }
 };
 class TintedIconEngine : public QIconEngine
@@ -241,6 +279,57 @@ QIcon wallIcon(std::initializer_list<const char *> names)
             return wallIcon(icon);
     }
     return {};
+}
+namespace WallDrag
+{
+static const QString EntriesMimeType = QStringLiteral("application/x-ghawren-wall-entries");
+bool isVideo(const QUrl &url)
+{
+    if (MimeTypeUtils::urlKind(url) == MimeTypeUtils::KIND_VIDEO)
+        return true;
+    // Extensionless HTTP media cannot be classified reliably before loading.
+    // Let the media backend report an error instead of guessing from the URL.
+    if (url.scheme() != QLatin1String("https") && url.scheme() != QLatin1String("http"))
+        return false;
+    const auto extensionType = QMimeDatabase().mimeTypeForFile(url.path(), QMimeDatabase::MatchExtension);
+    return extensionType.isDefault() || extensionType.name().startsWith(QLatin1String("video/"));
+}
+bool isFolder(const QUrl &url)
+{
+    return url.isLocalFile() && MimeTypeUtils::urlKind(url) == MimeTypeUtils::KIND_DIR;
+}
+bool accepts(const QMimeData *data)
+{
+    if (data->hasFormat(EntriesMimeType))
+        return entries(data).isValid();
+    const QList<QUrl> urls = data->urls();
+    return std::any_of(urls.cbegin(), urls.cend(), [](const QUrl &url) {
+        return isVideo(url) || isFolder(url);
+    });
+}
+void setEntries(QMimeData *data, const VideoPane *pane, const QList<int> &rows)
+{
+    const QList<QUrl> playlist = pane->playlist();
+    QList<QUrl> urls;
+    for (int row : rows)
+        urls.append(playlist.value(row));
+    QByteArray encoded;
+    QDataStream stream(&encoded, QIODevice::WriteOnly);
+    stream << quint64(quintptr(pane)) << rows << urls;
+    data->setData(EntriesMimeType, encoded);
+}
+WallEntries entries(const QMimeData *data)
+{
+    WallEntries result;
+    if (!data->hasFormat(EntriesMimeType))
+        return result;
+    QDataStream stream(data->data(EntriesMimeType));
+    quint64 pane = 0;
+    stream >> pane >> result.rows >> result.urls;
+    if (stream.status() == QDataStream::Ok)
+        result.pane = quintptr(pane);
+    return result;
+}
 }
 VideoPane::VideoPane(const QUrl &url, QWidget *parent, bool initialPlaying)
     : QFrame(parent)
@@ -877,6 +966,13 @@ void VideoPane::showPlaylist()
     activate->setToolTip(i18n("Switch to the selected video, keeping this pane playing or paused. Double-click or press Enter in the list."));
     auto moveUp = toolButton("playlistMoveUp", {"go-up", "arrow-up"}, i18n("Move up"), i18n("Move the selected videos up (Alt+Up)"), false);
     auto moveDown = toolButton("playlistMoveDown", {"go-down", "arrow-down"}, i18n("Move down"), i18n("Move the selected videos down (Alt+Down)"), false);
+    auto moveTo = toolButton("playlistMoveTo",
+                             {"go-jump", "edit-move", "go-next"},
+                             i18n("Move to pane"),
+                             i18n("Move the selected videos to another pane's playlist (Alt+1 … Alt+6). Dragging them onto a pane does the same."),
+                             true);
+    moveTo->setPopupMode(QToolButton::InstantPopup);
+    moveTo->setMenu(new QMenu(moveTo));
     auto remove = new QPushButton(themeIcon({"list-remove", "edit-delete"}), i18n("Remove"), panel);
     remove->setObjectName(QStringLiteral("playlistRemove"));
     remove->setToolTip(i18n("Remove the selected videos from this playlist (Delete). Files stay on disk. Removing the last video closes this pane; wall Undo restores it."));
@@ -887,6 +983,7 @@ void VideoPane::showPlaylist()
     commands->addWidget(activate);
     commands->addWidget(moveUp);
     commands->addWidget(moveDown);
+    commands->addWidget(moveTo);
     commands->addWidget(remove);
     commands->addStretch();
     commands->addWidget(locate);
@@ -906,12 +1003,13 @@ void VideoPane::showPlaylist()
         std::sort(selected.begin(), selected.end());
         return selected;
     };
-    const auto updateSelection = [this, list, filter, activate, remove, moveUp, moveDown, visibleSelection] {
+    const auto updateSelection = [this, list, filter, activate, remove, moveUp, moveDown, moveTo, visibleSelection] {
         const QList<int> selected = visibleSelection();
         // Moving is defined on the whole list, so it needs an unfiltered view.
         const bool movable = !selected.isEmpty() && filter->text().isEmpty();
         activate->setEnabled(selected.size() == 1);
         remove->setEnabled(!selected.isEmpty());
+        moveTo->setEnabled(!selected.isEmpty());
         // A block already resting against an end has nowhere left to go.
         moveUp->setEnabled(movable && selected.last() != selected.size() - 1);
         moveDown->setEnabled(movable && selected.first() != mPlaylist.size() - selected.size());
@@ -927,10 +1025,11 @@ void VideoPane::showPlaylist()
             visible += matches;
         }
         const bool filtered = !filter->text().isEmpty();
-        list->setDragEnabled(!filtered);
         count->setText(visible == 0 ? i18n("No matching videos")
                            : filtered ? i18n("%1 of %2 videos · clear the search to reorder", visible, list->count())
-                                      : i18np("%1 video · drop videos here to add more", "%1 videos · drag to reorder, drop videos here to add more", list->count()));
+                                      : i18np("%1 video · drop videos here to add more",
+                                              "%1 videos · drag to reorder or onto another pane, drop videos here to add more",
+                                              list->count()));
         updateSelection();
     };
     const auto refresh = [this, panel, list, current, previous, next, loop, repeat, shuffle, applyFilter, pendingSelection, hasPendingSelection] {
@@ -1041,15 +1140,42 @@ void VideoPane::showPlaylist()
         *hasPendingSelection = false;
     };
     list->urlsDropped = [this](int position, const QList<QUrl> &urls) {
-        QList<QUrl> videos;
-        for (const auto &url : urls) {
-            QMimeData single;
-            single.setUrls({url});
-            if (hasVideoUrls(&single))
-                videos.append(url);
-        }
-        insertUrls(position, videos);
+        Q_EMIT urlsDropped(urls, position);
     };
+    list->entriesDropped = [this](const WallEntries &entries, int position) {
+        Q_EMIT entriesDropped(entries, position);
+    };
+    list->describeRows = [this](QMimeData *data, const QList<int> &rows) {
+        WallDrag::setEntries(data, this, rows);
+    };
+    list->canReorder = [filter] {
+        return filter->text().isEmpty();
+    };
+    connect(moveTo->menu(), &QMenu::aboutToShow, panel, [this, moveTo, visibleSelection] {
+        moveTo->menu()->clear();
+        if (fillMoveMenu)
+            fillMoveMenu(moveTo->menu(), visibleSelection());
+    });
+    list->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(list, &QWidget::customContextMenuRequested, panel, [this, panel, list, visibleSelection, activateSelected, removeSelected](const QPoint &position) {
+        const QList<int> selected = visibleSelection();
+        if (selected.isEmpty() || !list->itemAt(position))
+            return;
+        // Shown without an event loop of its own: what it starts can close
+        // this window.
+        auto menu = new QMenu(panel);
+        menu->setObjectName(QStringLiteral("playlistRowMenu"));
+        menu->setAttribute(Qt::WA_DeleteOnClose);
+        if (selected.size() == 1)
+            menu->addAction(themeIcon({"media-playback-start"}), i18n("Switch to This Video"), panel, activateSelected);
+        QMenu *targets = menu->addMenu(themeIcon({"go-jump", "edit-move", "go-next"}), i18n("Move to Pane"));
+        if (fillMoveMenu)
+            fillMoveMenu(targets, selected);
+        menu->addAction(themeIcon({"list-remove", "edit-delete"}), i18n("Remove from Playlist"), panel, [panel, removeSelected] {
+            QMetaObject::invokeMethod(panel, removeSelected, Qt::QueuedConnection);
+        });
+        menu->popup(list->viewport()->mapToGlobal(position));
+    });
     connect(filter, &QLineEdit::textChanged, panel, [applyFilter, list] {
         applyFilter();
         list->scrollToTop();
@@ -1066,8 +1192,19 @@ void VideoPane::showPlaylist()
     connect(list, &QListWidget::itemDoubleClicked, panel, [this](QListWidgetItem *item) {
         selectTrack(item->data(Qt::UserRole).toInt());
     });
-    list->keyHandler = [this, panel, activateSelected, removeSelected, moveSelected](QKeyEvent *event) {
+    list->keyHandler = [this, panel, activateSelected, removeSelected, moveSelected, visibleSelection](QKeyEvent *event) {
         const auto modifiers = event->modifiers() & ~Qt::KeypadModifier;
+        // As in Sort mode, Alt and a digit send the selection to that pane.
+        if ((modifiers == Qt::AltModifier || modifiers == (Qt::ControlModifier | Qt::AltModifier)) && event->key() >= Qt::Key_1 && event->key() <= Qt::Key_9) {
+            const QList<int> selected = visibleSelection();
+            const int number = event->key() - Qt::Key_0;
+            if (!selected.isEmpty() && !event->isAutoRepeat())
+                // Moving the last video closes this window: finish the key first.
+                QMetaObject::invokeMethod(this, [this, selected, number] {
+                    Q_EMIT moveRequested(selected, number);
+                }, Qt::QueuedConnection);
+            return true;
+        }
         if (modifiers == Qt::AltModifier && (event->key() == Qt::Key_Up || event->key() == Qt::Key_Down)) {
             moveSelected(event->key() == Qt::Key_Up ? -1 : 1);
             return true;
@@ -1133,6 +1270,21 @@ void VideoPane::showPlaylist()
     panel->raise();
     panel->activateWindow();
     filter->setFocus();
+}
+void VideoPane::retire()
+{
+    stop();
+    hide();
+    auto list = mPlaylistPanel ? static_cast<PlaylistList *>(mPlaylistPanel->findChild<QListWidget *>(QStringLiteral("playlistTracks"))) : nullptr;
+    if (list && list->dragging) {
+        // Deleting later is not late enough: the drag's own event loop
+        // would do it, with the list's startDrag() still to return.
+        list->afterDrag = [this] {
+            deleteLater();
+        };
+        return;
+    }
+    deleteLater();
 }
 void VideoPane::setPaneNumber(int number)
 {
@@ -1466,25 +1618,35 @@ void VideoPane::resizeEvent(QResizeEvent *event)
     QFrame::resizeEvent(event);
     updateTitle();
 }
+bool VideoPane::acceptsDrop(const QMimeData *data) const
+{
+    // A pane's own entries dropped back on it would go nowhere.
+    const WallEntries entries = WallDrag::entries(data);
+    return entries.isValid() ? entries.pane != quintptr(this) : WallDrag::accepts(data);
+}
 void VideoPane::dragEnterEvent(QDragEnterEvent *event)
 {
     event->ignore();
-    if (hasVideoUrls(event->mimeData()))
+    if (acceptsDrop(event->mimeData()))
         event->acceptProposedAction();
 }
 void VideoPane::dragMoveEvent(QDragMoveEvent *event)
 {
     event->ignore();
-    if (hasVideoUrls(event->mimeData()))
+    if (acceptsDrop(event->mimeData()))
         event->acceptProposedAction();
 }
 void VideoPane::dropEvent(QDropEvent *event)
 {
     event->ignore();
-    if (hasVideoUrls(event->mimeData())) {
-        Q_EMIT urlsDropped(event->mimeData()->urls());
-        event->acceptProposedAction();
-    }
+    if (!acceptsDrop(event->mimeData()))
+        return;
+    const WallEntries entries = WallDrag::entries(event->mimeData());
+    if (entries.isValid())
+        Q_EMIT entriesDropped(entries, -1);
+    else
+        Q_EMIT urlsDropped(event->mimeData()->urls(), -1);
+    event->acceptProposedAction();
 }
 // One line of the shortcut reference. Every key in a row runs the handler for
 // its position, or the last one; the first `shown` keys are listed.

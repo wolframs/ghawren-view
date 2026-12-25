@@ -36,6 +36,26 @@ private:
     bool mFinished = false;
 };
 
+// Resolves the folders among urls to the videos directly inside them, all
+// listed side by side without blocking; any other url stands for itself.
+class FolderVideoCollector : public QObject
+{
+    Q_OBJECT
+public:
+    FolderVideoCollector(const QList<QUrl> &urls, int sortColumn, Qt::SortOrder order, bool showHiddenFiles, QObject *parent = nullptr);
+    // One list per url, in their order: a folder's videos, or the url.
+    QList<QList<QUrl>> groups() const
+    {
+        return mGroups;
+    }
+Q_SIGNALS:
+    void finished();
+
+private:
+    QList<QList<QUrl>> mGroups;
+    int mPending = 0;
+};
+
 // "Split 17 videos across panes", or why a folder cannot be split. The
 // browser's own folder is named as such, so a selected file does not read as
 // the thing being split.

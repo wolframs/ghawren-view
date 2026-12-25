@@ -23,8 +23,8 @@ Gwenview is a lovely way to browse a folder of media, but it plays one video at 
 ## Highlights
 
 - 🎞️ **Up to six panes**, edge to edge, each playing on its own. Browsing other folders keeps them playing.
-- 📂 **Split a folder across the wall.** Right-click a folder and pick 2–6 panes: its videos are dealt out in order, one playlist per pane, all on repeat.
-- 🎶 **A playlist in every pane.** Drag several videos onto empty space for a new playlist, onto a pane to queue them. Loop, repeat and shuffle per pane; a searchable playlist window for long queues.
+- 📂 **Split a folder across the wall.** Right-click a folder and pick 2–6 panes: its videos are dealt out in order, one playlist per pane, all on repeat. Several folders at once split together, or play in a pane each.
+- 🎶 **A playlist in every pane.** Drag several videos onto empty space for a new playlist, onto a pane to queue them. Loop, repeat and shuffle per pane; a searchable playlist window for long queues. Videos move from one pane's playlist to another's by dragging or with one key.
 - 🔈 **One pane has the sound.** Click a video or press its number to listen to it; the others stay muted.
 - ⌨️ **Keys for one hand.** `1`–`6` pick a pane, `Tab` steps through them, `Space` plays or pauses. Press `?` for a list of every key, on top of the videos.
 - 🖥️ **Fullscreen that gets out of the way.** The controls appear while the mouse moves and leave after a few seconds. Keys never bring them back.
@@ -61,9 +61,13 @@ Add it to the app launcher with `./scripts/install-launcher.sh`. The launcher al
 
 ## Using the wall
 
-**Adding videos.** Select videos in the browser and press **Add selected** (`Ctrl+Enter`) or double-click one: each becomes its own pane. Drag a selection into empty wall space to make one playlist pane, or onto a pane to queue behind what is playing. **Add selected ▾** also offers *New playlist from selected videos* and *Append selected videos to chosen pane*. The same file can play in several panes at once.
+**Adding videos.** Select videos in the browser and press **Add selected** (`Ctrl+Enter`) or double-click one: each becomes its own pane. Drag a selection into empty wall space to make one playlist pane, or onto a pane to queue behind what is playing. When panes fill the whole wall, a strip appears above them for as long as you drag: drop there for a new pane. **Add selected ▾** also offers *New playlist from selected videos* and *Append selected videos to chosen pane*. The same file can play in several panes at once.
 
-**Splitting a folder.** Right-click a folder in the browser or the folder tree, or use **Split ▾** beside the video count at the bottom of the browser, and choose 2 to 6 panes. Only the folder's own videos count, in browser order, dealt into consecutive runs of near-equal length so a numbered series stays in order within each pane. Split panes start on repeat. If they don't fit beside the open panes, the split replaces the wall and **Undo** brings it back.
+**Folders.** A folder stands for the videos directly inside it, in the browser's order. **Add selected** gives each selected folder one pane that plays them on repeat; a folder dragged onto a pane, or chosen for a new playlist, adds its videos there.
+
+**Splitting a folder.** Right-click a folder in the browser or the folder tree, or use **Split ▾** beside the video count at the bottom of the browser, and choose 2 to 6 panes. Only the folder's own videos count, in browser order, dealt into consecutive runs of near-equal length so a numbered series stays in order within each pane. Split panes start on repeat. If they don't fit beside the open panes, the split replaces the wall and **Undo** brings it back. With several folders selected, the right-click menu offers *One pane per folder*, or all their videos as one run dealt across 2 to 6 panes.
+
+**Moving videos between panes.** `Ctrl+Alt+1` … `Ctrl+Alt+6` send the video playing in the pane you listen to to that pane's playlist, and its own pane goes on with the next one. One past the last pane (`Ctrl+Alt+3` with two panes) opens a new pane for it. The pane's **⋮** menu has the same under *Move this video to*. In a playlist window, select videos and drag them onto another pane, into another pane's playlist window or onto the new-pane strip; or press `Alt+1` … `Alt+6`, as in Sort mode; or use **Move to pane**. A pane whose last video moved away closes.
 
 **Each pane** has previous / play / next, a timeline, and three toggles: **Loop** this video, **Repeat** the playlist, **Shuffle**. Its **⋮** menu (or a right-click) has speed, Fit/Fill, move, replace and *show in browser*. The playlist button (`1/N`) opens a resizable, searchable window where rows can be dragged to reorder, videos dropped in at a position, and entries removed with `Delete`.
 
@@ -81,6 +85,8 @@ Add it to the app launcher with `./scripts/install-launcher.sh`. The launcher al
 - In the playlist window, arrow buttons or **Alt+Up** / **Alt+Down** also reorder. Single-click selects entries; double-click, Enter or **Switch to selected** changes tracks. **Show current** clears the filter and reveals the current entry. The window stays open across track changes; **Ctrl+F** focuses its search and **Escape** closes it. Track changes keep a paused pane paused; a failed track stays visible for Retry or Next.
 - Playlist order, current track, repeat mode, shuffle and position survive Undo and paused session recovery. Browser badges show which panes hold a file, queued entries included.
 - Playback, seek position, loop/repeat/shuffle, speed and Fit/Fill are per pane.
+- Folders are not searched deeper than their own videos. A folder without videos is named in the status line and left out.
+- Rows dragged out of a playlist window are playlist entries, not files: a file manager does not take them, and no file moves. Dropped among the browser's files or back on their own pane, they stay where they are. A new pane made from moved videos plays through once, a single video on a loop as other new panes do.
 - Click the **speaker** button or left-click a video's surface to choose its sound. Other panes stay muted; the wall can also be muted or have its volume changed.
 - **Pause all** and **Resume wall** keep each pane's own pause intent. Pressing play on one pane of a paused wall starts just that pane. Closing, clearing or replacing panes offers single-level **Undo** and releases removed players immediately; each new removal replaces the previous Undo snapshot.
 - Leaving wall mode pauses the wall; coming back offers **Resume wall**. **Escape** leaves the wall only when pressed twice within three seconds.
@@ -190,6 +196,7 @@ Wall commands, changeable in **Settings → Configure Keyboard Shortcuts**. The 
 | `Ctrl+Alt+R` | Cycle Don't loop → Loop video → Repeat playlist |
 | `Ctrl+Alt+S` | Shuffle on or off |
 | `Ctrl+Alt+Q` | Open its playlist |
+| `Ctrl+Alt+1` … `Ctrl+Alt+6` | Move its playing video to that pane's playlist; one past the last pane makes a new pane |
 | `Alt+1` … `Alt+6` | Move only the sound to that pane, also from the browser |
 | `Ctrl+Alt+P` | Pause or resume the wall |
 | `Ctrl+Alt+M` | Mute or unmute the wall |

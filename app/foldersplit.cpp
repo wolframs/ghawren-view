@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 #include "foldersplit.h"
+#include "videopane.h"
 #include "videowallpage.h"
 
 #include <KDirLister>
@@ -8,6 +9,7 @@
 #include <KLocalizedString>
 #include <QAction>
 #include <QMenu>
+#include <QTimer>
 #include <lib/mimetypeutils.h>
 
 namespace Gwenview
@@ -40,6 +42,33 @@ void FolderVideoLister::collect()
             mVideos.append(item.url());
     }
     Q_EMIT finished();
+}
+
+FolderVideoCollector::FolderVideoCollector(const QList<QUrl> &urls, int sortColumn, Qt::SortOrder order, bool showHiddenFiles, QObject *parent)
+    : QObject(parent)
+{
+    for (int i = 0; i < urls.size(); ++i) {
+        if (WallDrag::isVideo(urls[i]) || !WallDrag::isFolder(urls[i])) {
+            mGroups.append({urls[i]});
+            continue;
+        }
+        mGroups.append(QList<QUrl>());
+        ++mPending;
+        auto lister = new FolderVideoLister(urls[i], sortColumn, order, showHiddenFiles, this);
+        if (lister->isFinished()) {
+            mGroups[i] = lister->videos();
+            --mPending;
+            continue;
+        }
+        connect(lister, &FolderVideoLister::finished, this, [this, lister, i] {
+            mGroups[i] = lister->videos();
+            if (--mPending == 0)
+                Q_EMIT finished();
+        });
+    }
+    // Always after the constructor has returned.
+    if (mPending == 0)
+        QTimer::singleShot(0, this, &FolderVideoCollector::finished);
 }
 
 QString splitMenuTitle(int videoCount, bool currentFolder)

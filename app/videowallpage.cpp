@@ -56,24 +56,16 @@ namespace Gwenview
 {
 namespace
 {
-bool canTryVideoUrl(const QUrl &url)
-{
-    const auto kind = MimeTypeUtils::urlKind(url);
-    if (kind == MimeTypeUtils::KIND_VIDEO)
-        return true;
-    // Extensionless HTTP media cannot be classified reliably before loading.
-    // Let the media backend report an error instead of guessing from the URL.
-    if (url.scheme() != QLatin1String("https") && url.scheme() != QLatin1String("http"))
-        return false;
-    const auto extensionType = QMimeDatabase().mimeTypeForFile(url.path(), QMimeDatabase::MatchExtension);
-    return extensionType.isDefault() || extensionType.name().startsWith(QLatin1String("video/"));
-}
-
+// A place to drop videos for a pane of their own: the empty cell of the grid,
+// and the strip that shows during a drag when the grid has none.
 class WallDropTarget : public QWidget
 {
 public:
     std::function<int()> room;
     std::function<void(const QList<QUrl> &)> add;
+    std::function<void(const WallEntries &)> move;
+    // The strip draws its outline; the empty cell is recognizable by its size.
+    bool framed = false;
     explicit WallDropTarget(QWidget *parent)
         : QWidget(parent)
     {
@@ -83,25 +75,55 @@ public:
 protected:
     void dragEnterEvent(QDragEnterEvent *event) override
     {
-        if (!room || room() <= 0)
+        if (!room || room() <= 0 || !WallDrag::accepts(event->mimeData()))
             return;
-        for (const auto &url : event->mimeData()->urls())
-            if (canTryVideoUrl(url)) {
-                event->acceptProposedAction();
-                return;
-            }
+        setHovered(true);
+        event->acceptProposedAction();
+    }
+    void dragLeaveEvent(QDragLeaveEvent *) override
+    {
+        setHovered(false);
     }
     void dropEvent(QDropEvent *event) override
     {
-        if (!room || room() <= 0)
+        setHovered(false);
+        if (!room || room() <= 0 || !WallDrag::accepts(event->mimeData()))
             return;
-        for (const auto &url : event->mimeData()->urls())
-            if (canTryVideoUrl(url)) {
-                add(event->mimeData()->urls());
-                event->acceptProposedAction();
-                return;
-            }
+        const WallEntries entries = WallDrag::entries(event->mimeData());
+        if (entries.isValid())
+            move(entries);
+        else
+            add(event->mimeData()->urls());
+        event->acceptProposedAction();
     }
+    void paintEvent(QPaintEvent *event) override
+    {
+        if (!framed) {
+            QWidget::paintEvent(event);
+            return;
+        }
+        // In the text colour, which stands out from the wall whatever the
+        // theme makes of its highlight.
+        QColor outline = palette().color(QPalette::Active, QPalette::WindowText);
+        outline.setAlpha(mHovered ? 255 : 170);
+        QColor fill = outline;
+        fill.setAlpha(mHovered ? 75 : 22);
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(outline, 2, mHovered ? Qt::SolidLine : Qt::DashLine));
+        painter.setBrush(fill);
+        painter.drawRoundedRect(QRectF(rect()).adjusted(5, 4, -5, -4), 8, 8);
+    }
+
+private:
+    void setHovered(bool hovered)
+    {
+        if (mHovered == hovered)
+            return;
+        mHovered = hovered;
+        update();
+    }
+    bool mHovered = false;
 };
 class VideoWallBackground : public QWidget
 {
@@ -579,6 +601,9 @@ VideoWallPage::VideoWallPage(QWidget *parent)
     , mWallMenu(new QMenu(this))
     , mAddMenu(new QMenu(this))
     , mVacant(new WallDropTarget(mWall))
+    , mNewPaneDrop(new WallDropTarget(mWall))
+    , mNewPaneHint(new QLabel(mNewPaneDrop))
+    , mDropHideTimer(new QTimer(this))
     , mRestoreSessionButton(new QPushButton(mVacant))
     , mVolume(new QSlider(Qt::Horizontal, mWall))
     , mNoticeTimer(new QTimer(this))
@@ -789,6 +814,42 @@ VideoWallPage::VideoWallPage(QWidget *parent)
     dropTarget->add = [this](const QList<QUrl> &urls) {
         addPlaylist(urls);
     };
+    dropTarget->move = [this](const WallEntries &entries) {
+        dropEntries(entries, nullptr, -1);
+    };
+    // With panes in every cell, this strip is where a new pane is dropped.
+    // It takes its own room above the grid: nothing can be drawn over the
+    // videos' native windows.
+    auto strip = static_cast<WallDropTarget *>(mNewPaneDrop);
+    strip->setObjectName(QStringLiteral("wallNewPaneDrop"));
+    strip->framed = true;
+    strip->room = dropTarget->room;
+    strip->add = dropTarget->add;
+    strip->move = dropTarget->move;
+    auto stripLayout = new QHBoxLayout(strip);
+    stripLayout->setContentsMargins(12, 12, 12, 12);
+    stripLayout->setSpacing(8);
+    auto plus = new QLabel(strip);
+    plus->setPixmap(wallIcon({"list-add"}).pixmap(24, 24));
+    mNewPaneHint->setObjectName(QStringLiteral("wallNewPaneHint"));
+    mNewPaneHint->setTextFormat(Qt::PlainText);
+    QFont hintFont = mNewPaneHint->font();
+    hintFont.setBold(true);
+    if (hintFont.pointSizeF() > 0)
+        hintFont.setPointSizeF(hintFont.pointSizeF() * 1.15);
+    mNewPaneHint->setFont(hintFont);
+    stripLayout->addStretch();
+    stripLayout->addWidget(plus);
+    stripLayout->addWidget(mNewPaneHint);
+    stripLayout->addStretch();
+    // Tall enough to hit without aiming.
+    strip->setMinimumHeight(QFontMetrics(hintFont).height() * 4);
+    strip->hide();
+    wallLayout->addWidget(strip);
+    mDropHideTimer->setSingleShot(true);
+    connect(mDropHideTimer, &QTimer::timeout, this, [this] {
+        setNewPaneDropVisible(false);
+    });
     mGrid->setContentsMargins(0, 0, 0, 0);
     mGrid->setSpacing(0);
     wallLayout->addLayout(mGrid, 1);
@@ -987,9 +1048,18 @@ VideoPane *VideoWallPage::createPane(const QUrl &url, bool playing)
     connect(pane, &VideoPane::contextMenuRequested, this, [this, pane](const QPoint &p) {
         showPaneMenu(pane, p);
     });
-    connect(pane, &VideoPane::urlsDropped, this, [this, pane](const QList<QUrl> &urls) {
-        appendToPane(pane, urls);
+    connect(pane, &VideoPane::urlsDropped, this, [this, pane](const QList<QUrl> &urls, int position) {
+        appendToPane(pane, urls, position);
     });
+    connect(pane, &VideoPane::entriesDropped, this, [this, pane](const WallEntries &entries, int position) {
+        dropEntries(entries, pane, position);
+    });
+    connect(pane, &VideoPane::moveRequested, this, [this, pane](const QList<int> &rows, int number) {
+        moveToNumber(pane, rows, number);
+    });
+    pane->fillMoveMenu = [this, pane](QMenu *menu, const QList<int> &rows) {
+        fillMoveMenu(menu, pane, rows);
+    };
     connect(pane, &VideoPane::enlargeRequested, this, [this, pane] {
         toggleEnlargedPane(mPanes.indexOf(pane) + 1);
     });
@@ -1004,12 +1074,49 @@ VideoPane *VideoWallPage::createPane(const QUrl &url, bool playing)
     connect(pane, &VideoPane::currentTrackChanged, this, playlistUpdated);
     return pane;
 }
+void VideoWallPage::withVideos(const QList<QUrl> &urls, const std::function<void(const QList<Batch> &batches, int skipped)> &use)
+{
+    // Looked at once each: telling a video from a folder asks the disk.
+    enum Kind {
+        Video,
+        Folder,
+        Other,
+    };
+    QList<Kind> kinds;
+    for (const QUrl &url : urls)
+        kinds.append(WallDrag::isVideo(url) ? Video : mExpandFolders && WallDrag::isFolder(url) ? Folder : Other);
+    const auto sorted = [urls, kinds, use](const QList<QList<QUrl>> &listed) {
+        QList<Batch> batches;
+        int skipped = 0;
+        for (int i = 0; i < urls.size(); ++i) {
+            if (kinds[i] == Folder)
+                batches.append({listed.value(i), true});
+            else if (kinds[i] == Video)
+                batches.append({{urls[i]}, false});
+            else
+                ++skipped;
+        }
+        use(batches, skipped);
+    };
+    const int folderCount = kinds.count(Folder);
+    if (folderCount == 0) {
+        sorted({});
+        return;
+    }
+    notice(i18np("Looking for the videos in %1 folder…", "Looking for the videos in %1 folders…", folderCount));
+    mExpandFolders(urls, this, sorted);
+}
 void VideoWallPage::addPlaylist(const QList<QUrl> &urls)
 {
-    QList<QUrl> valid;
-    for (const auto &url : urls)
-        if (canTryVideoUrl(url))
-            valid.append(url);
+    withVideos(urls, [this](const QList<Batch> &batches, int skipped) {
+        QList<QUrl> videos;
+        for (const Batch &batch : batches)
+            videos += batch.videos;
+        addPlaylistOf(videos, skipped);
+    });
+}
+void VideoWallPage::addPlaylistOf(const QList<QUrl> &valid, int skipped)
+{
     if (valid.isEmpty()) {
         notice(i18n("No supported videos in this selection."));
         return;
@@ -1028,7 +1135,6 @@ void VideoWallPage::addPlaylist(const QList<QUrl> &urls)
         routeAudio();
     updateLayout();
     QString message = i18np("Created a playlist with %1 video.", "Created a playlist with %1 videos.", valid.size());
-    const int skipped = int(urls.size() - valid.size());
     if (skipped)
         message += QLatin1Char(' ') + i18np("Skipped %1 unsupported file.", "Skipped %1 unsupported files.", skipped);
     notice(message);
@@ -1058,7 +1164,31 @@ void VideoWallPage::splitIntoPanes(const QList<QUrl> &urls, int count)
         notice(i18np("Splitting needs at least %1 video.", "Splitting needs at least %1 videos.", qMax(count, 2)));
         return;
     }
-    const bool replace = !splitFits(count);
+    openPlaylists(splitIntoChunks(urls, count), i18np("Split %2 videos across %1 pane.", "Split %2 videos across %1 panes.", count, urls.size()));
+}
+void VideoWallPage::addPlaylistPanes(const QList<QList<QUrl>> &playlists)
+{
+    QList<QList<QUrl>> filled;
+    int videos = 0;
+    for (const QList<QUrl> &playlist : playlists) {
+        if (playlist.isEmpty())
+            continue;
+        filled.append(playlist);
+        videos += playlist.size();
+    }
+    if (filled.isEmpty()) {
+        notice(i18n("No videos in these folders."));
+        return;
+    }
+    if (filled.size() > MaxPaneCount) {
+        notice(i18n("The wall holds %1 panes; choose fewer folders, or split their videos across panes.", MaxPaneCount));
+        return;
+    }
+    openPlaylists(filled, i18np("Opened %2 videos in %1 pane.", "Opened %2 videos in %1 panes, one per folder.", filled.size(), videos));
+}
+void VideoWallPage::openPlaylists(const QList<QList<QUrl>> &playlists, const QString &opened)
+{
+    const bool replace = !splitFits(playlists.size());
     if (replace) {
         // The same snapshot Clear takes; Undo also removes the split panes.
         mUndo.clear();
@@ -1077,7 +1207,7 @@ void VideoWallPage::splitIntoPanes(const QList<QUrl> &urls, int count)
         mSuspended = false;
     }
     QList<QPointer<VideoPane>> created;
-    for (const auto &chunk : splitIntoChunks(urls, count)) {
+    for (const auto &chunk : playlists) {
         // One player per pane; the rest of each chunk is only a queue.
         auto pane = createPane(chunk.first(), false);
         pane->setPlaylist(chunk);
@@ -1093,65 +1223,214 @@ void VideoWallPage::splitIntoPanes(const QList<QUrl> &urls, int count)
     else
         routeAudio();
     updateLayout();
-    QString message = i18np("Split %2 videos across %1 pane.", "Split %2 videos across %1 panes.", count, urls.size());
+    QString message = opened;
     if (replace)
         message += QLatin1Char(' ') + i18n("Undo restores the previous wall.");
     notice(message);
     scheduleSessionSave();
     Q_EMIT paneCountChanged(mPanes.size());
 }
-void VideoWallPage::appendToPane(VideoPane *pane, const QList<QUrl> &urls)
+void VideoWallPage::appendToPane(VideoPane *pane, const QList<QUrl> &urls, int position)
 {
     if (!pane || !mPanes.contains(pane))
         return;
-    QList<QUrl> valid;
-    for (const auto &url : urls)
-        if (canTryVideoUrl(url))
-            valid.append(url);
-    if (valid.isEmpty()) {
-        notice(i18n("No supported videos in this selection."));
-        return;
-    }
-    pane->appendUrls(valid);
-    QString message = i18np("Appended %1 video to pane %2.", "Appended %1 videos to pane %2.", valid.size(), mPanes.indexOf(pane) + 1);
-    const int skipped = int(urls.size() - valid.size());
-    if (skipped)
-        message += QLatin1Char(' ') + i18np("Skipped %1 unsupported file.", "Skipped %1 unsupported files.", skipped);
-    notice(message);
-    scheduleSessionSave();
+    withVideos(urls, [this, target = QPointer<VideoPane>(pane), position](const QList<Batch> &batches, int skipped) {
+        // Listing folders takes a moment; the pane may be gone by then.
+        if (!target || !mPanes.contains(target.data()))
+            return;
+        QList<QUrl> valid;
+        for (const Batch &batch : batches)
+            valid += batch.videos;
+        if (valid.isEmpty()) {
+            notice(i18n("No supported videos in this selection."));
+            return;
+        }
+        target->insertUrls(position < 0 ? int(target->playlist().size()) : position, valid);
+        QString message = i18np("Appended %1 video to pane %2.", "Appended %1 videos to pane %2.", valid.size(), mPanes.indexOf(target.data()) + 1);
+        if (skipped)
+            message += QLatin1Char(' ') + i18np("Skipped %1 unsupported file.", "Skipped %1 unsupported files.", skipped);
+        notice(message);
+        scheduleSessionSave();
+    });
 }
 void VideoWallPage::addUrls(const QList<QUrl> &urls)
 {
-    int added = 0, skipped = 0, overflow = 0;
-    for (const auto &url : urls) {
-        if (!canTryVideoUrl(url)) {
-            ++skipped;
+    withVideos(urls, [this](const QList<Batch> &batches, int skipped) {
+        addBatches(batches, skipped);
+    });
+}
+void VideoWallPage::addBatches(const QList<Batch> &batches, int skipped)
+{
+    int added = 0, folders = 0, empty = 0, overflow = 0;
+    bool folderLeftOut = false;
+    for (const Batch &batch : batches) {
+        if (batch.videos.isEmpty()) {
+            ++empty;
             continue;
         }
         if (mPanes.size() >= MaxPaneCount) {
             ++overflow;
+            folderLeftOut = folderLeftOut || batch.folder;
             continue;
         }
-        auto pane = createPane(url, true);
-        if (mLoopNewVideos)
-            pane->setRepeatMode(VideoPane::RepeatOne);
-        ++added;
+        VideoPane *pane = nullptr;
+        if (batch.folder) {
+            // A folder plays as one playlist, on repeat like a split.
+            pane = createPane(batch.videos.first(), false);
+            pane->setPlaylist(batch.videos);
+            pane->setRepeatMode(VideoPane::RepeatPlaylist);
+            pane->setPlaybackIntent(true);
+            ++folders;
+        } else {
+            pane = createPane(batch.videos.first(), true);
+            if (mLoopNewVideos)
+                pane->setRepeatMode(VideoPane::RepeatOne);
+            ++added;
+        }
         if (!mAudioPane)
             selectAudio(pane, false);
     }
+    if (folders)
+        routeAudio();
     updateLayout();
     QStringList result;
     if (added)
         result << i18np("Added %1 video.", "Added %1 videos.", added);
+    if (folders)
+        result << i18np("Added %1 folder as a playlist.", "Added %1 folders as playlists.", folders);
+    if (empty)
+        result << i18np("%1 folder has no videos.", "%1 folders have no videos.", empty);
     if (skipped)
         result << i18np("Skipped %1 unsupported file.", "Skipped %1 unsupported files.", skipped);
     if (overflow)
-        result << i18np("No room for %1 video.", "No room for %1 videos.", overflow);
+        result << (folderLeftOut ? i18np("No room for %1 more.", "No room for %1 more.", overflow) : i18np("No room for %1 video.", "No room for %1 videos.", overflow));
     result << i18np("%1 space left.", "%1 spaces left.", MaxPaneCount - mPanes.size());
     notice(result.join(QLatin1Char(' ')));
-    if (added)
+    if (added || folders)
         scheduleSessionSave();
     Q_EMIT paneCountChanged(mPanes.size());
+}
+bool VideoWallPage::moveEntries(VideoPane *from, const QList<int> &rows, VideoPane *to, int position)
+{
+    if (!from || !mPanes.contains(from) || from == to || (to && !mPanes.contains(to)))
+        return false;
+    const QList<QUrl> playlist = from->playlist();
+    QList<int> sorted;
+    for (int row : rows)
+        if (row >= 0 && row < playlist.size() && !sorted.contains(row))
+            sorted.append(row);
+    std::sort(sorted.begin(), sorted.end());
+    if (sorted.isEmpty())
+        return false;
+    const bool emptied = sorted.size() == playlist.size();
+    const int sourceNumber = int(mPanes.indexOf(from)) + 1;
+    if (!to && emptied) {
+        notice(i18n("These are all the videos of pane %1; it already is their pane.", sourceNumber));
+        return false;
+    }
+    if (!to && mPanes.size() >= MaxPaneCount) {
+        notice(i18n("The wall is full. Move the videos to one of its panes."));
+        return false;
+    }
+    QList<QUrl> urls;
+    for (int row : std::as_const(sorted))
+        urls.append(playlist.at(row));
+    // They arrive before they leave, so nothing is lost on the way.
+    const bool created = !to;
+    if (to) {
+        to->insertUrls(position < 0 ? int(to->playlist().size()) : position, urls);
+    } else {
+        to = createPane(urls.first(), false);
+        to->setPlaylist(urls);
+        to->setRepeatMode(urls.size() == 1 && mLoopNewVideos ? VideoPane::RepeatOne : VideoPane::NoRepeat);
+        to->setPlaybackIntent(true);
+        if (!mAudioPane)
+            selectAudio(to, false);
+        else
+            routeAudio();
+    }
+    if (emptied)
+        removePane(from, false);
+    else
+        from->removeTracks(sorted);
+    const int number = int(mPanes.indexOf(to)) + 1;
+    QString message = created ? i18np("Moved %1 video to a new pane, pane %2.", "Moved %1 videos to a new pane, pane %2.", urls.size(), number)
+                              : i18np("Moved %1 video to pane %2.", "Moved %1 videos to pane %2.", urls.size(), number);
+    if (emptied)
+        message += QLatin1Char(' ') + i18n("Pane %1 had no video left and closed.", sourceNumber);
+    updateLayout();
+    notice(message);
+    scheduleSessionSave();
+    Q_EMIT paneCountChanged(mPanes.size());
+    return true;
+}
+bool VideoWallPage::dropEntries(const WallEntries &entries, VideoPane *to, int position)
+{
+    const auto source = std::find_if(mPanes.cbegin(), mPanes.cend(), [&entries](VideoPane *pane) {
+        return quintptr(pane) == entries.pane;
+    });
+    if (source == mPanes.cend() || !entries.isValid())
+        return false;
+    const QList<QUrl> playlist = (*source)->playlist();
+    for (int i = 0; i < entries.rows.size(); ++i)
+        if (playlist.value(entries.rows[i]) != entries.urls[i] || entries.rows[i] < 0) {
+            notice(i18n("The playlist changed while its videos were dragged; nothing was moved."));
+            return false;
+        }
+    return moveEntries(*source, entries.rows, to, position);
+}
+void VideoWallPage::moveToNumber(VideoPane *from, const QList<int> &rows, int number)
+{
+    if (!from || !mPanes.contains(from) || rows.isEmpty())
+        return;
+    if (number >= 1 && number <= mPanes.size()) {
+        if (mPanes[number - 1] == from)
+            notice(i18np("This video is in pane %2 already.", "These videos are in pane %2 already.", rows.size(), number));
+        else
+            moveEntries(from, rows, mPanes[number - 1]);
+    } else if (number == 0 || (number == mPanes.size() + 1 && number <= MaxPaneCount)) {
+        moveEntries(from, rows, nullptr);
+    } else {
+        notice(i18np("There is no pane %2; the wall has %1 pane.", "There is no pane %2; the wall has %1 panes.", mPanes.size(), number));
+    }
+}
+void VideoWallPage::moveCurrentVideoTo(int number)
+{
+    if (mAudioPane)
+        moveToNumber(mAudioPane, {mAudioPane->currentIndex()}, number);
+}
+void VideoWallPage::fillMoveMenu(QMenu *menu, VideoPane *from, const QList<int> &rows)
+{
+    // A move can close the pane whose menu or playlist window this is:
+    // it runs once the menu is done.
+    const auto later = [this, source = QPointer<VideoPane>(from), rows](VideoPane *to) {
+        QMetaObject::invokeMethod(
+            this,
+            [this, source, rows, target = QPointer<VideoPane>(to), fresh = to == nullptr] {
+                if (source && (fresh || target))
+                    moveEntries(source, rows, target);
+            },
+            Qt::QueuedConnection);
+    };
+    for (int i = 0; i < mPanes.size(); ++i) {
+        VideoPane *pane = mPanes[i];
+        if (pane == from)
+            continue;
+        const QString name = pane->url().fileName().replace(QLatin1Char('&'), QStringLiteral("&&"));
+        auto action = menu->addAction(i18nc("@action:inmenu a pane's number and the video it plays", "Pane %1 — %2", i + 1, name));
+        action->setObjectName(QStringLiteral("moveToPane%1").arg(i + 1));
+        connect(action, &QAction::triggered, this, [later, pane] {
+            later(pane);
+        });
+    }
+    if (!menu->isEmpty())
+        menu->addSeparator();
+    auto fresh = menu->addAction(wallIcon({"list-add"}), i18n("New pane"));
+    fresh->setObjectName(QStringLiteral("moveToNewPane"));
+    fresh->setEnabled(from && mPanes.size() < MaxPaneCount && rows.size() < from->playlist().size());
+    connect(fresh, &QAction::triggered, this, [later] {
+        later(nullptr);
+    });
 }
 void VideoWallPage::routeAudio()
 {
@@ -1404,24 +1683,37 @@ void VideoWallPage::clear()
     scheduleSessionSave();
     Q_EMIT paneCountChanged(0);
 }
-void VideoWallPage::removePane(VideoPane *pane)
+void VideoWallPage::removePane(VideoPane *pane, bool forUndo)
 {
     int index = mPanes.indexOf(pane);
     if (index < 0)
         return;
-    mUndoReplacements.clear();
-    mUndo = {snapshot(pane)};
-    mUndoAudioRevision = mAudioRevision;
+    if (forUndo) {
+        mUndoReplacements.clear();
+        mUndo = {snapshot(pane)};
+        mUndoAudioRevision = mAudioRevision;
+    }
     bool selected = pane == mAudioPane;
     mPanes.removeAt(index);
     if (selected) {
         mAudioPane = nullptr;
         Q_EMIT audioSourceChanged(nullptr);
     }
-    pane->stop();
-    delete pane;
+    if (mEnlargedPane == pane)
+        mEnlargedPane = nullptr;
+    if (forUndo) {
+        pane->stop();
+        delete pane;
+    } else {
+        // The drag that emptied it may have begun in its playlist window
+        // and still be inside it.
+        pane->disconnect(this);
+        pane->retire();
+    }
     if (selected)
         selectAudio(mPanes.isEmpty() ? nullptr : mPanes[qMin(index, int(mPanes.size()) - 1)], false);
+    if (!forUndo)
+        return;
     updateLayout();
     notice(i18n("Pane closed. Undo restores it."));
     scheduleSessionSave();
@@ -1775,29 +2067,77 @@ void VideoWallPage::placeHeader()
     if (mShowShortcutHelp)
         placeShortcutHelp();
 }
+bool VideoWallPage::entriesStayPut(const QDropEvent *event) const
+{
+    // A drag that the widget under it refuses climbs up to this page. Rows
+    // of a playlist dropped among the browser's files, or back on the pane
+    // they belong to, are not a wish for a new pane.
+    const WallEntries entries = WallDrag::entries(event->mimeData());
+    if (!entries.isValid())
+        return false;
+    const QPoint position = event->position().toPoint();
+    if (mBrowser && mBrowser->isVisible() && mBrowser->geometry().contains(mSplitter->mapFrom(this, position)))
+        return true;
+    return std::any_of(mPanes.cbegin(), mPanes.cend(), [&](VideoPane *pane) {
+        return quintptr(pane) == entries.pane && pane->isVisible() && pane->rect().contains(pane->mapFrom(this, position));
+    });
+}
 void VideoWallPage::dragEnterEvent(QDragEnterEvent *event)
 {
-    if (mPanes.size() >= MaxPaneCount)
+    if (mPanes.size() >= MaxPaneCount || !WallDrag::accepts(event->mimeData()) || entriesStayPut(event))
         return;
-    for (const auto &url : event->mimeData()->urls())
-        if (canTryVideoUrl(url)) {
-            event->acceptProposedAction();
-            notice(i18n("Drop to create a playlist · %1 spaces left", MaxPaneCount - mPanes.size()));
-            return;
-        }
+    event->acceptProposedAction();
+    notice(i18n("Drop to create a playlist · %1 spaces left", MaxPaneCount - mPanes.size()));
 }
 void VideoWallPage::dropEvent(QDropEvent *event)
 {
-    if (mPanes.size() >= MaxPaneCount)
+    if (mPanes.size() >= MaxPaneCount || !WallDrag::accepts(event->mimeData()) || entriesStayPut(event))
         return;
-    QList<QUrl> valid;
-    for (const auto &url : event->mimeData()->urls())
-        if (canTryVideoUrl(url))
-            valid.append(url);
-    if (!valid.isEmpty()) {
+    const WallEntries entries = WallDrag::entries(event->mimeData());
+    if (entries.isValid())
+        dropEntries(entries, nullptr, -1);
+    else
         addPlaylist(event->mimeData()->urls());
-        event->acceptProposedAction();
+    event->acceptProposedAction();
+}
+void VideoWallPage::trackDrag(QEvent *event)
+{
+    switch (event->type()) {
+    case QEvent::DragEnter:
+        // Shown as soon as a drag is under way anywhere in the program,
+        // before the pointer reaches the wall, so that nothing moves under
+        // it there.
+        if (mNewPaneDrop->isHidden() && !WallDrag::accepts(static_cast<QDragEnterEvent *>(event)->mimeData()))
+            break;
+        mDropHideTimer->stop();
+        setNewPaneDropVisible(true);
+        break;
+    case QEvent::DragMove:
+        if (!mNewPaneDrop->isHidden())
+            mDropHideTimer->stop();
+        break;
+    case QEvent::DragLeave:
+        // Going from one widget to the next is a leave and an enter.
+        if (!mNewPaneDrop->isHidden())
+            mDropHideTimer->start(300);
+        break;
+    case QEvent::Drop:
+        if (!mNewPaneDrop->isHidden())
+            mDropHideTimer->start(0);
+        break;
+    default:
+        break;
     }
+}
+void VideoWallPage::setNewPaneDropVisible(bool visible)
+{
+    // An empty cell of the grid already is that place.
+    const int room = MaxPaneCount - int(mPanes.size());
+    visible = visible && mActive && isVisible() && !mPanes.isEmpty() && room > 0 && mVacant->isHidden();
+    if (visible)
+        mNewPaneHint->setText(i18np("Drop here for a new pane · %1 space left", "Drop here for a new pane · %1 spaces left", room));
+    if (mNewPaneDrop->isHidden() == visible)
+        mNewPaneDrop->setVisible(visible);
 }
 void VideoWallPage::showPaneMenu(VideoPane *pane, const QPoint &point)
 {
@@ -1884,6 +2224,7 @@ void VideoWallPage::showPaneMenu(VideoPane *pane, const QPoint &point)
         if (target)
             target->setShuffle(checked);
     });
+    fillMoveMenu(menu.addMenu(icon("go-jump"), i18n("Move this video to")), pane, {pane->currentIndex()});
     auto replace = menu.addAction(i18n("Replace with selected browser video"));
     replace->setEnabled(mSelectedBrowserUrl.isValid() && MimeTypeUtils::urlKind(mSelectedBrowserUrl) == MimeTypeUtils::KIND_VIDEO);
     connect(replace, &QAction::triggered, this, [this, target] {
@@ -2261,6 +2602,8 @@ bool VideoWallPage::eventFilter(QObject *watched, QEvent *event)
                 static_cast<ShortcutHelp *>(mShortcutHelp)->surfaceCreated(created);
         }
     }
+    if (event->type() == QEvent::DragEnter || event->type() == QEvent::DragMove || event->type() == QEvent::DragLeave || event->type() == QEvent::Drop)
+        trackDrag(event);
     if (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress) {
         // Picking a pane comes ahead of any single-key shortcut of the
         // window, and brings no hidden control back.
@@ -2280,6 +2623,10 @@ bool VideoWallPage::eventFilter(QObject *watched, QEvent *event)
         // pane, are not user activity. Know where it rests before anything hides.
         const bool moved = event->type() != QEvent::MouseMove || pointer != mLastPointer;
         mLastPointer = pointer;
+        // No pointer event arrives during a drag: one that does says a drag
+        // ended without telling.
+        if (!mNewPaneDrop->isHidden() && !mDropHideTimer->isActive())
+            mDropHideTimer->start(0);
         if (!moved || !autoHide() || !isVisible())
             break;
         if (QRect(mWall->mapToGlobal(QPoint(0, 0)), mWall->size()).contains(pointer)) {
